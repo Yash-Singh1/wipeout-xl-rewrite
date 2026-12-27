@@ -15,7 +15,7 @@
 #define FILE_SIZE 100
 
 static char folder[] = "/tmp/psxio-discfmt-XXXXXX";
-static char made[16][64];
+static char made[32][64];
 static int madeCount;
 
 static void put32both(uint8_t *p, uint32_t v)
