@@ -236,7 +236,7 @@ int main(void)
         g_io.deviceClock = true; /* a device clock that never advances */
         CHECK_EQ_INT(CdControlB(0xE, &mode, result), 1);
         CHECK(!g_io.deviceClock);
-        CHECK((SDL_GetTicks() - w0) < 3000);
+        CHECK((SDL_GetTicks() - w0) < 15000); /* 1000 sleeps of 1 ms: a virtual machine's take several each */
         test_io_stop();
     }
 
