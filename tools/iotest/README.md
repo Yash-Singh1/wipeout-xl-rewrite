@@ -7,7 +7,8 @@ Unit tests for the sound, disc, controller and memory card layers in `platform/p
 
 They run headless and muted (no audio device, no window). Tests that need the PS1 disc find it at
 `../wipeout-xl` next to the repository or at `$WIPEOUT_XL_DISC` (the .cue) and
-`$WIPEOUT_XL_ROOT` (the extracted file tree); without it they skip. `PSX_SPU_ORACLE` (a directory
+`$WIPEOUT_XL_ROOT` (the extracted file tree). Without it the voice, reverb, pad, card, libspu, api and
+soak tests use a small disc made for them (`make_disc.py`), and the others skip. `PSX_SPU_ORACLE` (a directory
 holding a console emulator's recording of the retail game, see test_spu_oracle.c) enables the
 two comparisons against the real console.
 

@@ -109,7 +109,11 @@ const char *test_disc_path(void)
         return exists(env) ? env : NULL;
     }
     snprintf(path, sizeof(path), "%s/../wipeout-xl/Wipeout XL (USA).cue", REPO_DIR);
-    return exists(path) ? path : NULL;
+    if (exists(path)) {
+        return path;
+    }
+    env = getenv("WIPEOUT_TEST_DISC"); /* make_disc.py's, for the tests that need nothing of the game's */
+    return env && exists(env) ? env : NULL;
 }
 
 const char *test_root_dir(void)

@@ -1,7 +1,8 @@
 # Unit tests for the sound, disc, controller and memory card layers.
 #   cmake -S tools/iotest -B build/iotest && cmake --build build/iotest && ctest --test-dir build/iotest
 # Tests that need the PS1 disc image look for it next to the repository (../wipeout-xl) or at
-# $WIPEOUT_XL_DISC / $WIPEOUT_XL_ROOT, and skip when it is not there.
+# $WIPEOUT_XL_DISC / $WIPEOUT_XL_ROOT. Without it those that need only some disc in the drive take a small one made
+# for them (make_disc.py), and the others skip: ctest lists them as skipped.
 cmake_minimum_required(VERSION 3.20)
 project(psxio_tests C)
 set(CMAKE_C_STANDARD 11)
@@ -19,16 +20,25 @@ foreach(t spu_oracle adpcm adsr voice reverb disc discfmt cd cdda music pad card
         add_executable(test_${t} test_${t}.c)
         target_link_libraries(test_${t} testenv psxio)
         add_test(NAME ${t} COMMAND test_${t})
-        set_tests_properties(${t} PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy;WIPEOUT_NO_GAMEPAD=1")
+        set_tests_properties(${t} PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy;WIPEOUT_NO_GAMEPAD=1"
+            SKIP_REGULAR_EXPRESSION "not found, skipped;: skipped [(]set")
     endif()
 endforeach()
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    set(TEST_DISC ${CMAKE_CURRENT_BINARY_DIR}/disc)
+    add_test(NAME make_disc COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/make_disc.py ${TEST_DISC})
+    set_tests_properties(make_disc PROPERTIES FIXTURES_SETUP disc)
+    set_property(TEST voice reverb pad card libspu api soak PROPERTY FIXTURES_REQUIRED disc)
+    set_property(TEST voice reverb pad card libspu api soak APPEND PROPERTY
+        ENVIRONMENT "WIPEOUT_TEST_DISC=${TEST_DISC}/test.cue")
+endif()
 
 # Disc-image conversion by itself: no psxio link, and generated fixtures need no game disc. The first build
 # exercises CHD's raw-DEFLATE fallback; the other uses zlib when it is present.
 if(NOT TARGET SDL3::SDL3)
     find_package(SDL3 CONFIG QUIET)
 endif()
-find_package(Python3 COMPONENTS Interpreter QUIET)
 if(TARGET SDL3::SDL3 AND Python3_Interpreter_FOUND)
     set(CHD_SOURCES chd_decode.c ../../platform/chd.c ../../platform/psx/disc.c
         ../../platform/third_party/lzma/LzmaDec.c ../../platform/third_party/lzma/7zAlloc.c)
