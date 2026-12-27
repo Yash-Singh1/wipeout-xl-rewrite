@@ -4,6 +4,7 @@
 #define GPU_SOURCE "../../platform/psx/gpu_gl.c"
 #endif
 #include GPU_SOURCE
+#include <SDL3/SDL_opengl.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -16,6 +17,11 @@ static uint8_t hdPixels[16 * 16 * 4];
 static uint32_t glyphPixels[GLYPH_ATLAS_SIZE * GLYPH_ATLAS_SIZE], portPixels[256 * 256];
 int PortLinkDownsample(void) { return -1; }
 int PortLinkDownsampleStyle(void) { return -1; }
+int PortLinkBand(int *margin, int *w, int *h) { return 0; }
+int PortLinkRole(void) { return 0; }
+int PortLinkSplit(void) { return 0; }
+void PortVideoBetweenFrames(void) {}
+void PortVideoPresent(void) {}
 void PortDrawableSize(int *w, int *h) { *w = 320; *h = 240; }
 void HdTexSetScale(int n) {}
 int HdTexActive(void) { return hdEnabled || referenceMode; }
@@ -181,6 +187,28 @@ static void PartialDepthClear(void)
     SetWideMargin(0);
 }
 
+/* A jolt of the TV's picture moves it past the window's edge: with widescreen on, no side bar is then left there,
+   and one of a negative width was asked for (an OpenGL error, which stopped v0.0.9 at the next readback: issue 24). */
+static void JoltedPicture(void)
+{
+    GLenum(APIENTRY * error)(void) = (GLenum(APIENTRY *)(void))SDL_GL_GetProcAddress("glGetError");
+
+    portSettings.widescreen = 1;
+    SetWideMargin(0);
+    GpuClearArea(0, 0, 320, 240, 32, 48, 64);
+    while (RenderActiveBackend() == RENDER_OPENGL && error() != GL_NO_ERROR) {
+    }
+    for (int x = -8; x <= 8; x += 4) {
+        drawnSincePresent = 0; /* (the margins stay) */
+        GpuDisplayShake(x, x / 4);
+        Present(0, 0, 320, 240, 0);
+        if (RenderActiveBackend() == RENDER_OPENGL) assert(error() == GL_NO_ERROR);
+        assert(!RenderBackendError()[0]);
+    }
+    GpuDisplayShake(0, 0);
+    portSettings.widescreen = 0;
+}
+
 int main(int argc, char **argv)
 {
     assert(SDL_Init(SDL_INIT_VIDEO));
@@ -199,6 +227,7 @@ int main(int argc, char **argv)
     PageChanges();
     OffscreenPicture();
     PartialDepthClear();
+    JoltedPicture();
     for (int i = 0; i < 16 * 16; i++) {
         hdPixels[i * 4] = i; hdPixels[i * 4 + 1] = 255 - i; hdPixels[i * 4 + 2] = 128;
         hdPixels[i * 4 + 3] = i % 3 == 0 ? 0 : i % 3 == 1 ? 128 : 255;

@@ -1639,6 +1639,22 @@ static void BlitPicture(int wide, int left, int top, int right, int bottom, RgHa
     }
 }
 
+/* Fills the window's columns left to left + w with the colour of video memory's column x (rows y to y + h). */
+static void SideBar(int left, int w, int height, int x, int y, int h)
+{
+    float colour[3];
+
+    if (w <= 0) {
+        return;
+    }
+    BarColour(x, y, h, colour);
+    RgEnable(RG_SCISSOR_TEST);
+    RgScissor(left, 0, w, height);
+    RgClearColor(colour[0], colour[1], colour[2], 1);
+    RgClear(RG_COLOR_BUFFER_BIT);
+    RgDisable(RG_SCISSOR_TEST);
+}
+
 static void Present(int x, int y, int w, int h, int interpolated)
 {
     int width, height, outW, outH, outX, outY;
@@ -1682,19 +1698,10 @@ static void Present(int x, int y, int w, int h, int interpolated)
         right = wide ? WideWidth() * scale - left : (x + w) * scale;
         BlitPicture(wide, left, y * scale, right, (y + h) * scale, windowFramebuffer,
                     outX, outY + outH, outX + outW, outY);
-        if (!wide && portSettings.widescreen && outX > 0) {
-            float colour[3];
-
-            BarColour(x, y, h, colour);
-            RgEnable(RG_SCISSOR_TEST);
-            RgScissor(0, 0, outX, height);
-            RgClearColor(colour[0], colour[1], colour[2], 1);
-            RgClear(RG_COLOR_BUFFER_BIT);
-            BarColour(x + w - 1, y, h, colour);
-            RgScissor(outX + outW, 0, width - outX - outW, height);
-            RgClearColor(colour[0], colour[1], colour[2], 1);
-            RgClear(RG_COLOR_BUFFER_BIT);
-            RgDisable(RG_SCISSOR_TEST);
+        if (!wide && portSettings.widescreen) {
+            /* the bars beside a 4:3 picture, in its edges' colours; a jolt can leave one side without any */
+            SideBar(0, outX, height, x, y, h);
+            SideBar(outX + outW, width - outX - outW, height, x + w - 1, y, h);
         }
     }
     RgBindFramebuffer(RG_FRAMEBUFFER, windowFramebuffer);
