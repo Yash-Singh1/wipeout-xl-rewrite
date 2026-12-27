@@ -259,7 +259,7 @@ function(port_platform_target name)
     elseif(WIN32)
         target_link_libraries(${name} PRIVATE winhttp)
     elseif(NOT ANDROID AND NOT EMSCRIPTEN)
-        target_link_libraries(${name} PRIVATE CURL::libcurl)
+        target_include_directories(${name} PRIVATE ${CURL_INCLUDE_DIRS}) # (loaded when used: platform/update_http.c)
         target_compile_definitions(${name} PRIVATE PORT_HAVE_CURL)
     endif()
     if(ZLIB_FOUND)
@@ -326,6 +326,17 @@ port_platform_target(wipeoutxl)
 if(PORT_SECOND_GAME)
     target_link_libraries(wipeoutxl PRIVATE imgui)
     include(cmake/second_game.cmake)
+endif()
+
+# ---- Linux: the program with its menu entry and icon (cmake --install; tools/release.py's AppImage) ----
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(GNUInstallDirs)
+    install(TARGETS wipeoutxl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT wipeoutxl)
+    install(FILES platform/linux/wipeoutxl.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT wipeoutxl)
+    install(FILES platform/linux/wipeoutxl.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
+            COMPONENT wipeoutxl)
+    install(FILES docs/THIRD_PARTY.md docs/licenses/libjpeg-turbo.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}
+            COMPONENT wipeoutxl)
 endif()
 
 # ---- macOS: Wipeout XL.app beside the program, after each build ----

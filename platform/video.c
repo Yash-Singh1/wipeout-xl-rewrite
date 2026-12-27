@@ -111,6 +111,21 @@ int PortVideoInit(void)
         SDL_Log("window: %s", SDL_GetError());
         return 0;
     }
+#if defined(SDL_PLATFORM_LINUX) && SDL_VERSION_ATLEAST(3, 4, 0)
+    {
+        /* the icon installed with the program (or in its AppImage): the desktop finds it by the menu entry, and an
+           AppImage has none */
+        char path[1024];
+        SDL_Surface *icon;
+
+        SDL_snprintf(path, sizeof(path), "%s../share/icons/hicolor/128x128/apps/wipeoutxl.png",
+                     SDL_GetBasePath() ? SDL_GetBasePath() : "");
+        if ((icon = SDL_LoadPNG(path)) != NULL) {
+            SDL_SetWindowIcon(window, icon);
+            SDL_DestroySurface(icon);
+        }
+    }
+#endif
     context = SDL_GL_CreateContext(window);
     if (!context) {
         SDL_Log("OpenGL: %s", SDL_GetError());

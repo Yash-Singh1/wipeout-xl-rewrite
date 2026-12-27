@@ -49,9 +49,23 @@ static void Usage(void)
             "  WIPEOUT_MUSIC (a music folder in place of the disc's music)\n");
 }
 
+#ifndef __EMSCRIPTEN__
+/* What starts this program again: the AppImage it runs from (its own files are gone once it ends), else argv[0]. */
+static const char *ProgramPath(void)
+{
+    const char *image = SDL_getenv("APPIMAGE"), *folder = SDL_getenv("APPDIR"), *base = SDL_GetBasePath();
+
+    if (image && folder && folder[0] && base && !SDL_strncmp(base, folder, SDL_strlen(folder))) {
+        return image; /* (not another AppImage's that started this program) */
+    }
+    return portConfig.executable;
+}
+#endif
+
 /* No disc given (--disc, WIPEOUT_XL_DISC): the one chosen last time, else the player picks the .cue in the
    system's file dialog, as when the program is started from the desktop. The web page passes --disc. */
 static const char *chosenDisc;
+static char discDialogError[256]; /* why the system could show no dialog (a Linux without a portal or Zenity) */
 static SDL_AtomicInt discDialogDone; /* the dialog may answer from a thread of its own (Windows) */
 
 static void SDLCALL DiscChosen(void *user, const char *const *files, int filter)
@@ -60,6 +74,9 @@ static void SDLCALL DiscChosen(void *user, const char *const *files, int filter)
     (void)filter;
     if (files && files[0]) {
         chosenDisc = SDL_strdup(files[0]);
+    }
+    if (!files) {
+        SDL_strlcpy(discDialogError, SDL_GetError(), sizeof(discDialogError));
     }
     SDL_SetAtomicInt(&discDialogDone, 1);
 }
@@ -88,6 +105,19 @@ static const char *ChooseDisc(void)
         if (SDL_WaitEventTimeout(&event, 100) && event.type == SDL_EVENT_QUIT) {
             break;
         }
+    }
+    if (discDialogError[0]) {
+        /* nothing would show on the screen otherwise: the program just would not start */
+        char text[1024];
+
+        SDL_snprintf(text, sizeof(text),
+                     "The system's file dialog could not be opened.\n\n"
+                     "Install Zenity or your desktop's xdg-desktop-portal, or start the game from a terminal with its "
+                     "disc image:\n\n%s --disc \"path/to/Wipeout XL (USA).cue\"",
+                     PortPathName(ProgramPath()));
+        SDL_Log("%s\n(%s)", text, discDialogError);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Wipeout XL", text, NULL);
+        discDialogError[0] = 0;
     }
     return chosenDisc; /* (kept in the settings once it opens) */
 #endif
@@ -528,7 +558,7 @@ int PortRestart(const char *discPath)
 
     PortWindowSize(&width, &height);
     SDL_snprintf(window, sizeof(window), "%dx%d", width, height);
-    args[n++] = portConfig.executable;
+    args[n++] = ProgramPath();
     args[n++] = "--disc";
     args[n++] = discPath;
     args[n++] = "--window";
