@@ -49,6 +49,15 @@ ${CC:-cc} -O1 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_downsamp
     $(pkg-config --libs sdl3) -o "$test_build/downsample_settings"
 "$test_build/downsample_settings"
 
+# The folder of the settings and saves when the system has none, and the paths in it (Windows' too, as text).
+${CC:-cc} -O1 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_folder.c \
+    $(pkg-config --libs sdl3) -o "$test_build/folder"
+mkdir "$test_build/folders"
+"$test_build/folder" "$test_build/folders"
+${CC:-cc} -O1 -DTEST_WINDOWS -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_folder.c \
+    $(pkg-config --libs sdl3) -o "$test_build/folder_windows"
+"$test_build/folder_windows"
+
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_framecap_storage.c \
     $(pkg-config --libs sdl3) -o "$test_build/framecap_storage"

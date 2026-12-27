@@ -1,5 +1,6 @@
 /* SDL virtual gamepad through the platform mapping and the game's real button decoder. */
 #include "../../platform/psx/pad_sdl.c"
+#include "../../platform/folder.c"
 #include "../../platform/settings.c"
 #include "../../game/include/pad.h"
 #include <assert.h>

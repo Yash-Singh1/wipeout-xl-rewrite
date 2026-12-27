@@ -15,6 +15,7 @@
 extern "C" {
 #include "debug_ui.h"
 #include "discimage.h"
+#include "folder.h"
 #include "mobile.h"
 #include "touch.h"
 #include "hdtex.h"
@@ -2073,7 +2074,13 @@ static void Console(void)
             ImGui::TextUnformatted("Settings file");
             ImGui::TextWrapped("%s", PortSettingsPath());
             if (ImGui::Button("Show settings folder")) {
-                OpenFolder(PortSettingsDefaultSaveDir());
+                OpenFolder(PortDataFolder());
+            }
+            if (PortDataFolderNote()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortDataFolderNote());
+            }
+            if (PortSettingsProblem()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", PortSettingsProblem());
             }
             ImGui::Separator();
             ImGui::TextUnformatted("Memory cards (saves) in use");
@@ -2095,8 +2102,10 @@ static void Console(void)
                 portSettings.saveDir[0] = 0;
                 Changed();
             }
-            const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortSettingsDefaultSaveDir();
-            if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
+            const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortDataFolder();
+            if (PortSavesFolderNote()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortSavesFolderNote());
+            } else if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Takes effect at the next start.");
             }
             ImGui::Separator();

@@ -1,9 +1,11 @@
 /* The player's settings (settings.h). The file is lines of "key = value"; unknown keys are kept out,
    missing ones take the defaults. */
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "folder.h"
 #include "platform.h"
 #include "settings.h"
 #include "render/device.h"
@@ -11,16 +13,16 @@
 PortSettings portSettings = {0, 1, 1, 64000, 96000, 0, FRAME_RATE_UNCAPPED, 144, 0, RECORD_OFF, 0, ""};
 
 static char path[1024];
-static char defaultSaveDir[1024];
+static char problem[1400]; /* why the last save failed */
 
 const char *PortSettingsPath(void)
 {
     return path;
 }
 
-const char *PortSettingsDefaultSaveDir(void)
+const char *PortSettingsProblem(void)
 {
-    return defaultSaveDir;
+    return problem;
 }
 
 static void Set(const char *key, const char *value)
@@ -64,19 +66,19 @@ static void Set(const char *key, const char *value)
     } else if (!strcmp(key, "record_replays")) {
         portSettings.recordReplays = number != 0;
     } else if (!strcmp(key, "save_dir")) {
-        SDL_strlcpy(portSettings.saveDir, value, sizeof(portSettings.saveDir));
+        PortPathUsed(value, portSettings.saveDir, sizeof(portSettings.saveDir));
     } else if (!strcmp(key, "disc")) {
-        SDL_strlcpy(portSettings.discPath, value, sizeof(portSettings.discPath));
+        PortPathUsed(value, portSettings.discPath, sizeof(portSettings.discPath));
     } else if (!strcmp(key, "original")) {
-        SDL_strlcpy(portSettings.originalPath, value, sizeof(portSettings.originalPath));
+        PortPathUsed(value, portSettings.originalPath, sizeof(portSettings.originalPath));
     } else if (!strcmp(key, "wipeout64")) {
-        SDL_strlcpy(portSettings.wipeout64Path, value, sizeof(portSettings.wipeout64Path));
+        PortPathUsed(value, portSettings.wipeout64Path, sizeof(portSettings.wipeout64Path));
     } else if (!strcmp(key, "custom_music")) {
         portSettings.customMusic = number != 0;
     } else if (!strcmp(key, "music_shuffle")) {
         portSettings.musicShuffle = number != 0;
     } else if (!strcmp(key, "music_folder")) {
-        SDL_strlcpy(portSettings.musicFolder, value, sizeof(portSettings.musicFolder));
+        PortPathUsed(value, portSettings.musicFolder, sizeof(portSettings.musicFolder));
     } else if (!strcmp(key, "save_slot")) {
         SDL_strlcpy(portSettings.saveSlot, value, sizeof(portSettings.saveSlot));
     } else if (!strcmp(key, "autosave")) {
@@ -90,7 +92,7 @@ static void Set(const char *key, const char *value)
     } else if (!strcmp(key, "hd_textures")) {
         portSettings.hdTextures = number != 0;
     } else if (!strcmp(key, "hd_pack")) {
-        SDL_strlcpy(portSettings.hdPackPath, value, sizeof(portSettings.hdPackPath));
+        PortPathUsed(value, portSettings.hdPackPath, sizeof(portSettings.hdPackPath));
     } else if (!strcmp(key, "touch_controls")) {
         portSettings.touchControls = SDL_clamp(number, 0, 2);
     } else if (!strcmp(key, "touch_size")) {
@@ -116,21 +118,16 @@ static void Set(const char *key, const char *value)
 
 void PortSettingsLoad(void)
 {
-    char *base = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
     char *text, *line, *next;
     const char *value;
 
     portSettings.graphicsBackend = -1; /* Choose the platform default unless a renderer was saved. */
-    if (base) {
-        SDL_snprintf(path, sizeof(path), "%swipeoutxl.ini", base);
-        SDL_strlcpy(defaultSaveDir, base, sizeof(defaultSaveDir));
-        SDL_free(base);
-    }
+    SDL_snprintf(path, sizeof(path), "%swipeoutxl.ini", PortDataFolder());
 #ifdef PORT_MOBILE
     portSettings.widescreen = 1; /* a phone or tablet: its wide screen filled (until the player says otherwise) */
 #endif
     /* the tests' hidden runs keep the defaults: a player's file must not change them */
-    if (path[0] && !portConfig.hidden && (text = SDL_LoadFile(path, NULL))) {
+    if (!portConfig.hidden && (text = SDL_LoadFile(path, NULL))) {
         for (line = text; line && *line; line = next) {
             char *equals, *end;
 
@@ -241,22 +238,46 @@ void PortSettingsLoad(void)
     }
 }
 
+/* A path, from the data folder when it is in it (folder.h). */
+static void PutPath(FILE *file, const char *key, const char *value)
+{
+    char stored[1024];
+
+    PortPathStored(value, stored, sizeof(stored));
+    fprintf(file, "%s = %s\n", key, stored);
+}
+
+static int NotSaved(void)
+{
+    int first = !problem[0];
+
+    SDL_snprintf(problem, sizeof(problem), "The settings could not be saved in %s (%s).", path, strerror(errno));
+    if (first) {
+        SDL_Log("%s", problem); /* (once: a slider saves many times) */
+    }
+    return 0;
+}
+
 int PortSettingsSave(void)
 {
     FILE *file;
+    int failed;
 
     if (portConfig.hidden) {
         return 0; /* the tests' hidden runs neither read the player's file nor write it */
     }
-    if (!path[0] || !(file = fopen(path, "w"))) {
-        return 0;
+    if (!path[0]) {
+        return 0; /* (not loaded yet) */
+    }
+    if (!(file = fopen(path, "w"))) {
+        return NotSaved();
     }
     fprintf(file,
             "# Wipeout XL settings (the ~ key opens the debug console that changes them)\n"
             "show_fps = %d\nfar_view = %d\nfade = %d\nfade_near = %d\nfade_far = %d\n"
-            "widescreen = %d\nframe_rate = %d\nframe_cap = %d\nskip_intro = %d\nrecord_frames = %d\nrecord_replays = %d\nsave_dir = %s\ndisc = %s\noriginal = %s\n"
-            "render_scale = %d\ndownsample = %d\ndownsample_style = %d\nhd_textures = %d\nhd_pack = %s\nwipeout64 = %s\n"
-            "custom_music = %d\nmusic_shuffle = %d\nmusic_folder = %s\nsave_slot = %s\nautosave = %d\n"
+            "widescreen = %d\nframe_rate = %d\nframe_cap = %d\nskip_intro = %d\nrecord_frames = %d\nrecord_replays = %d\n"
+            "render_scale = %d\ndownsample = %d\ndownsample_style = %d\nhd_textures = %d\n"
+            "custom_music = %d\nmusic_shuffle = %d\nsave_slot = %s\nautosave = %d\n"
             "touch_controls = %d\ntouch_size = %d\ntouch_opacity = %d\ndepth_buffer = %d\nskip_logos = %d\nrecord_rate = %d\n"
             "video_standard = %d\nvibration = %d\nvibration_strength = %d\nfar_flares = %d\npause_unfocused = %d\n"
             "surround = %d\nfullscreen = %d\ndigital_steering = %d\npad_type = %d\ncheck_updates = %d\n",
@@ -265,9 +286,9 @@ int PortSettingsSave(void)
             portSettings.frameCap, portSettings.skipIntro,
             portSettings.recordFrames,
             portSettings.recordReplays,
-            portSettings.saveDir, portSettings.discPath, portSettings.originalPath, portSettings.renderScale,
-            portSettings.downsample, portSettings.downsampleStyle, portSettings.hdTextures, portSettings.hdPackPath, portSettings.wipeout64Path, portSettings.customMusic,
-            portSettings.musicShuffle, portSettings.musicFolder, portSettings.saveSlot, !portSettings.noAutoSave,
+            portSettings.renderScale,
+            portSettings.downsample, portSettings.downsampleStyle, portSettings.hdTextures, portSettings.customMusic,
+            portSettings.musicShuffle, portSettings.saveSlot, !portSettings.noAutoSave,
             portSettings.touchControls, portSettings.touchSize ? portSettings.touchSize : 100,
             portSettings.touchOpacity ? portSettings.touchOpacity : 60, !portSettings.consoleDepth, portSettings.skipLogos,
             portSettings.recordRate ? portSettings.recordRate : 60, portSettings.videoStandard, !portSettings.noRumble,
@@ -275,6 +296,16 @@ int PortSettingsSave(void)
             !portSettings.noFocusPause, portSettings.surround, portSettings.fullscreen, portSettings.digitalSteering,
             portSettings.negconPad, !portSettings.noUpdateCheck);
     fprintf(file, "graphics_backend = %d\n", portSettings.graphicsBackend);
-    fclose(file);
+    PutPath(file, "save_dir", portSettings.saveDir);
+    PutPath(file, "disc", portSettings.discPath);
+    PutPath(file, "original", portSettings.originalPath);
+    PutPath(file, "wipeout64", portSettings.wipeout64Path);
+    PutPath(file, "music_folder", portSettings.musicFolder);
+    PutPath(file, "hd_pack", portSettings.hdPackPath);
+    failed = ferror(file);
+    if (fclose(file) || failed) {
+        return NotSaved();
+    }
+    problem[0] = 0;
     return 1;
 }

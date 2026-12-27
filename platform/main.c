@@ -17,6 +17,7 @@
 #include "saturn.h"
 #include "debug_ui.h"
 #include "discimage.h"
+#include "folder.h"
 #include "link.h"
 #include "mobile.h"
 #include "music.h"
@@ -268,13 +269,30 @@ static void StartLog(void)
     char path[1200];
 
     if (_fileno(stderr) < 0) {
-        SDL_snprintf(path, sizeof(path), "%s/wipeoutxl.log", portConfig.savePath ? portConfig.savePath : ".");
+        SDL_snprintf(path, sizeof(path), "%s/wipeoutxl.log", portConfig.savePath);
         if (!freopen(path, "w", stderr) && !freopen("NUL", "w", stderr)) {
             return;
         }
     }
     setvbuf(stderr, NULL, _IONBF, 0); /* (abort() writes out nothing) */
     SDL_SetLogOutputFunction(LogLine, NULL);
+}
+#endif
+
+#ifndef PORT_SECOND_GAME
+/* Which folders are in use, and why when they are not the usual ones. */
+static void LogFolders(void)
+{
+    if (portConfig.hidden && !PortDataFolderNote()[0]) {
+        return;
+    }
+    SDL_Log("settings: %s; saves: %s", PortSettingsPath(), portConfig.savePath);
+    if (PortDataFolderNote()[0]) {
+        SDL_Log("%s", PortDataFolderNote());
+    }
+    if (PortSavesFolderNote()[0]) {
+        SDL_Log("%s", PortSavesFolderNote());
+    }
 }
 #endif
 
@@ -328,17 +346,8 @@ int main(int argc, char **argv)
         portConfig.fullscreen = 1; /* full screen when the game was last left */
     }
     PortMusicInit();
-    if (!portConfig.savePath && portSettings.saveDir[0]) {
-        static char saveDir[1040];
-
-        /* the memory cards' folder from the settings (the file names follow it directly) */
-        SDL_snprintf(saveDir, sizeof(saveDir), "%s%s", portSettings.saveDir,
-                     portSettings.saveDir[strlen(portSettings.saveDir) - 1] == '/' ? "" : "/");
-        SDL_CreateDirectory(saveDir);
-        portConfig.savePath = saveDir;
-    }
     if (!portConfig.savePath) {
-        portConfig.savePath = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
+        portConfig.savePath = PortSavesFolder(); /* (the memory cards' names follow it directly) */
     }
     if (portConfig.secondPlayer && !PortLinkSlaveInit()) {
         return 1;
@@ -347,6 +356,7 @@ int main(int argc, char **argv)
 #ifdef SDL_PLATFORM_WINDOWS
     StartLog();
 #endif
+    LogFolders();
     if (portConfig.muted) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     }
@@ -357,6 +367,9 @@ int main(int argc, char **argv)
                   (SDL_getenv("WIPEOUT_NO_GAMEPAD") && !SDL_getenv("WIPEOUT_KEYS") ? 0 : SDL_INIT_GAMEPAD))) {
         SDL_Log("SDL: %s", SDL_GetError());
         return 1;
+    }
+    if (PortDataFolderLost() && !portConfig.hidden) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Wipeout XL", PortDataFolderNote(), NULL);
     }
 #endif
     PortUpdatesStart();
@@ -485,20 +498,19 @@ int main(int argc, char **argv)
     if (recordReplay || (portSettings.recordReplays && !portConfig.hidden)) {
         /* a replay of this session: <data folder>/replays/<date and time>/ */
         char dir[1200];
-        char *base = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
+        const char *base = PortDataFolder();
         SDL_Time now;
         SDL_DateTime t;
 
         SDL_GetCurrentTime(&now);
         SDL_TimeToDateTime(now, &t, true);
-        SDL_snprintf(dir, sizeof(dir), "%sreplays", base ? base : "./");
+        SDL_snprintf(dir, sizeof(dir), "%sreplays", base);
         SDL_CreateDirectory(dir);
-        SDL_snprintf(dir, sizeof(dir), "%sreplays/%04d-%02d-%02d_%02d-%02d-%02d", base ? base : "./", t.year, t.month,
+        SDL_snprintf(dir, sizeof(dir), "%sreplays/%04d-%02d-%02d_%02d-%02d-%02d", base, t.year, t.month,
                      t.day, t.hour, t.minute, t.second);
         if (PortRecordStart(dir, portConfig.savePath, PortSettingsPath())) {
             fprintf(stderr, "recording a replay to %s\n", dir);
         }
-        SDL_free(base);
     }
     atexit(PortLinkShutdown);
     PsxMain();

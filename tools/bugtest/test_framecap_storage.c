@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <unistd.h>
 void RenderTrimMemory(void) {}
+const char *PortDataFolder(void) { return ""; }
 void PortLog(const char *format, ...) {}
 int PortGameInfo(char *info, int size) { info[0] = 0; return 0; }
 int portPal;

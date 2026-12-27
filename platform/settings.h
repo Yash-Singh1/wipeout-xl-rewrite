@@ -1,4 +1,4 @@
-/* The player's settings (settings.c): a small INI file in the user's data folder, changed from the
+/* The player's settings (settings.c): a small INI file in the data folder (folder.h), changed from the
    debug console (debug_ui.cpp, the ~ key). Environment variables still override them for a
    run (WIPEOUT_FAR_VIEW, WIPEOUT_FAR_FLARES, WIPEOUT_FADE, WIPEOUT_WIDESCREEN, WIPEOUT_FRAME_RATE, WIPEOUT_SAVE_DIR, WIPEOUT_RENDER_SCALE, WIPEOUT_DOWNSAMPLE, WIPEOUT_DOWNSAMPLE_STYLE,
    WIPEOUT_HD_PACK, WIPEOUT_MUSIC, WIPEOUT_TOUCH, WIPEOUT_SURROUND); the tests' hidden runs ignore the file. */
@@ -20,7 +20,7 @@ typedef struct PortSettings {
     int skipIntro;        /* no intro movie at start-up */
     int recordFrames;     /* the frame recorder (psx/framecap.h): RECORD_* */
     int recordReplays;    /* every session is recorded as a replay (trace.c, --record) */
-    char saveDir[1024];   /* memory cards ("" = the user's data folder); takes effect at the next start */
+    char saveDir[1024];   /* memory cards ("" = the data folder); takes effect at the next start */
     char discPath[1024];  /* the disc's .cue chosen last (main.c), for a start without --disc */
     char originalPath[1024]; /* the original Wipeout's disc image or data folder: its tracks (original.c) */
     char wipeout64Path[1024]; /* Wipeout 64's cartridge image: its tracks too (original.c) */
@@ -99,7 +99,7 @@ static inline int PortDownsampleTarget(int rendering, int requested, int style)
 void PortSettingsLoad(void);
 int PortSettingsSave(void);
 const char *PortSettingsPath(void);  /* the file */
-const char *PortSettingsDefaultSaveDir(void);
+const char *PortSettingsProblem(void); /* why the last change could not be saved ("" when it was) */
 
 #ifdef __cplusplus
 }

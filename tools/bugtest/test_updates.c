@@ -1,5 +1,6 @@
 /* Exercise the launch lifecycle without network traffic or real dialogs. */
 #include "../../platform/updates.c"
+#include "../../platform/folder.c"
 #include "../../platform/settings.c"
 #include <assert.h>
 #include <unistd.h>
