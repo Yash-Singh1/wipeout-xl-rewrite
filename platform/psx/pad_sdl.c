@@ -80,6 +80,7 @@ static bool keyDown[KEY_COUNT];
 static bool keyHeldOver[KEY_COUNT];
 static PadContext keyContext = PAD_CONTEXT_MENU;
 static SDL_Gamepad *gamepads[GAMEPADS];
+static Sint8 axisEnd[GAMEPADS][2]; /* the end an unknown adapter's axis was at when opened, until it leaves it */
 static SDL_Joystick *joysticks[GAMEPADS]; /* a pad the adapter reports only as a joystick (a PSX adapter
                                              with a neGcon, which SDL has no gamepad mapping for) */
 static uint16_t padHeldOver[GAMEPADS]; /* held buttons suppressed until release after focus or setup changes */
@@ -417,6 +418,47 @@ static bool adapter_negcon(SDL_Joystick *j)
     return a >= 0 && adapters[a].neGcon;
 }
 
+static int axis_end(Sint16 value)
+{
+    return value < -32000 ? -1 : value > 32000 ? 1 : 0;
+}
+
+/* Whether a joystick is something to play with. Linux lists a keyboard's other HID collections (its power
+   and media keys) as joysticks of their own, named after the keyboard and the collection by the kernel. A lone
+   axis that rests at an end is no stick either. A pad may have no axes at all (its d-pad is buttons then), or one. */
+static bool joystick_is_pad(SDL_Joystick *j)
+{
+    static const char *const collections[] = {" System Control", " Consumer Control", " Wireless Radio Control"};
+    const char *name = SDL_GetJoystickName(j);
+    size_t length = name ? SDL_strlen(name) : 0;
+    int i;
+
+    if (adapter_index(j) >= 0) {
+        return true;
+    }
+    for (i = 0; i < (int)SDL_arraysize(collections); i++) {
+        size_t suffix = SDL_strlen(collections[i]);
+
+        if (length > suffix && !SDL_strcasecmp(name + length - suffix, collections[i])) {
+            return false;
+        }
+    }
+    return SDL_GetNumJoystickAxes(j) != 1 || !axis_end(SDL_GetJoystickAxis(j, 0));
+}
+
+/* An unknown adapter's axis. One that was at an end when the device was opened does not rest in the middle
+   as a stick does (a trigger, a slider, a keyboard's volume): it is let go until it leaves that end. */
+static Sint16 adapter_axis(int port, int axis)
+{
+    Sint16 value = SDL_GetJoystickAxis(joysticks[port], axis);
+
+    if (axisEnd[port][axis] && axisEnd[port][axis] == axis_end(value)) {
+        return 0;
+    }
+    axisEnd[port][axis] = 0;
+    return value;
+}
+
 /* Raw device slots may differ from the game ports after assigning two players. */
 static PadType device_type(int port)
 {
@@ -458,7 +500,7 @@ static void update_joystick(int port)
         if (axes > adapters[a].axisL) buttonL = SDL_GetJoystickAxis(j, adapters[a].axisL);
     } else {
         /* an adapter nobody has written down: the console's own, where the left stick is the twist */
-        if (axes > 0) turned = SDL_GetJoystickAxis(j, 0);
+        if (axes > 0) turned = adapter_axis(port, 0);
     }
     if (device_type(port) == PAD_NEGCON) {
         st.twist = analogue_twist(turned);
@@ -472,7 +514,7 @@ static void update_joystick(int port)
         if (turned < -16384) st.buttons |= PAD_LEFT;
         if (turned > 16384) st.buttons |= PAD_RIGHT;
         if (a < 0 && axes > 1) {
-            Sint16 updown = SDL_GetJoystickAxis(j, 1);
+            Sint16 updown = adapter_axis(port, 1);
 
             if (updown < -16384) st.buttons |= PAD_UP;
             if (updown > 16384) st.buttons |= PAD_DOWN;
@@ -747,7 +789,16 @@ static void open_gamepad(SDL_JoystickID id)
         } else {
             /* a pad the adapter reports only as a joystick, which SDL has no gamepad mapping for */
             joysticks[port] = SDL_OpenJoystick(id);
+            if (joysticks[port] && !joystick_is_pad(joysticks[port])) {
+                PortLog("pad: %s is not a controller\n", SDL_GetJoystickName(joysticks[port]));
+                SDL_CloseJoystick(joysticks[port]);
+                joysticks[port] = NULL;
+                return;
+            }
             if (joysticks[port]) {
+                for (int axis = 0; axis < 2; axis++) {
+                    axisEnd[port][axis] = axis_end(SDL_GetJoystickAxis(joysticks[port], axis));
+                }
                 PortLog("pad: %s (joystick %d)\n", SDL_GetJoystickName(joysticks[port]), port + 1);
                 PsxPadDetectType(port, adapter_negcon(joysticks[port]) ? PAD_NEGCON : PAD_DIGITAL);
                 if (device_type(port) == PAD_NEGCON) PortLog("pad: it is a neGcon\n");
