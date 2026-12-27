@@ -1,5 +1,9 @@
 # Third-party code
 
+The Linux AppImage has the licences of the libraries built into it in `usr/share/doc/wipeoutxl/licenses`. It starts
+with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT, with squashfuse, libfuse and others linked
+in: see its page for their licences and source).
+
 ## Monkey's Audio
 
 `platform/ape.c` (decoding the music tracks of copies kept as `.ape`) is adapted from the Monkey's Audio SDK:

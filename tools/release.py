@@ -4,8 +4,10 @@
     WipeoutXL-VERSION-macOS-Universal.zip   Wipeout XL.app, one program for Apple Silicon and Intel Macs
     WipeoutXL-VERSION-Windows-x64.exe       64-bit Windows on Intel and AMD
     WipeoutXL-VERSION-Windows-arm64.exe     Windows on Arm
+    WipeoutXL-VERSION-Linux-x86_64.AppImage 64-bit Linux on Intel and AMD, the Steam Deck too
+    WipeoutXL-VERSION-Linux-aarch64.AppImage  Linux on Arm (only with --only linux-arm64)
 
-    tools/release.py [--version 0.0.4] [--only mac,windows-x64,windows-arm64] [--smoke-disc GAME.cue]
+    tools/release.py [--version 0.0.4] [--only mac,windows-x64,windows-arm64,linux-x64] [--smoke-disc GAME.cue]
 
 Each is self-contained: SDL3, libjpeg-turbo, libarchive and the compression libraries libarchive reads archives with (zlib, xz,
 zstd, lz4) are downloaded and built into the program, never the build machine's (Homebrew's are for this Mac
@@ -13,7 +15,8 @@ only). The builds are kept under build/release/, so a second run only rebuilds w
 
 Needs Xcode's command line tools, CMake and Ninja; for x64 Windows Homebrew's mingw-w64; for Windows on Arm
 llvm-mingw (https://github.com/mstorsjo/llvm-mingw: --llvm-mingw, the environment's LLVM_MINGW, or its bin/ on
-PATH). --smoke-disc boots each of the Mac program's two halves (the Intel one under Rosetta) for 900 frames.
+PATH). The Linux builds run in Docker (tools/linux/Dockerfile), on Linux as well. --smoke-disc boots each of the
+Mac program's two halves (the Intel one under Rosetta) for 900 frames.
 """
 import argparse
 import glob
@@ -51,6 +54,24 @@ LIBRARIES = [
      ["-DBUILD_SHARED_LIBS=OFF", "-DBUILD_STATIC_LIBS=ON", "-DLZ4_BUILD_CLI=OFF"]),
 ]
 
+# The Linux builds' machine: (Docker's platform, the base image: AlmaLinux 8 with GCC 14)
+LINUX = {
+    "linux-x64": ("linux/amd64", "quay.io/pypa/manylinux_2_28_x86_64:2026.12.26-1@"
+                  "sha256:277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a"),
+    "linux-arm64": ("linux/arm64", "quay.io/pypa/manylinux_2_28_aarch64:2026.12.26-1@"
+                    "sha256:26d6f1dc5123defd732bff3c3684b6b641176f73f1fedd14bf232193169de671"),
+}
+LINUX_GLIBC = (2, 28)  # the oldest C library the program runs with
+# What every Linux desktop has: the C library's parts and OpenGL. The rest is in the program, or is loaded when it
+# starts where there is one (X11, Wayland, the sound servers, libcurl).
+LINUX_LIBRARY = re.compile(r"(lib(c|m|dl|rt|pthread)\.so\.\d|ld-linux-(x86-64|aarch64)\.so\.\d|libGL\.so\.1)")
+# The start of an AppImage: a program that mounts the file system after it and runs its AppRun. (machine: SHA-256)
+APPIMAGE_RUNTIME = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-"
+APPIMAGE_RUNTIMES = {
+    "x86_64": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "aarch64": "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+}
+
 # Windows' own libraries a program may load; anything else beside it would be missing on the player's PC
 WINDOWS_DLL = re.compile(r"(api-ms-win-.*|kernel32|user32|gdi32|shell32|ole32|oleaut32|advapi32|imm32|winmm|winhttp|"
                          r"version|setupapi|cfgmgr32|opengl32|dinput8|dxgi|d3d11|d3d12|xinput.*|hid|ws2_32|"
@@ -76,11 +97,13 @@ def targets(llvm_mingw):
                 "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"],
         "windows-x64": ["-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(ROOT, "cmake", "mingw-w64-x86_64.cmake")],
         "windows-arm64": windows_arm,
+        # (the compiler's own libraries inside; one library folder, lib, for the search below)
+        **{target: ["-DCMAKE_INSTALL_LIBDIR=lib", "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc -s",
+                    "-DOpenGL_GL_PREFERENCE=LEGACY"] for target in LINUX},
     }
 
 
-def source(name, url, sha256):
-    """The library's unpacked source (downloaded once, checked against its hash)."""
+def download(url, sha256):
     archive = os.path.join(WORK, "downloads", os.path.basename(url))
     if not os.path.exists(archive):
         os.makedirs(os.path.dirname(archive), exist_ok=True)
@@ -91,6 +114,12 @@ def source(name, url, sha256):
     with open(archive, "rb") as f:
         if hashlib.sha256(f.read()).hexdigest() != sha256:
             sys.exit(f"release: {archive} is not the expected file (SHA-256); delete it to download it again")
+    return archive
+
+
+def source(name, url, sha256):
+    """The library's unpacked source (downloaded once, checked against its hash)."""
+    archive = download(url, sha256)
     folder = os.path.join(WORK, "src", re.sub(r"\.tar\.\w+$", "", os.path.basename(url)))
     if not os.path.isdir(folder):
         with tarfile.open(archive) as tar:
@@ -143,8 +172,10 @@ def build_game(target, options, prefix, jobs, version):
             if re.fullmatch(r"libzs?\.a", os.path.basename(path))]  # (libzs.a on Windows)
     if len(zlib) != 1:
         sys.exit(f"release: zlib's static library in {prefix}/lib: {zlib}")
-    found = ["-DCMAKE_PREFIX_PATH=" + prefix] if target == "mac" else ["-DCMAKE_FIND_ROOT_PATH=" + prefix]
+    found = ["-DCMAKE_FIND_ROOT_PATH=" + prefix] if target.startswith("windows") else ["-DCMAKE_PREFIX_PATH=" + prefix]
     env = dict(os.environ, PKG_CONFIG_LIBDIR=os.path.join(prefix, "lib", "pkgconfig"), PKG_CONFIG_PATH="")
+    if target in LINUX:
+        del env["PKG_CONFIG_LIBDIR"]  # (SDL finds the headers of X11, Wayland and the sound servers with it)
     if not os.path.exists(os.path.join(build, "CMakeCache.txt")):
         run("cmake", "-S", ROOT, "-B", build, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=" + ("RelWithDebInfo" if target == "mac" else "Release"),
@@ -188,6 +219,72 @@ def check_windows(exe, machine, objdump):
             sys.exit(f"release: {exe} loads {dll}, which is not part of Windows")
 
 
+def check_linux(program, machine):
+    headers = output("readelf", "-h", "-d", "-V", "-W", program)
+    if not re.search(r"Machine:.*" + machine, headers):
+        sys.exit(f"release: {program} is not for {machine}")
+    for library in re.findall(r"\(NEEDED\).*\[(.*)\]", headers):
+        if not LINUX_LIBRARY.fullmatch(library):
+            sys.exit(f"release: {program} loads {library}, which a player's Linux may not have")
+    newest = max(tuple(map(int, version.split("."))) for version in re.findall(r"Name: GLIBC_([\d.]+)", headers))
+    if newest > LINUX_GLIBC:
+        sys.exit(f"release: {program} needs glibc {newest}, newer than {LINUX_GLIBC}")
+    print("glibc needed:", ".".join(map(str, newest)), flush=True)
+
+
+def licences(folder, build):
+    """The notices of what is in the AppImage: the libraries', and those of the code in platform/third_party."""
+    os.makedirs(folder, exist_ok=True)
+    third = os.path.join(ROOT, "platform", "third_party")
+    texts = {name: os.path.join(source(name, url, sha256), file) for (name, url, sha256, _, _), file in zip(
+        LIBRARIES, ("LICENSE.md", "LICENSE", "COPYING.0BSD", "LICENSE", "lib/LICENSE"))}
+    texts["SDL3"] = os.path.join(build, "_deps", "sdl3-src", "LICENSE.txt")
+    texts["libarchive"] = os.path.join(build, "_deps", "libarchive-src", "COPYING")
+    texts["imgui"] = os.path.join(third, "imgui", "LICENSE.txt")
+    texts["lzma"] = os.path.join(third, "lzma", "LICENSE")
+    for name, path in texts.items():
+        shutil.copyfile(path, os.path.join(folder, name + ".txt"))
+    for name, header in (("pl_mpeg", "pl_mpeg.h"), ("xxhash", "xxhash/xxhash.h")):  # (their first comment)
+        with open(os.path.join(third, header)) as f, open(os.path.join(folder, name + ".txt"), "w") as out:
+            out.write(f.read().split("*/", 1)[0].split("-- Synopsis")[0].strip("/* \n") + "\n")
+
+
+def appimage(target, build, version):
+    machine = "x86_64" if target == "linux-x64" else "aarch64"
+    program = os.path.join(build, "wipeoutxl")
+    check_linux(program, "X86-64" if machine == "x86_64" else "AArch64")
+    app = os.path.join(WORK, target, "AppDir")
+    shutil.rmtree(app, ignore_errors=True)
+    run("cmake", "--install", build, "--prefix", os.path.join(app, "usr"), "--component", "wipeoutxl")
+    licences(os.path.join(app, "usr", "share", "doc", "wipeoutxl", "licenses"), build)
+    # what an AppImage has at its top: the program to run, the menu entry and its icon
+    for link, file in (("AppRun", "usr/bin/wipeoutxl"), ("wipeoutxl.desktop", "usr/share/applications/wipeoutxl.desktop"),
+                       ("wipeoutxl.png", "usr/share/icons/hicolor/128x128/apps/wipeoutxl.png"), (".DirIcon", "wipeoutxl.png")):
+        if not os.path.exists(os.path.join(app, file)):
+            sys.exit(f"release: {app}/{file} is missing")
+        os.symlink(file, os.path.join(app, link))
+    files = os.path.join(WORK, target, "files.squashfs")
+    run("mksquashfs", app, files, "-noappend", "-root-owned", "-no-xattrs", "-no-progress")
+    asset = os.path.join(ASSETS, f"WipeoutXL-{version}-Linux-{machine}.AppImage")
+    with open(asset, "wb") as out:
+        for part in (download(APPIMAGE_RUNTIME + machine, APPIMAGE_RUNTIMES[machine]), files):
+            with open(part, "rb") as f:
+                shutil.copyfileobj(f, out)
+    os.chmod(asset, 0o755)
+    return asset
+
+
+def build_in_docker(target, jobs, version):
+    """This script again for a Linux download, in its build machine."""
+    platform, base = LINUX[target]
+    image = "wipeoutxl-release-" + target
+    run("docker", "build", "--platform", platform, "--build-arg", "BASE=" + base, "-t", image,
+        os.path.join(ROOT, "tools", "linux"))
+    run("docker", "run", "--rm", "--init", "--platform", platform, "--user", f"{os.getuid()}:{os.getgid()}",
+        "-v", f"{ROOT}:{ROOT}", "-w", ROOT, image,
+        "python3", "tools/release.py", "--only", target, "--version", version, "-j", str(jobs))
+
+
 def smoke(program, disc, arch):
     """Boots the game from `disc` with one half of the Mac program for 900 frames, hidden and silent."""
     save = os.path.join(WORK, "smoke-" + arch)
@@ -208,7 +305,7 @@ def smoke(program, disc, arch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--version", help="the release's version in the file names (default: git describe)")
-    parser.add_argument("--only", default="mac,windows-x64,windows-arm64", help="the downloads to build")
+    parser.add_argument("--only", default="mac,windows-x64,windows-arm64,linux-x64", help="the downloads to build")
     parser.add_argument("--llvm-mingw", default=os.environ.get("LLVM_MINGW"), help="the llvm-mingw toolchain")
     parser.add_argument("--smoke-disc", help="a disc image (.cue) to boot the Mac program with")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
@@ -225,6 +322,9 @@ def main():
     made = []
     for target in chosen:
         print(f"\n==== {target} ====", flush=True)
+        if target in LINUX and not os.environ.get("WIPEOUT_RELEASE_CONTAINER"):
+            build_in_docker(target, args.jobs, version)
+            continue  # (it has listed what it made)
         prefix = build_libraries(target, every[target], args.jobs)
         build = build_game(target, every[target], prefix, args.jobs, version)
         if target == "mac":
@@ -237,6 +337,8 @@ def main():
             if os.path.exists(asset):
                 os.remove(asset)
             run("zip", "-r", "-y", "-q", asset, "Wipeout XL.app", cwd=build)
+        elif target in LINUX:
+            asset = appimage(target, build, version)
         else:
             exe = os.path.join(build, "wipeoutxl.exe")
             with open(os.path.join(build, "CMakeCache.txt")) as f:
