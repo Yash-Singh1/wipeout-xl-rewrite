@@ -146,7 +146,8 @@ built into it from source rather than taken from Homebrew.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the tests on Linux and macOS and builds
 all of these, the web page and the phone apps on every push; a run's page keeps its
-macOS, Windows and Linux builds for 14 days. Releases are still made by hand.
+macOS, Windows and Linux builds for 14 days. For a release, push its tag (`v0.0.10`): once
+everything passes, the four downloads are in a draft release, to add notes to and publish.
 
 The AppImage is built in Docker (`tools/linux/Dockerfile`, AlmaLinux 8), so
 `tools/release.py --only linux-x64` works on Linux too; `--only linux-arm64`

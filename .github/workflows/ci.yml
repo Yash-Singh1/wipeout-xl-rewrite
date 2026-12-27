@@ -1,11 +1,13 @@
 # Tests the game's code on Linux and macOS and builds every download, on each push and pull request.
-# The game's disc is not here: the tests that need it skip. The builds are kept 14 days on the run's page; nothing
-# is released from here (tools/release.py makes the same files for a release).
+# The game's disc is not here: the tests that need it skip. The builds are kept 14 days on the run's page.
+# A version's tag (v0.0.10) also puts its downloads in a draft release, once everything passed: write its notes and
+# publish it on GitHub.
 name: CI
 
 on:
   push:
     branches: ['**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test-linux:
@@ -143,3 +145,28 @@ jobs:
       - name: Build
         working-directory: platform/android
         run: gradle --no-daemon assembleDebug
+
+  release:
+    name: Draft the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-linux, test-mac, downloads, web, ios, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: WipeoutXL-*
+          path: downloads
+          merge-multiple: true
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for file in macOS-Universal.zip Windows-x64.exe Windows-arm64.exe Linux-x86_64.AppImage; do
+            test -s "downloads/WipeoutXL-$version-$file"
+          done
+          gh release create "$GITHUB_REF_NAME" downloads/* --draft --verify-tag --title "$version" --notes ""
