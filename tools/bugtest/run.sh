@@ -76,6 +76,9 @@ fi
 ${CC:-cc} -O1 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_render_switch.c \
     $(pkg-config --libs sdl3) -lm -o "$test_build/render_switch"
 "$test_build/render_switch"
+${CC:-cc} -O1 -Wno-deprecated-declarations -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_gl_errors.c \
+    $(pkg-config --libs sdl3) -o "$test_build/gl_errors"
+"$test_build/gl_errors"
 ${CC:-cc} -O2 -D_FORTIFY_SOURCE=2 -include platform/include/port.h -iquote game/include \
     tools/bugtest/test_card_label.c -o "$test_build/card_label"
 "$test_build/card_label" TESTSAVE

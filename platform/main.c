@@ -251,6 +251,33 @@ static const char *MobileDisc(void)
 }
 #endif
 
+#if defined(SDL_PLATFORM_WINDOWS) && !defined(PORT_SECOND_GAME)
+/* The program has no console, and SDL's log then only reaches a debugger: it goes where stderr does. Without one
+   (not started from a script or a launcher that takes it) both go to wipeoutxl.log beside the memory cards, so
+   that a player can send why the game stopped. */
+static void SDLCALL LogLine(void *user, int category, SDL_LogPriority priority, const char *message)
+{
+    (void)user;
+    (void)category;
+    (void)priority;
+    fprintf(stderr, "%s\n", message);
+}
+
+static void StartLog(void)
+{
+    char path[1200];
+
+    if (_fileno(stderr) < 0) {
+        SDL_snprintf(path, sizeof(path), "%s/wipeoutxl.log", portConfig.savePath ? portConfig.savePath : ".");
+        if (!freopen(path, "w", stderr) && !freopen("NUL", "w", stderr)) {
+            return;
+        }
+    }
+    setvbuf(stderr, NULL, _IONBF, 0); /* (abort() writes out nothing) */
+    SDL_SetLogOutputFunction(LogLine, NULL);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const char *value;
@@ -317,6 +344,9 @@ int main(int argc, char **argv)
         return 1;
     }
 #ifndef PORT_SECOND_GAME /* (the second player's game runs in the first's program: SDL is the first's) */
+#ifdef SDL_PLATFORM_WINDOWS
+    StartLog();
+#endif
     if (portConfig.muted) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     }

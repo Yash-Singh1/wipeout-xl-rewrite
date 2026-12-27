@@ -88,7 +88,7 @@ typedef struct RenderCopy {
 } RenderCopy;
 typedef struct RenderCaps {
     int maxTextureSize, maxArrayLayers, asyncReadback;
-    char deviceName[160];
+    char deviceName[160], driver[128]; /* driver: its version, where the API tells */
 } RenderCaps;
 typedef struct RenderDevice RenderDevice;
 typedef struct RenderDeviceOps {

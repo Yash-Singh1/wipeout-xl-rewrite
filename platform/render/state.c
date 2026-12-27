@@ -48,9 +48,23 @@ static int activeUnit, unpackAlignment = 4, unpackRowLength, program;
 static RenderDraw state;
 static RenderUniforms uniforms[RENDER_SHADER_COUNT];
 static float clearColour[4];
+/* The picture may be wrong, but the game goes on. (One that fails in every picture is not logged for ever.) */
 static void Failed(const char *what) {
+    static int logged;
     SDL_snprintf(error, sizeof(error), "%s: %s", what, SDL_GetError());
-    SDL_Log("renderer: %s", error);
+    if (logged++ < 50)
+        SDL_Log("renderer: %s", error);
+}
+/* Nothing left to draw with: the player is told what to report. The hidden test runs show no box. */
+static void Fatal(const char *what) {
+    char message[768];
+    Failed(what);
+    SDL_snprintf(message, sizeof(message), "The graphics failed, and the game has to stop.\n\n%s\n%s on %s\n%s",
+                 error, RenderBackendName(backend), device.caps.deviceName, device.caps.driver);
+    SDL_Log("%s", message);
+    if (renderWindow && !SDL_getenv("WIPEOUT_HIDDEN"))
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Wipeout XL", message, NULL);
+    abort();
 }
 static size_t PixelBytes(RenderFormat f) { return f == RENDER_R16_UINT ? 2 : 4; }
 static size_t ImageBytes(RenderImageDesc d) {
@@ -82,8 +96,9 @@ static int Slot(const void *data, size_t stride, int count) {
     for (int i = 1; i < count; i++)
         if (!*(const int *)((const uint8_t *)data + i * stride))
             return i;
-    SDL_Log("renderer resource table exhausted");
-    abort();
+    SDL_SetError("resource table exhausted");
+    Fatal("renderer");
+    return 0;
 }
 const RenderDevice *RenderActiveDevice(void) { return &device; }
 RenderBackend RenderActiveBackend(void) { return backend; }
@@ -171,7 +186,7 @@ int RenderStartBackend(void *window, RenderBackend selected) {
     device.ops->activate(&device, 1);
     started = 1;
     error[0] = 0;
-    SDL_Log("renderer: %s on %s", RenderBackendName(backend), device.caps.deviceName);
+    SDL_Log("renderer: %s on %s %s", RenderBackendName(backend), device.caps.deviceName, device.caps.driver);
     return 1;
 }
 int RgInit(void) { return started || RenderStart(NULL); }
@@ -471,7 +486,7 @@ void RgTexSubImage3D(int kind, int level, int x, int y, int layer, int w, int h,
         for (int z = 0; z < layers; z++) {
             if (!device.ops->upload(&device, im->native, (RenderRect){x, y, w, h}, layer + z,
                                     (const uint8_t *)data + inputRow * h * z, inputRow)) {
-                Failed("texture upload"); abort();
+                Failed("texture upload");
             }
         }
         im->dirty = 1;
@@ -484,7 +499,7 @@ void RgTexSubImage3D(int kind, int level, int x, int y, int layer, int w, int h,
     if (im->desc.layers == 1 && im->desc.format == RENDER_RGBA8 && ImageBytes(im->desc) >= 4 * 1024 * 1024) {
         size_t packedRow = (size_t)w * bpp;
         uint8_t *packed = SDL_malloc(packedRow * h);
-        if (!packed) abort();
+        if (!packed) Fatal("texture upload");
         for (int j = 0; j < h; j++) {
             uint8_t *dst = packed + j * packedRow;
             const uint8_t *src = (const uint8_t *)data + j * inputRow;
@@ -497,22 +512,22 @@ void RgTexSubImage3D(int kind, int level, int x, int y, int layer, int w, int h,
         }
         int ok = device.ops->upload(&device, im->native, (RenderRect){x, y, w, h}, layer, packed, packedRow);
         SDL_free(packed);
-        if (!ok) { Failed("texture upload"); abort(); }
+        if (!ok) Failed("texture upload");
         im->dirty = 1;
         return;
     }
     size_t row = (size_t)im->desc.width * bpp, plane = row * im->desc.height;
     if (im->desc.layers > 1) {
         if (!im->layerShadows) im->layerShadows = SDL_calloc(im->desc.layers, sizeof(uint8_t *));
-        if (!im->layerShadows) abort();
+        if (!im->layerShadows) Fatal("texture upload");
     } else if (!im->shadow) im->shadow = SDL_calloc(1, plane);
-    if (im->desc.layers == 1 && !im->shadow) abort();
+    if (im->desc.layers == 1 && !im->shadow) Fatal("texture upload");
     for (int z = 0; z < layers; z++) {
         uint8_t *pixels = im->shadow;
         if (im->layerShadows) {
             if (!im->layerShadows[layer + z]) im->layerShadows[layer + z] = SDL_calloc(1, plane);
             pixels = im->layerShadows[layer + z];
-            if (!pixels) abort();
+            if (!pixels) Fatal("texture upload");
         }
         for (int j = 0; j < h; j++) {
             uint8_t *dst = pixels + row * (y + j) + (size_t)x * bpp;
@@ -529,7 +544,6 @@ void RgTexSubImage3D(int kind, int level, int x, int y, int layer, int w, int h,
                                 pixels + row * y + (size_t)x * bpp,
                                 row)) {
             Failed("texture upload");
-            abort();
         }
     }
 }
@@ -551,8 +565,7 @@ void RgTexImage3D(int kind, int level, int format, int w, int h, int layers, int
     im->desc = (RenderImageDesc){w, h, layers, mipmaps, f};
     im->native = device.ops->image(&device, im->desc);
     if (!im->native) {
-        Failed("texture allocation");
-        abort();
+        Fatal("texture allocation");
     }
     if (data)
         RgTexSubImage3D(kind, level, 0, 0, 0, w, h, layers, input, type, data);
@@ -567,8 +580,7 @@ void RgGenerateMipmap(int kind) {
         im->desc.mipmaps = 1;
         uintptr_t next = device.ops->image(&device, im->desc);
         if (!next) {
-            Failed("mipmap allocation");
-            abort();
+            Fatal("mipmap allocation");
         }
         if (im->dirty) {
             RenderCopy copy = {{im->native, 0, 0},
@@ -656,8 +668,7 @@ void RgBufferData(int kind, size_t size, const void *data, int usage) {
     if (keepShadow) {
         void *copy = SDL_realloc(b->shadow, size);
         if (!copy && size) {
-            Failed("vertex allocation");
-            abort();
+            Fatal("vertex allocation");
         }
         b->shadow = copy;
         if (data) memcpy(copy, data, size);
@@ -672,7 +683,6 @@ void RgBufferData(int kind, size_t size, const void *data, int usage) {
     if (b->native && device.ops->writeBuffer) {
         if (!device.ops->writeBuffer(&device, b->native, upload, size, b->kind)) {
             Failed("buffer upload");
-            abort();
         }
     } else {
         if (b->native)
@@ -761,7 +771,6 @@ void RgClear(RgBits flags) {
     memcpy(c.rgba, clearColour, sizeof(clearColour));
     if (!device.ops->clear(&device, &c)) {
         Failed("clear");
-        abort();
     }
     if (c.colour)
         Dirty(drawTarget, 0);
@@ -794,7 +803,6 @@ void RgDrawArrays(int kind, int first, int count) {
     }
     if (!device.ops->draw(&device, &state)) {
         Failed("draw");
-        abort();
     }
     Dirty(drawTarget, 0);
     if (state.pipeline.depthWrite)
@@ -807,7 +815,6 @@ void RgBlitFramebuffer(int x, int y, int r, int b, int tx, int ty, int tr, int t
                     filter == RG_LINEAR,  !!(flags & RG_DEPTH_BUFFER_BIT)};
     if (!device.ops->copy(&device, &c)) {
         Failed("copy");
-        abort();
     }
     Dirty(drawTarget, c.depth);
 }
@@ -816,7 +823,6 @@ void RgCopyTexSubImage2D(int kind, int level, int x, int y, int fx, int fy, int 
     RenderCopy c = {TargetOf(readTarget), {im->native, 0, 0}, {fx, fy, w, h}, {x, y, w, h}, 0, 0};
     if (!device.ops->copy(&device, &c)) {
         Failed("texture copy");
-        abort();
     }
     im->dirty = 1;
 }
@@ -824,7 +830,7 @@ void RgReadPixels(int x, int y, int w, int h, int format, int type, void *pixels
     if (!device.ops->read(&device, TargetOf(readTarget), (RenderRect){x, y, w, h},
                           format == RG_DEPTH_COMPONENT ? RENDER_DEPTH : RENDER_RGBA8, pixels)) {
         Failed("readback");
-        abort();
+        memset(pixels, 0, (size_t)w * h * 4);
     }
 }
 void RgFinish(void) { device.ops->finish(&device); }
@@ -856,7 +862,6 @@ void RgDrawUI(RgHandle vertices, RgHandle indices, RgHandle image, RenderRect cl
         draw.samplers[0].mipmaps = 0;
     if (!device.ops->draw(&device, &draw)) {
         Failed("console draw");
-        abort();
     }
 }
 

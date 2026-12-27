@@ -64,6 +64,8 @@ Local builds can leave the option off to embed shader source with `tools/embed_s
 
 Metal recycles upload and vertex buffers only after their last possible command has completed. The per-device pool retains at most 64 buffers and 64 MiB. Full clears keep their encoder open for following draws, and each encoder caches draw bindings. Clears, copies, transfers and encoder changes invalidate that cache.
 
+OpenGL keeps an error until it is asked for, so one found after an allocation, upload or readback can be an earlier call's, or an overlay's from inside the swap. The operation is repeated once and fails only on an error of its own; the usual case still asks the driver once, and WebGL uploads never do. A failed upload, draw, copy or readback is logged and the game goes on. A failed allocation stops it, with a message box that names the operation, the error code, the card and the driver version. On Windows the same goes to `wipeoutxl.log` in the folder of the memory cards (`%APPDATA%\Psygnosis\WipeoutXL` unless another was chosen), or to standard error when the program was started with one.
+
 ## Validation
 
 ```

@@ -45,6 +45,22 @@ static GLenum ImageType(RenderFormat f) {
            : f == RENDER_DEPTH  ? GL_FLOAT
                                 : GL_UNSIGNED_BYTE;
 }
+/* OpenGL keeps an error until it is asked for, so the one found after an operation can be an earlier
+   call's: a clear of a window the system gives no pixels, an overlay's in the swap. The operations
+   that check are therefore done once more after an error, and fail only when they raise one again.
+   This takes all that wait (a lost context never runs out of them) and returns the first. */
+static GLenum TakeError(const char *after) {
+    static GLenum logged;
+    GLenum first = glGetError();
+    if (first == GL_NO_ERROR)
+        return first;
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+    }
+    if (first != logged)
+        SDL_Log("renderer: OpenGL error 0x%04X, of the %s or an earlier call", first, after);
+    logged = first;
+    return first;
+}
 static GLuint Shader(GLenum type, const char *source) {
     const char *parts[] = {PORT_GLSL_VERSION, source};
     GLuint shader = glCreateShader(type);
@@ -137,6 +153,7 @@ static int Create(RenderDevice *d, void *window) {
     glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &d->caps.maxArrayLayers);
     SDL_strlcpy(d->caps.deviceName, (const char *)glGetString(GL_RENDERER),
                 sizeof(d->caps.deviceName));
+    SDL_strlcpy(d->caps.driver, (const char *)glGetString(GL_VERSION), sizeof(d->caps.driver));
 #ifdef GPU_READ_ASYNC
     d->caps.asyncReadback = 1;
 #endif
@@ -172,18 +189,23 @@ static uintptr_t NewImage(RenderDevice *d, RenderImageDesc desc) {
     GLint format = desc.format == RENDER_R16_UINT ? GL_R16UI
                    : desc.format == RENDER_DEPTH  ? GL_DEPTH_COMPONENT24
                                                   : GL_RGBA8;
+    GLenum type = desc.format == RENDER_DEPTH ? GL_UNSIGNED_INT : ImageType(desc.format);
+    GLenum failed = GL_INVALID_OPERATION;
     glGenTextures(1, &im->name);
     glBindTexture(target, im->name);
-    if (desc.layers > 1)
-        glTexImage3D(target, 0, format, desc.width, desc.height, desc.layers, 0,
-                     ImageFormat(desc.format),
-                     desc.format == RENDER_DEPTH ? GL_UNSIGNED_INT : ImageType(desc.format), NULL);
-    else
-        glTexImage2D(target, 0, format, desc.width, desc.height, 0, ImageFormat(desc.format),
-                     desc.format == RENDER_DEPTH ? GL_UNSIGNED_INT : ImageType(desc.format), NULL);
-    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    if (glGetError() != GL_NO_ERROR) {
+    for (int tries = 0; failed && tries < 2; tries++) {
+        if (desc.layers > 1)
+            glTexImage3D(target, 0, format, desc.width, desc.height, desc.layers, 0,
+                         ImageFormat(desc.format), type, NULL);
+        else
+            glTexImage2D(target, 0, format, desc.width, desc.height, 0, ImageFormat(desc.format),
+                         type, NULL);
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        failed = TakeError("texture allocation");
+    }
+    if (failed) {
+        SDL_SetError("OpenGL error 0x%04X (%dx%dx%d)", failed, desc.width, desc.height, desc.layers);
         glDeleteTextures(1, &im->name);
         SDL_free(im);
         return 0;
@@ -206,21 +228,25 @@ static int Upload(RenderDevice *d, uintptr_t p, RenderRect r, int layer, const v
     glBindTexture(target, im->name);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(rowBytes / bpp));
-    if (im->desc.layers > 1)
-        glTexSubImage3D(target, 0, r.x, r.y, layer, r.w, r.h, 1, ImageFormat(im->desc.format),
-                        ImageType(im->desc.format), pixels);
-    else
-        glTexSubImage2D(target, 0, r.x, r.y, r.w, r.h, ImageFormat(im->desc.format),
-                        ImageType(im->desc.format), pixels);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    /* Validated rectangles/formats come from the shared renderer. Polling the
-       driver after every upload forces WebGL command-stream synchronization.
-       Allocation and shader errors are still checked on their cold paths. */
+    GLenum failed = GL_INVALID_OPERATION;
+    for (int tries = 0; failed && tries < 2; tries++) {
+        if (im->desc.layers > 1)
+            glTexSubImage3D(target, 0, r.x, r.y, layer, r.w, r.h, 1, ImageFormat(im->desc.format),
+                            ImageType(im->desc.format), pixels);
+        else
+            glTexSubImage2D(target, 0, r.x, r.y, r.w, r.h, ImageFormat(im->desc.format),
+                            ImageType(im->desc.format), pixels);
+        /* Validated rectangles/formats come from the shared renderer. Polling the
+           driver after every upload forces WebGL command-stream synchronization.
+           Allocation and shader errors are still checked on their cold paths. */
 #ifdef __EMSCRIPTEN__
-    return 1;
+        failed = GL_NO_ERROR;
 #else
-    return glGetError() == GL_NO_ERROR;
+        failed = TakeError("texture upload");
 #endif
+    }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    return !failed || SDL_SetError("OpenGL error 0x%04X", failed);
 }
 static void Target(GlDevice *g, RenderTarget t, GLenum which) {
     if (t.window) {
@@ -241,8 +267,12 @@ static int Read(RenderDevice *d, RenderTarget target, RenderRect r, RenderFormat
     ((GlDevice *)d->data)->valid = 0;
     Target(d->data, target, GL_READ_FRAMEBUFFER);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(r.x, r.y, r.w, r.h, ImageFormat(format), ImageType(format), pixels);
-    return glGetError() == GL_NO_ERROR;
+    GLenum failed = GL_INVALID_OPERATION;
+    for (int tries = 0; failed && tries < 2; tries++) {
+        glReadPixels(r.x, r.y, r.w, r.h, ImageFormat(format), ImageType(format), pixels);
+        failed = TakeError("readback");
+    }
+    return !failed || SDL_SetError("OpenGL error 0x%04X", failed);
 }
 static void Mipmaps(RenderDevice *d, uintptr_t p) {
     ((GlDevice *)d->data)->valid = 0;
