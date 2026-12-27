@@ -8,7 +8,7 @@ static u_long ordering[8192];
 static int linked;
 static void *packet;
 static u_long *packetSlot;
-static int originalLook;
+static volatile int originalLook; /* (volatile: GCC 14 at -O1 otherwise carries GouraudColours's answer across its change) */
 int PortOriginalLooks(void) { return originalLook; }
 int PortTracing(void) { return 0; }
 int PortScreenMargin(void) { return 0; }

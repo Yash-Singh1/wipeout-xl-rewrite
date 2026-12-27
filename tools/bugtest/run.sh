@@ -15,11 +15,11 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
 "$test_build/hud_fill"
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
     -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_movie.c $(pkg-config --libs sdl3) -o "$test_build/movie"
+    tools/bugtest/test_movie.c $(pkg-config --libs sdl3) -lm -o "$test_build/movie"
 "$test_build/movie"
 
 ${CC:-cc} -O2 -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_glyph_strokes.c platform/keyglyphs.c $(pkg-config --libs sdl3) -o "$test_build/glyph_strokes"
+    tools/bugtest/test_glyph_strokes.c platform/keyglyphs.c $(pkg-config --libs sdl3) -lm -o "$test_build/glyph_strokes"
 "$test_build/glyph_strokes"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
@@ -28,17 +28,17 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
 "$test_build/lobby"
 
 ${CC:-cc} -O2 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_second_exit.c \
-    $(pkg-config --libs sdl3) -o "$test_build/second_exit"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/second_exit"
 "$test_build/second_exit"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
     -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) tools/bugtest/test_ordering_cycle.c \
-    $(pkg-config --libs sdl3) -o "$test_build/ordering_cycle"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/ordering_cycle"
 "$test_build/ordering_cycle"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
     -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) tools/bugtest/test_menu_reuse.c \
-    $(pkg-config --libs sdl3) -o "$test_build/menu_reuse"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/menu_reuse"
 "$test_build/menu_reuse"
 
 ${CC:-cc} -O2 -ffunction-sections -fdata-sections $discard \
@@ -46,29 +46,29 @@ ${CC:-cc} -O2 -ffunction-sections -fdata-sections $discard \
 "$test_build/projection_cache"
 
 ${CC:-cc} -O1 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_downsample_settings.c \
-    $(pkg-config --libs sdl3) -o "$test_build/downsample_settings"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/downsample_settings"
 "$test_build/downsample_settings"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_framecap_storage.c \
-    $(pkg-config --libs sdl3) -o "$test_build/framecap_storage"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/framecap_storage"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_rumble_stop.c \
-    $(pkg-config --libs sdl3) -o "$test_build/rumble_stop"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/rumble_stop"
 "$test_build/rumble_stop"
 "$test_build/framecap_storage"
 
 # Keep the portable encoder covered, plus the optional SIMD codec when installed.
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_framecap_codec.c \
-    $(pkg-config --libs sdl3) -o "$test_build/framecap_codec"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/framecap_codec"
 "$test_build/framecap_codec"
 if pkg-config --exists libturbojpeg; then
     for test in framecap_storage framecap_codec; do
         ${CC:-cc} -O1 -DPORT_HAVE_TURBOJPEG -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
             -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3 libturbojpeg) "tools/bugtest/test_$test.c" \
-            $(pkg-config --libs sdl3 libturbojpeg) -o "$test_build/${test}_turbo"
+            $(pkg-config --libs sdl3 libturbojpeg) -lm -o "$test_build/${test}_turbo"
         "$test_build/${test}_turbo"
     done
 fi
@@ -77,7 +77,7 @@ ${CC:-cc} -O1 -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_render_s
     $(pkg-config --libs sdl3) -lm -o "$test_build/render_switch"
 "$test_build/render_switch"
 ${CC:-cc} -O1 -Wno-deprecated-declarations -Iplatform $(pkg-config --cflags sdl3) tools/bugtest/test_gl_errors.c \
-    $(pkg-config --libs sdl3) -o "$test_build/gl_errors"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/gl_errors"
 "$test_build/gl_errors"
 ${CC:-cc} -O2 -D_FORTIFY_SOURCE=2 -include platform/include/port.h -iquote game/include \
     tools/bugtest/test_card_label.c -o "$test_build/card_label"
@@ -129,14 +129,14 @@ fi
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
     -include platform/include/port.h -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) \
     tools/bugtest/test_far_lifetime.c platform/psx/gte.c platform/psx/gte_tables.c \
-    game/src/skeleton.c platform/psx/libgte.c game/src/utils.c $(pkg-config --libs sdl3) \
+    game/src/skeleton.c platform/psx/libgte.c game/src/utils.c $(pkg-config --libs sdl3) -lm \
     -lm -o "$test_build/far_lifetime"
 "$test_build/far_lifetime"
 
 for test in guest_sky guest_animation; do
     ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
         -Iplatform -Iplatform/psx -iquote game/include $(pkg-config --cflags sdl3) \
-        "tools/bugtest/test_$test.c" $(pkg-config --libs sdl3) -o "$test_build/$test"
+        "tools/bugtest/test_$test.c" $(pkg-config --libs sdl3) -lm -o "$test_build/$test"
     "$test_build/$test"
 done
 
@@ -154,10 +154,10 @@ done
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -DPORT_VERSION='"0.0.6"' \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_updates.c $(pkg-config --libs sdl3) -o "$test_build/updates"
+    tools/bugtest/test_updates.c $(pkg-config --libs sdl3) -lm -o "$test_build/updates"
 "$test_build/updates"
 ${CC:-cc} -O1 -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_updates_web.c $(pkg-config --libs sdl3) -o "$test_build/updates_web"
+    tools/bugtest/test_updates_web.c $(pkg-config --libs sdl3) -lm -o "$test_build/updates_web"
 
 "$test_build/updates_web"
 
@@ -167,7 +167,7 @@ ${CXX:-c++} -std=c++17 -O1 -ffunction-sections -fdata-sections $discard -DPORT_V
     -Iplatform -Iplatform/psx -I"$imgui" $(pkg-config --cflags sdl3) \
     tools/bugtest/test_update_navigation.cpp "$imgui/imgui.cpp" "$imgui/imgui_draw.cpp" \
     "$imgui/imgui_tables.cpp" "$imgui/imgui_widgets.cpp" "$imgui/backends/imgui_impl_sdl3.cpp" \
-    $(pkg-config --libs sdl3) -o "$test_build/update_navigation"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/update_navigation"
 "$test_build/update_navigation"
 
 # Run track reaction on a steep guest descent with the production integer helpers.
@@ -180,7 +180,7 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
 # The input tests drive a real SDL virtual controller and the game's button decoder.
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations -Wno-pointer-sign \
     -include platform/include/port.h -iquote game/include -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_steering.c platform/psx/pad.c game/src/pad.c $(pkg-config --libs sdl3) -o "$test_build/steering"
+    tools/bugtest/test_steering.c platform/psx/pad.c game/src/pad.c $(pkg-config --libs sdl3) -lm -o "$test_build/steering"
 "$test_build/steering"
 for test in steering_target steering_ghost guest_motion guest_sign; do
     ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations -Wno-pointer-sign \
@@ -194,31 +194,31 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
 "$test_build/guest_1995"
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -iquote game/include \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_steering_recording.c \
-    $(pkg-config --libs sdl3) -o "$test_build/steering_recording"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/steering_recording"
 "$test_build/steering_recording"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -iquote game/include \
     -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_link_timing.c \
-    $(pkg-config --libs sdl3) -o "$test_build/link_timing"
+    $(pkg-config --libs sdl3) -lm -o "$test_build/link_timing"
 "$test_build/link_timing"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Iplatform $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_saturn_viewport.c $(pkg-config --libs sdl3) -o "$test_build/saturn_viewport"
+    tools/bugtest/test_saturn_viewport.c $(pkg-config --libs sdl3) -lm -o "$test_build/saturn_viewport"
 "$test_build/saturn_viewport"
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Iplatform \
     -include platform/include/port.h -iquote game/include $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_saturn_font.c game/data/ships_data.c $(pkg-config --libs sdl3) -o "$test_build/saturn_font"
+    tools/bugtest/test_saturn_font.c game/data/ships_data.c $(pkg-config --libs sdl3) -lm -o "$test_build/saturn_font"
 "$test_build/saturn_font"
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Iplatform -Iplatform/psx -iquote game/include \
     $(pkg-config --cflags sdl3) tools/bugtest/test_saturn_text.c platform/psx/gte.c platform/psx/gte_tables.c \
     $(pkg-config --libs sdl3) -lm -o "$test_build/saturn_text"
 "$test_build/saturn_text"
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Iplatform -iquote game/include $(pkg-config --cflags sdl3) \
-    tools/bugtest/test_saturn_art.c $(pkg-config --libs sdl3) -o "$test_build/saturn_art"
+    tools/bugtest/test_saturn_art.c $(pkg-config --libs sdl3) -lm -o "$test_build/saturn_art"
 "$test_build/saturn_art"
 
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Iplatform -Iplatform/psx \
-    $(pkg-config --cflags sdl3) tools/bugtest/test_link_lifecycle.c $(pkg-config --libs sdl3) \
+    $(pkg-config --cflags sdl3) tools/bugtest/test_link_lifecycle.c $(pkg-config --libs sdl3) -lm \
     -o "$test_build/link_lifecycle"
 "$test_build/link_lifecycle"
 

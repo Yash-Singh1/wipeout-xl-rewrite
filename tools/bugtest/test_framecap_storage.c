@@ -5,6 +5,7 @@
 #define STBI_ONLY_JPEG
 #include "../../platform/psx/framecap.c"
 #include <assert.h>
+#include <stdlib.h>
 #include <unistd.h>
 void RenderTrimMemory(void) {}
 void PortLog(const char *format, ...) {}

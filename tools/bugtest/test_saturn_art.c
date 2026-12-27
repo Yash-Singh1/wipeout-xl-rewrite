@@ -1,6 +1,7 @@
 /* Generated HUD bars must match their draw origin; pipe sprites retain the disc's pixels. */
 #include "../../platform/saturn_art.c"
 #include <assert.h>
+int puts(const char *);
 
 static unsigned char vdp1[0x80000], vdp2[0x80000], cram[0x1000];
 static unsigned char map[64 * 64 * 2], pipeSprites[4 + 13 * 4 + 13 * 16];
