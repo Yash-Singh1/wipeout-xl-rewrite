@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Wipeout XL
+GenericName=Racing game
+Comment=Wipeout XL / 2097, from your own copy of the game's disc
+Exec=wipeoutxl
+Icon=wipeoutxl
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=wipeout;2097;racing;
+StartupWMClass=wipeoutxl

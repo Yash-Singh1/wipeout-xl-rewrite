@@ -2,6 +2,7 @@
 #include "../../platform/updates.c"
 #include "../../platform/settings.c"
 #include <assert.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 PortConfig portConfig;

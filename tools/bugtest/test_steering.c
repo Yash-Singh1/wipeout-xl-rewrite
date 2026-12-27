@@ -255,6 +255,78 @@ int main(void)
     Set("frame_cap", "15"); assert(portSettings.frameCap == 15);
     Set("frame_cap", "1"); assert(portSettings.frameCap == 15);
     Set("frame_cap", "1001"); assert(portSettings.frameCap == 1000);
+    /* Linux lists a keyboard's power and media keys as joysticks. They must not hold a direction, nor take a port;
+       a real adapter with a single axis, or with none, must still work. */
+    {
+        static const struct { const char *name; int axes, value, opened; } devices[] = {
+            {"Keychron C3 Pro System Control", 1, -32768, 0},
+            {"Wireless Receiver Consumer Control", 37, -32768, 0},
+            {"keyboard with another name", 1, -32768, 0},
+            {"one-axis adapter", 1, 0, 1},
+            {"two-axis pad", 2, 0, 1},
+            {"adapter resting at an end", 2, -32768, 1},
+            {"buttons only", 0, 0, 1}};
+
+        for (size_t k = 0; k < SDL_arraysize(devices); k++) {
+            SDL_VirtualJoystickDesc other;
+            SDL_JoystickID otherId;
+            SDL_Joystick *held;
+            int port, axis;
+
+            SDL_INIT_INTERFACE(&other);
+            other.type = SDL_JOYSTICK_TYPE_UNKNOWN;
+            other.naxes = (Uint16)devices[k].axes;
+            other.nbuttons = 16;
+            other.name = devices[k].name;
+            otherId = SDL_AttachVirtualJoystick(&other);
+            assert(otherId && !SDL_IsGamepad(otherId));
+            held = SDL_OpenJoystick(otherId);
+            assert(held);
+            for (axis = 0; axis < devices[k].axes; axis++) {
+                assert(SDL_SetJoystickVirtualAxis(held, axis, (Sint16)devices[k].value));
+            }
+            SDL_UpdateJoysticks();
+            open_gamepad(otherId);
+            port = GamepadPort((int)otherId);
+            assert((port >= 0) == devices[k].opened);
+            if (port >= 0) {
+                assert(gamepadState[port].buttons == 0);
+                assert(SDL_SetJoystickVirtualButton(held, 14, true));
+                SDL_UpdateJoysticks(); update_port(port);
+                assert(gamepadState[port].buttons == 1u << 14);
+                assert(SDL_SetJoystickVirtualButton(held, 14, false));
+                if (devices[k].axes) {
+                    /* it steers once it has moved, to the end it was at as well */
+                    assert(SDL_SetJoystickVirtualAxis(held, 0, 32767));
+                    SDL_UpdateJoysticks(); update_port(port);
+                    assert(gamepadState[port].buttons == PAD_RIGHT);
+                    assert(SDL_SetJoystickVirtualAxis(held, 0, -32768));
+                    SDL_UpdateJoysticks(); update_port(port);
+                    assert(gamepadState[port].buttons == PAD_LEFT);
+                }
+                close_gamepad(otherId);
+            }
+            SDL_CloseJoystick(held);
+            assert(SDL_DetachVirtualJoystick(otherId));
+        }
+    }
+    /* A keyboard found before the gamepad leaves it the first port. */
+    {
+        SDL_VirtualJoystickDesc keyboard;
+        SDL_JoystickID keyboardId;
+
+        close_gamepad(id);
+        SDL_INIT_INTERFACE(&keyboard);
+        keyboard.naxes = 1;
+        keyboard.nbuttons = 16;
+        keyboard.name = "Keychron C3 Pro System Control";
+        keyboardId = SDL_AttachVirtualJoystick(&keyboard);
+        assert(keyboardId);
+        open_gamepad(keyboardId);
+        open_gamepad(id);
+        assert(GamepadPort((int)keyboardId) < 0 && GamepadPort((int)id) == 0);
+        assert(SDL_DetachVirtualJoystick(keyboardId));
+    }
     SDL_CloseGamepad(gamepads[0]);
     gamepads[0] = NULL;
     SDL_CloseJoystick(stick);
@@ -265,6 +337,7 @@ int main(void)
     PsxPadSdlShutdown();
     assert(SDL_WasInit(SDL_INIT_GAMEPAD));
     SDL_Quit();
-    puts("analog steering, bindings, menus, focus, live Automatic selection and NeGcon hotplug: OK");
+    puts("analog steering, bindings, menus, focus, live Automatic selection, NeGcon hotplug and "
+         "keyboards' extra devices: OK");
     return 0;
 }

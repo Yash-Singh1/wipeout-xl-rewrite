@@ -60,13 +60,34 @@ int PortUpdateFetch(char *url, size_t size)
     return ok;
 }
 #elif defined(PORT_HAVE_CURL)
+/* libcurl is loaded here rather than linked, so that the game starts on a Linux without it (or with another
+   distribution's build of it): the check is all it is for. */
 #include <curl/curl.h>
+#undef curl_easy_setopt /* (its type checks, and the variadic macros, name the linked functions) */
+#undef curl_easy_getinfo
 int PortUpdateFetch(char *url, size_t size)
 {
-    CURL *request = curl_easy_init();
+    static const char *const names[] = {"libcurl.so.4", "libcurl-gnutls.so.4"};
+    SDL_SharedObject *library = NULL;
+    CURL *(*curl_easy_init)(void);
+    CURLcode (*curl_easy_setopt)(CURL *, CURLoption, ...);
+    CURLcode (*curl_easy_perform)(CURL *);
+    CURLcode (*curl_easy_getinfo)(CURL *, CURLINFO, ...);
+    void (*curl_easy_cleanup)(CURL *);
+    CURL *request;
     char *location = NULL;
     long status = 0;
     int ok = 0;
+    for (size_t i = 0; i < SDL_arraysize(names) && !library; i++) library = SDL_LoadObject(names[i]);
+    if (!library) return 0;
+    /* (never unloaded: its TLS library may keep state for the thread) */
+    curl_easy_init = (CURL *(*)(void))SDL_LoadFunction(library, "curl_easy_init");
+    curl_easy_setopt = (CURLcode (*)(CURL *, CURLoption, ...))SDL_LoadFunction(library, "curl_easy_setopt");
+    curl_easy_perform = (CURLcode (*)(CURL *))SDL_LoadFunction(library, "curl_easy_perform");
+    curl_easy_getinfo = (CURLcode (*)(CURL *, CURLINFO, ...))SDL_LoadFunction(library, "curl_easy_getinfo");
+    curl_easy_cleanup = (void (*)(CURL *))SDL_LoadFunction(library, "curl_easy_cleanup");
+    if (!curl_easy_init || !curl_easy_setopt || !curl_easy_perform || !curl_easy_getinfo || !curl_easy_cleanup) return 0;
+    request = curl_easy_init();
     if (!request) return 0;
     curl_easy_setopt(request, CURLOPT_URL, PORT_RELEASES "/latest");
     curl_easy_setopt(request, CURLOPT_NOBODY, 1L);

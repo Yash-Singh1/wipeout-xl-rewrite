@@ -3,6 +3,7 @@
 #define PORT_HAVE_METAL 1
 #include "../../platform/render/state.c"
 #include <assert.h>
+#include <stdio.h>
 #include <math.h>
 
 typedef struct FakeDevice {

@@ -2,6 +2,7 @@
 #define __EMSCRIPTEN__ 1
 #include "../../platform/updates.c"
 #include <assert.h>
+#include <stdio.h>
 PortConfig portConfig;
 PortSettings portSettings;
 int PortUpdateFetch(char *url, size_t size) { (void)url; (void)size; assert(0); return 0; }

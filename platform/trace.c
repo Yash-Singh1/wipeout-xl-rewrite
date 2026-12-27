@@ -8,6 +8,9 @@
    WIPEOUT_PADS=pads.txt   the recording's pad script: lines "COUNT BUTTONS",
                            buttons active high in hex, applied from the
                            COUNT-th read of the fixed pad on */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* RTLD_DEFAULT, which older glibc headers keep to this */
+#endif
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>

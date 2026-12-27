@@ -1,6 +1,7 @@
 /* Target scales survive the settings file and environment override. */
 #include <SDL3/SDL.h>
 #include <assert.h>
+#include <stdlib.h>
 #include <unistd.h>
 static char directory[128];
 static char *TestPrefPath(const char *org, const char *app)
