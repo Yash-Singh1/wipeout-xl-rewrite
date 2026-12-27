@@ -28,6 +28,7 @@ jobs:
           apt-get update -q
           apt-get install -yq --no-install-recommends ca-certificates git gcc g++ cmake ninja-build pkg-config python3 \
               libsdl3-dev libgl-dev libcurl4-openssl-dev libarchive-dev zlib1g-dev libturbojpeg0-dev \
+              libjpeg62-turbo-dev \
               xvfb xauth libgl1 libgl1-mesa-dri
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Regression tests, OpenGL too (Mesa's software renderer)
@@ -76,6 +77,9 @@ jobs:
       - name: Install Metal's compiler
         if: matrix.target == 'mac'
         run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Install the assembler of libjpeg-turbo's x86 code
+        if: matrix.target == 'mac' || matrix.target == 'windows-x64'
+        run: brew install nasm
       - name: Install MinGW-w64
         if: matrix.target == 'windows-x64'
         run: brew install mingw-w64

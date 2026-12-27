@@ -13,7 +13,7 @@ Each is self-contained: SDL3, libjpeg-turbo, libarchive and the compression libr
 zstd, lz4) are downloaded and built into the program, never the build machine's (Homebrew's are for this Mac
 only). The builds are kept under build/release/, so a second run only rebuilds what changed.
 
-Needs Xcode's command line tools, CMake and Ninja; for x64 Windows Homebrew's mingw-w64; for Windows on Arm
+Needs Xcode, CMake, Ninja and NASM; for x64 Windows Homebrew's mingw-w64; for Windows on Arm
 llvm-mingw (https://github.com/mstorsjo/llvm-mingw: --llvm-mingw, the environment's LLVM_MINGW, or its bin/ on
 PATH). The Linux builds run in Docker (tools/linux/Dockerfile), on Linux as well. --smoke-disc boots each of the
 Mac program's two halves (the Intel one under Rosetta) for 900 frames.
