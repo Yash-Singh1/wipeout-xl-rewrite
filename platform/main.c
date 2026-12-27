@@ -254,8 +254,8 @@ static const char *MobileDisc(void)
 
 #if defined(SDL_PLATFORM_WINDOWS) && !defined(PORT_SECOND_GAME)
 /* The program has no console, and SDL's log then only reaches a debugger: it goes where stderr does. Without one
-   (not started from a script or a launcher that takes it) both go to wipeoutxl.log beside the memory cards, so
-   that a player can send why the game stopped. */
+   (not started from a script or a launcher that takes it) both go to wipeoutxl.log beside the memory cards (portable:
+   in the program's folder), so that a player can send why the game stopped. */
 static void SDLCALL LogLine(void *user, int category, SDL_LogPriority priority, const char *message)
 {
     (void)user;
@@ -269,7 +269,7 @@ static void StartLog(void)
     char path[1200];
 
     if (_fileno(stderr) < 0) {
-        SDL_snprintf(path, sizeof(path), "%s/wipeoutxl.log", portConfig.savePath);
+        SDL_snprintf(path, sizeof(path), "%s/wipeoutxl.log", PortPortable() ? PortDataFolder() : portConfig.savePath);
         if (!freopen(path, "w", stderr) && !freopen("NUL", "w", stderr)) {
             return;
         }
@@ -286,7 +286,8 @@ static void LogFolders(void)
     if (portConfig.hidden && !PortDataFolderNote()[0]) {
         return;
     }
-    SDL_Log("settings: %s; saves: %s", PortSettingsPath(), portConfig.savePath);
+    SDL_Log("settings: %s; saves: %s%s", PortSettingsPath(), portConfig.savePath,
+            PortPortable() ? "; portable (portable.txt is beside the program)" : "");
     if (PortDataFolderNote()[0]) {
         SDL_Log("%s", PortDataFolderNote());
     }
@@ -368,7 +369,7 @@ int main(int argc, char **argv)
         SDL_Log("SDL: %s", SDL_GetError());
         return 1;
     }
-    if (PortDataFolderLost() && !portConfig.hidden) {
+    if ((PortDataFolderLost() || PortPortableRefused()) && !portConfig.hidden) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Wipeout XL", PortDataFolderNote(), NULL);
     }
 #endif

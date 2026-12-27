@@ -7,18 +7,22 @@
    writable. The game then takes the first of these it can write:
      Windows: the program's folder (where the versions before put the discs and the memory cards when there was no
      usual folder, started from the Explorer), then %LOCALAPPDATA%\Psygnosis\WipeoutXL;
-     everywhere: WipeoutXL in the user's home folder. */
+     everywhere: WipeoutXL in the user's home folder.
+
+   With a file portable.txt beside the program (beside the .app on macOS, beside the .AppImage on Linux) its folder
+   comes before all of these: the game is portable, everything it writes in one folder. */
 #include <SDL3/SDL.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "folder.h"
+#include "platform.h"
 #include "settings.h"
 
 static char folder[1024];
 static char note[2400];
-static int usual, lost;
+static int usual, lost, portable, refused;
 static char savesNote[1400];
 
 #ifdef _WIN32
@@ -71,6 +75,52 @@ static int Take(const char *parent, const char *name)
     return PortFolderWritable(folder);
 }
 
+/* The folder the program is in, as the player sees it; a separator at its end. */
+static void ProgramFolder(char *out, size_t size)
+{
+    const char *base = SDL_GetBasePath(), *image = SDL_getenv("APPIMAGE"), *mounted = SDL_getenv("APPDIR");
+    const char *end;
+
+    if (!base) {
+        base = "";
+    }
+    end = strstr(base, ".app/Contents/");
+    if (image && mounted && mounted[0] && !strncmp(base, mounted, strlen(mounted))) {
+        /* an AppImage runs from where it is mounted (and the variables may be another's, that started this) */
+        base = image;
+        end = image + strlen(image);
+    }
+    if (!end) {
+        SDL_strlcpy(out, base, size);
+        return;
+    }
+    while (end > base && end[-1] != '/') {
+        end--; /* (less the .app's or the .AppImage's own name) */
+    }
+    SDL_snprintf(out, size, "%.*s", (int)(end - base), base);
+}
+
+static int TakePortable(void)
+{
+#if !defined(PORT_MOBILE) && !defined(__EMSCRIPTEN__)
+    char program[1024], file[1100];
+
+    ProgramFolder(program, sizeof(program));
+    SDL_snprintf(file, sizeof(file), "%sportable.txt", program);
+    if (!program[0] || !SDL_GetPathInfo(file, NULL)) {
+        return 0;
+    }
+    if (Take(program, "")) {
+        return 1;
+    }
+    refused = 1;
+    SDL_snprintf(note, sizeof(note),
+                 "portable.txt is beside the program, but its folder, %s, cannot be written (%s): the usual folder is "
+                 "used.", program, strerror(errno));
+#endif
+    return 0;
+}
+
 static int TakeAnother(void)
 {
 #ifdef SDL_PLATFORM_WINDOWS
@@ -108,10 +158,15 @@ const char *PortDataFolder(void)
 {
     char problem[1200];
     char *path;
+    size_t said;
 
     if (folder[0]) {
         return folder;
     }
+    if ((portable = TakePortable())) {
+        return folder;
+    }
+    said = strlen(note);
     path = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
     usual = Take(path, "");
     if (!usual) {
@@ -124,12 +179,14 @@ const char *PortDataFolder(void)
             if (path) {
                 BringOver(path);
             }
-            SDL_snprintf(note, sizeof(note), "%s: they are kept in %s instead.", problem, folder);
+            SDL_snprintf(note + said, sizeof(note) - said, "%s%s: they are kept in %s instead.", said ? " " : "",
+                         problem, folder);
         } else {
             lost = 1;
             SDL_strlcpy(folder, path ? path : "./", sizeof(folder));
-            SDL_snprintf(note, sizeof(note),
-                         "%s, nor can any other: settings and saves will be lost when the game ends.", problem);
+            SDL_snprintf(note + said, sizeof(note) - said,
+                         "%s%s, nor can any other: settings and saves will be lost when the game ends.",
+                         said ? " " : "", problem);
         }
     }
     SDL_free(path);
@@ -146,6 +203,18 @@ int PortDataFolderLost(void)
 {
     PortDataFolder();
     return lost;
+}
+
+int PortPortable(void)
+{
+    PortDataFolder();
+    return portable;
+}
+
+int PortPortableRefused(void)
+{
+    PortDataFolder();
+    return refused;
 }
 
 const char *PortSavesFolder(void)
@@ -172,7 +241,17 @@ const char *PortSavesFolderNote(void)
 
 void PortDiscsFolder(char *out, size_t size)
 {
-    SDL_snprintf(out, size, "%sdiscs/", PortDataFolder());
+    const char *chosen = portSettings.discDir;
+
+    if (chosen[0] && !PortFolderWritable(chosen)) {
+        SDL_Log("The unpacked discs' folder, %s, cannot be written (%s): the settings folder is used.", chosen,
+                strerror(errno));
+        chosen = "";
+    }
+    if (!chosen[0]) {
+        chosen = PortDataFolder();
+    }
+    SDL_snprintf(out, size, "%s%sdiscs/", chosen, Separator(chosen));
 }
 
 /* ---- paths in the settings file ---- */

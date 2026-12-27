@@ -267,6 +267,15 @@ system `WipeoutXL` in the home folder. The console's Files tab and the log say w
 and other paths inside such a folder are written from there, so it can be moved. The choice is in
 `platform/folder.c`.
 
+**Portable mode:** put an empty text file named `portable.txt` beside the program (`wipeoutxl.exe`, `Wipeout XL.app`
+or the `.AppImage`). All of the files above are then kept in that folder, and it can be moved to another drive or
+computer. Keep the disc image in it too: paths inside the folder are stored from there. The first portable start has
+fresh settings and saves; to keep yours, copy `wipeoutxl.ini` and the `memcard` files from the usual folder. If the
+folder cannot be written, the game says so and uses the usual one. On a Mac, first move the downloaded app with the
+Finder: until then macOS may run it from a hidden copy, which does not see the file.
+
+To move only the unpacked discs, set **Unpacked discs folder** in the console's Files tab (`disc_dir`).
+
 ## How it is built
 
 [docs/PLAN.md](docs/PLAN.md) describes the design; [docs/IO.md](docs/IO.md)

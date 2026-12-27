@@ -21,6 +21,7 @@ typedef struct PortSettings {
     int recordFrames;     /* the frame recorder (psx/framecap.h): RECORD_* */
     int recordReplays;    /* every session is recorded as a replay (trace.c, --record) */
     char saveDir[1024];   /* memory cards ("" = the data folder); takes effect at the next start */
+    char discDir[1024];   /* unpacked discs, in discs/ there ("" = the data folder) */
     char discPath[1024];  /* the disc's .cue chosen last (main.c), for a start without --disc */
     char originalPath[1024]; /* the original Wipeout's disc image or data folder: its tracks (original.c) */
     char wipeout64Path[1024]; /* Wipeout 64's cartridge image: its tracks too (original.c) */

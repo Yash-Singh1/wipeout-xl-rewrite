@@ -16,13 +16,18 @@ const char *PortDataFolder(void);
 const char *PortDataFolderNote(void);
 /* No folder could be written: what the game saves is lost when it ends. */
 int PortDataFolderLost(void);
+/* Portable: portable.txt is beside the program, whose folder is then the data folder; and whether it is there but the
+   folder cannot be written (the usual one is used). */
+int PortPortable(void);
+int PortPortableRefused(void);
 
 /* The memory cards' folder, a separator at its end: the settings' (save_dir), else the data folder. */
 const char *PortSavesFolder(void);
 /* Why it is not the settings' ("" when it is). */
 const char *PortSavesFolderNote(void);
 
-/* The folder of the unpacked discs, a separator at its end. */
+/* The folder of the unpacked discs, a separator at its end: discs in the settings' (disc_dir), else in the data
+   folder. */
 void PortDiscsFolder(char *out, size_t size);
 
 /* Whether files can be written in a folder (made when it is not there). */

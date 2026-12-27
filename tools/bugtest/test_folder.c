@@ -1,5 +1,5 @@
 /* The settings, saves and discs find a folder when the system's is not to be had, and the player is told; paths in
-   a folder that can move are kept from there. */
+   a folder that can move are kept from there. Portable, everything is beside the program. */
 #include <SDL3/SDL.h>
 #include <assert.h>
 #include <errno.h>
@@ -7,7 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-static char prefPath[256], homeFolder[256];
+static char prefPath[256], homeFolder[256], basePath[256];
 static char *TestPrefPath(const char *org, const char *app)
 {
     (void)org;
@@ -20,6 +20,11 @@ static const char *TestUserFolder(SDL_Folder which)
     assert(which == SDL_FOLDER_HOME);
     return homeFolder;
 }
+static const char *TestBasePath(void)
+{
+    return basePath;
+}
+#define SDL_GetBasePath TestBasePath
 #define SDL_GetPrefPath TestPrefPath
 #define SDL_GetUserFolder TestUserFolder
 #ifdef TEST_WINDOWS /* (the paths' text alone: this is not a Windows disk) */
@@ -62,7 +67,7 @@ static const char *root; /* an empty folder for the test */
 static void Restart(void)
 {
     folder[0] = note[0] = savesNote[0] = 0;
-    usual = lost = 0;
+    usual = lost = portable = refused = 0;
     memset(&portSettings, 0, sizeof(portSettings));
     path[0] = problem[0] = 0;
     PortSettingsLoad();
@@ -94,6 +99,59 @@ static void Mode(const char *name, int mode)
 
     SDL_snprintf(file, sizeof(file), "%s/%s", root, name);
     assert(!chmod(file, (mode_t)mode));
+}
+
+static void Portable(void)
+{
+    char wanted[512], from[512], to[512], out[1024];
+
+    /* beside a Mac's .app: nothing changes without the file */
+    SDL_snprintf(to, sizeof(to), "%s/stick/Wipeout XL.app/Contents/Resources", root);
+    assert(SDL_CreateDirectory(to));
+    SDL_snprintf(basePath, sizeof(basePath), "%s/", to);
+    Restart();
+    assert(!PortPortable() && !strcmp(PortDataFolder(), prefPath));
+    Put("stick/portable.txt", "");
+    Restart();
+    SDL_snprintf(wanted, sizeof(wanted), "%s/stick/", root);
+    assert(PortPortable() && !strcmp(PortDataFolder(), wanted) && !PortDataFolderNote()[0]);
+    assert(!strcmp(PortSavesFolder(), wanted));
+    SDL_snprintf(portSettings.discPath, sizeof(portSettings.discPath), "%s/stick/disc.zip", root);
+    SDL_snprintf(portSettings.discDir, sizeof(portSettings.discDir), "%s/stick/big", root);
+    assert(PortSettingsSave() && Has("stick/wipeoutxl.ini", "disc = disc.zip\n"));
+    assert(Has("stick/wipeoutxl.ini", "disc_dir = big\n"));
+
+    /* the folder moved, and beside an .AppImage there (which runs from where it is mounted) */
+    SDL_snprintf(from, sizeof(from), "%s/stick", root);
+    SDL_snprintf(to, sizeof(to), "%s/cl\xC3\xA9 usb", root);
+    assert(SDL_RenamePath(from, to));
+    SDL_strlcpy(basePath, "/tmp/.mount_Wipeout/usr/bin/", sizeof(basePath));
+    SDL_snprintf(out, sizeof(out), "%s/Wipeout XL.AppImage", to);
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "APPIMAGE", out, true);
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "APPDIR", "/tmp/.mount_Wipeout", true);
+    Restart();
+    SDL_snprintf(wanted, sizeof(wanted), "%s/disc.zip", to);
+    assert(PortPortable() && !strcmp(portSettings.discPath, wanted));
+    SDL_snprintf(wanted, sizeof(wanted), "%s/big/discs/", to);
+    PortDiscsFolder(out, sizeof(out));
+    assert(!strcmp(out, wanted));
+
+    /* the variables of another AppImage, a launcher that started the program, are not its own */
+    SDL_snprintf(basePath, sizeof(basePath), "%s/pref/", root);
+    Restart();
+    assert(!PortPortable() && !strcmp(PortDataFolder(), prefPath));
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "APPIMAGE");
+    SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "APPDIR");
+
+    if (geteuid() != 0) {
+        /* a folder that cannot be written: the usual one, and it is said */
+        SDL_snprintf(basePath, sizeof(basePath), "%s/", to);
+        Mode("cl\xC3\xA9 usb", 0500);
+        Restart();
+        Mode("cl\xC3\xA9 usb", 0700);
+        assert(!PortPortable() && PortPortableRefused() && !strcmp(PortDataFolder(), prefPath));
+        assert(strstr(PortDataFolderNote(), "portable.txt"));
+    }
 }
 
 int main(int argc, char **argv)
@@ -177,6 +235,17 @@ int main(int argc, char **argv)
     assert(!strcmp(PortSavesFolder(), prefPath) && strstr(PortSavesFolderNote(), "/dev/null/saves"));
     assert(!strcmp(portSettings.saveDir, "/dev/null/saves"));
 
+    /* the unpacked discs' own folder, or the settings' when that is gone */
+    SDL_snprintf(portSettings.discDir, sizeof(portSettings.discDir), "%s/big", root);
+    PortDiscsFolder(out, sizeof(out));
+    SDL_snprintf(wanted, sizeof(wanted), "%s/big/discs/", root);
+    assert(!strcmp(out, wanted));
+    SDL_strlcpy(portSettings.discDir, "/dev/null/big", sizeof(portSettings.discDir));
+    PortDiscsFolder(out, sizeof(out));
+    SDL_snprintf(wanted, sizeof(wanted), "%s/pref/discs/", root);
+    assert(!strcmp(out, wanted));
+
+    Portable();
     puts("Settings, saves and discs keep a folder when the usual one fails, and say so: OK");
     return 0;
 }

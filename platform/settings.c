@@ -67,6 +67,8 @@ static void Set(const char *key, const char *value)
         portSettings.recordReplays = number != 0;
     } else if (!strcmp(key, "save_dir")) {
         PortPathUsed(value, portSettings.saveDir, sizeof(portSettings.saveDir));
+    } else if (!strcmp(key, "disc_dir")) {
+        PortPathUsed(value, portSettings.discDir, sizeof(portSettings.discDir));
     } else if (!strcmp(key, "disc")) {
         PortPathUsed(value, portSettings.discPath, sizeof(portSettings.discPath));
     } else if (!strcmp(key, "original")) {
@@ -297,6 +299,7 @@ int PortSettingsSave(void)
             portSettings.negconPad, !portSettings.noUpdateCheck);
     fprintf(file, "graphics_backend = %d\n", portSettings.graphicsBackend);
     PutPath(file, "save_dir", portSettings.saveDir);
+    PutPath(file, "disc_dir", portSettings.discDir);
     PutPath(file, "disc", portSettings.discPath);
     PutPath(file, "original", portSettings.originalPath);
     PutPath(file, "wipeout64", portSettings.wipeout64Path);
