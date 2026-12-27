@@ -11,6 +11,7 @@ static char *TestPrefPath(const char *org, const char *app)
     return SDL_strdup(directory);
 }
 #define SDL_GetPrefPath TestPrefPath
+#include "../../platform/folder.c"
 #include "../../platform/settings.c"
 #undef SDL_GetPrefPath
 PortConfig portConfig;

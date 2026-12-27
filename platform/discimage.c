@@ -24,6 +24,7 @@
 #include "chd.h"
 #include "discimage.h"
 #include "ecm.h"
+#include "folder.h"
 #include "psx/disc.h"
 
 #include "third_party/lzma/7z.h"
@@ -175,7 +176,7 @@ const char *PortPathName(const char *path)
    separator at the end. */
 static void Destination(const char *path, char *out, size_t size)
 {
-    char *base = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
+    char base[1040];
     const char *name = PortPathName(path), *dot = SDL_strrchr(name, '.');
     int length = (int)(dot && dot > name ? (size_t)(dot - name) : strlen(name));
 
@@ -183,8 +184,8 @@ static void Destination(const char *path, char *out, size_t size)
         length -= 4;
     }
 
-    SDL_snprintf(out, size, "%sdiscs/%.*s/", base ? base : "./", length ? length : 4, length ? name : "disc");
-    SDL_free(base);
+    PortDiscsFolder(base, sizeof(base));
+    SDL_snprintf(out, size, "%s%.*s/", base, length ? length : 4, length ? name : "disc");
 }
 
 /* Makes the folders of a path (up to its last separator). */

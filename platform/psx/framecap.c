@@ -26,6 +26,7 @@
 #define STBI_NO_STDIO
 #include "../third_party/stb/stb_image.h" /* (its implementation is hdtex.c's) */
 #include "../debug_ui.h"
+#include "../folder.h"
 #include "../platform.h"
 #include "../settings.h"
 #include "../link.h"
@@ -1085,7 +1086,6 @@ static int ProtectBackingPictures(const char *directory)
 static void Save(void)
 {
     FinishPictures();
-    char *base = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
     const char *forced = SDL_getenv("WIPEOUT_FRAMECAP_DIR");
     char path[1200];
     time_t now = time(NULL);
@@ -1094,13 +1094,12 @@ static void Save(void)
 
     if (forced) {
         SDL_strlcpy(savedDir, forced, sizeof(savedDir));
-    } else if (base) {
+    } else {
         char stamp[64];
 
         strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", localtime(&now));
-        SDL_snprintf(savedDir, sizeof(savedDir), "%sframes/%s", base, stamp);
+        SDL_snprintf(savedDir, sizeof(savedDir), "%sframes/%s", PortDataFolder(), stamp);
     }
-    SDL_free(base);
     if (!savedDir[0]) {
         return;
     }

@@ -265,6 +265,30 @@ forward a frame, and − / + zoom the picture, kept at the resolution it was dra
 `wipeoutxl.ini` in the user's data folder; a new saves folder takes effect at
 the next start. Dear ImGui (`platform/third_party/imgui`, MIT) draws it.
 
+## Settings and saves
+
+`wipeoutxl.ini`, the memory cards (`memcard0.mcr`), the unpacked discs (`discs/`), the recordings (`replays/`,
+`frames/`) and on Windows the log (`wipeoutxl.log`) are kept in the user's data folder:
+
+- Windows: `%APPDATA%\Psygnosis\WipeoutXL`
+- macOS: `~/Library/Application Support/Psygnosis/WipeoutXL`
+- Linux: `~/.local/share/Psygnosis/WipeoutXL`
+
+When that folder cannot be had or written (AppData moved to a drive that is gone, for example), the game uses the
+first of these it can write: on Windows the program's own folder, then `%LOCALAPPDATA%\Psygnosis\WipeoutXL`; on every
+system `WipeoutXL` in the home folder. The console's Files tab and the log say which folder is in use and why. Disc
+and other paths inside such a folder are written from there, so it can be moved. The choice is in
+`platform/folder.c`.
+
+**Portable mode:** put an empty text file named `portable.txt` beside the program (`wipeoutxl.exe`, `Wipeout XL.app`
+or the `.AppImage`). All of the files above are then kept in that folder, and it can be moved to another drive or
+computer. Keep the disc image in it too: paths inside the folder are stored from there. The first portable start has
+fresh settings and saves; to keep yours, copy `wipeoutxl.ini` and the `memcard` files from the usual folder. If the
+folder cannot be written, the game says so and uses the usual one. On a Mac, first move the downloaded app with the
+Finder: until then macOS may run it from a hidden copy, which does not see the file.
+
+To move only the unpacked discs, set **Unpacked discs folder** in the console's Files tab (`disc_dir`).
+
 ## How it is built
 
 [docs/PLAN.md](docs/PLAN.md) describes the design; [docs/IO.md](docs/IO.md)

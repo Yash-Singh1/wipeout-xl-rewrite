@@ -15,6 +15,7 @@
 extern "C" {
 #include "debug_ui.h"
 #include "discimage.h"
+#include "folder.h"
 #include "mobile.h"
 #include "touch.h"
 #include "hdtex.h"
@@ -39,6 +40,8 @@ static SDL_Window *window;
 static ImGuiStyle baseStyle; /* the style at a scale of 1 (FitToWindow) */
 static bool ready, consoleOpen;
 static char saveDirEdit[1024];
+static char discDirEdit[1024];
+static char discDirMessage[1100];   // why the folder typed is not used
 static char originalEdit[1024];     // the original Wipeout's disc image or folder, as typed or chosen
 static char originalMessage[300];   // what opening it found
 static char musicEdit[1024];        // the music folder, as typed or chosen
@@ -83,6 +86,7 @@ extern "C" void DebugUiInit(SDL_Window *w, void *context)
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
     RenderImGuiInit();
     SDL_strlcpy(saveDirEdit, portSettings.saveDir, sizeof(saveDirEdit));
+    SDL_strlcpy(discDirEdit, portSettings.discDir, sizeof(discDirEdit));
     SDL_strlcpy(originalEdit, portSettings.originalPath, sizeof(originalEdit));
     SDL_strlcpy(discEdit, portSettings.discPath[0] ? portSettings.discPath : (portConfig.discGiven ? portConfig.discGiven : ""),
                 sizeof(discEdit));
@@ -2073,7 +2077,16 @@ static void Console(void)
             ImGui::TextUnformatted("Settings file");
             ImGui::TextWrapped("%s", PortSettingsPath());
             if (ImGui::Button("Show settings folder")) {
-                OpenFolder(PortSettingsDefaultSaveDir());
+                OpenFolder(PortDataFolder());
+            }
+            if (PortPortable()) {
+                DisabledWrapped("Portable: portable.txt is beside the program, so its files stay in its folder.");
+            }
+            if (PortDataFolderNote()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortDataFolderNote());
+            }
+            if (PortSettingsProblem()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", PortSettingsProblem());
             }
             ImGui::Separator();
             ImGui::TextUnformatted("Memory cards (saves) in use");
@@ -2095,10 +2108,38 @@ static void Console(void)
                 portSettings.saveDir[0] = 0;
                 Changed();
             }
-            const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortSettingsDefaultSaveDir();
-            if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
+            const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortDataFolder();
+            if (PortSavesFolderNote()[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortSavesFolderNote());
+            } else if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Takes effect at the next start.");
             }
+#ifndef __EMSCRIPTEN__
+            ImGui::Spacing();
+            ImGui::TextUnformatted("Unpacked discs folder (empty: the settings folder)");
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputText("##discdir", discDirEdit, sizeof(discDirEdit));
+            if (ImGui::Button("Use this folder##discdir")) {
+                discDirMessage[0] = 0;
+                if (!discDirEdit[0] || PortFolderWritable(discDirEdit)) {
+                    SDL_strlcpy(portSettings.discDir, discDirEdit, sizeof(portSettings.discDir));
+                    Changed();
+                } else {
+                    SDL_snprintf(discDirMessage, sizeof(discDirMessage), "%s cannot be written.", discDirEdit);
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Default##discdir")) {
+                discDirEdit[0] = discDirMessage[0] = 0;
+                portSettings.discDir[0] = 0;
+                Changed();
+            }
+            if (discDirMessage[0]) {
+                TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", discDirMessage);
+            }
+            DisabledWrapped("An archive or CHD is unpacked once, into discs in this folder (up to about 700 MB). After "
+                            "a change it is unpacked again there; the old discs folder can then be deleted.");
+#endif
             ImGui::Separator();
             OriginalWipeout();
             ImGui::Separator();

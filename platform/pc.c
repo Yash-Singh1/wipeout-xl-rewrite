@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "folder.h"
 #include "original.h"
 #include "pc.h"
 #include "platform.h"
@@ -109,7 +110,6 @@ int PortPcUseFolder(const char *path, char *disc, size_t discSize, char *message
 {
     /* an ISO 9660 volume with an empty root: 16 sectors of nothing, its descriptor, the set's end, the root */
     static uint8_t image[19 * 2048];
-    char *base = SDL_GetPrefPath("Psygnosis", "WipeoutXL");
     uint8_t *pvd = image + 16 * 2048, *root = image + 18 * 2048;
     int i;
 
@@ -143,11 +143,10 @@ int PortPcUseFolder(const char *path, char *disc, size_t discSize, char *message
         /* (tests: beside their saves, not in the player's folder) */
         SDL_snprintf(disc, discSize, "%s/pc-folder.iso", portConfig.savePath);
     } else {
-        SDL_snprintf(disc, discSize, "%sdiscs", base ? base : "./");
+        PortDiscsFolder(disc, discSize);
         SDL_CreateDirectory(disc);
-        SDL_snprintf(disc, discSize, "%sdiscs/pc-folder.iso", base ? base : "./");
+        SDL_strlcat(disc, "pc-folder.iso", discSize);
     }
-    SDL_free(base);
     if (!SDL_SaveFile(disc, image, sizeof(image))) {
         SDL_snprintf(message, messageSize, "Could not write %s: %s", disc, SDL_GetError());
         return 0;
