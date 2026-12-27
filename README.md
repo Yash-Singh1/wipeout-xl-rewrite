@@ -144,6 +144,10 @@ tools/release.py --version 0.0.4 --llvm-mingw /path/to/llvm-mingw \
 Each is self-contained: SDL3, libarchive and its compression libraries are
 built into it from source rather than taken from Homebrew.
 
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests on Linux and macOS and builds
+all of these, the web page and the phone apps on every push; a run's page keeps its
+macOS, Windows and Linux builds for 14 days. Releases are still made by hand.
+
 The AppImage is built in Docker (`tools/linux/Dockerfile`, AlmaLinux 8), so
 `tools/release.py --only linux-x64` works on Linux too; `--only linux-arm64`
 makes one for Arm. It holds the program, its icon and licences; OpenGL, the C

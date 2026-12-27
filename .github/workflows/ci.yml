@@ -1,0 +1,141 @@
+# Tests the game's code on Linux and macOS and builds every download, on each push and pull request.
+# The game's disc is not here: the tests that need it skip. The builds are kept 14 days on the run's page; nothing
+# is released from here (tools/release.py makes the same files for a release).
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test-linux:
+    name: Tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: debian:trixie
+    steps:
+      - name: Install the libraries
+        run: |
+          apt-get update -q
+          apt-get install -yq --no-install-recommends ca-certificates git gcc g++ cmake ninja-build pkg-config python3 \
+              libsdl3-dev libgl-dev libcurl4-openssl-dev libarchive-dev zlib1g-dev libturbojpeg0-dev \
+              xvfb xauth libgl1 libgl1-mesa-dri
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Regression tests, OpenGL too (Mesa's software renderer)
+        run: WIPEOUT_TEST_GL=1 xvfb-run -a -s "-screen 0 1920x1200x24" sh tools/bugtest/run.sh
+      - name: Sound, disc, controller and memory card tests
+        run: |
+          cmake -S tools/iotest -B build/iotest -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build/iotest
+          WIPEOUT_NO_GAMEPAD=1 ctest --test-dir build/iotest --output-on-failure
+      - name: Build with the system's libraries
+        run: |
+          cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build/linux
+
+  test-mac:
+    name: Tests (macOS)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install sdl3 pkgconf
+      - name: Regression tests
+        run: sh tools/bugtest/run.sh
+      - name: Sound, disc, controller and memory card tests
+        run: |
+          cmake -S tools/iotest -B build/iotest -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build/iotest
+          WIPEOUT_NO_GAMEPAD=1 ctest --test-dir build/iotest --output-on-failure
+
+  downloads:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: mac, runner: macos-26}
+          - {target: windows-x64, runner: macos-26}
+          - {target: windows-arm64, runner: macos-26}
+          - {target: linux-x64, runner: ubuntu-24.04}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # (the version is the last tag's)
+      - name: Install Metal's compiler
+        if: matrix.target == 'mac'
+        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Install MinGW-w64
+        if: matrix.target == 'windows-x64'
+        run: brew install mingw-w64
+      - name: Install llvm-mingw
+        if: matrix.target == 'windows-arm64'
+        env:
+          NAME: llvm-mingw-20261020-ucrt-macos-universal
+          SHA256: e9c13e4ede38e715003ffc674d4d00a1088df8235439d1f0c16188ff0704c17e
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/$NAME.tar.xz"
+          echo "$SHA256  $NAME.tar.xz" | shasum -a 256 -c -
+          tar -xf "$NAME.tar.xz"
+          echo "LLVM_MINGW=$RUNNER_TEMP/$NAME" >> "$GITHUB_ENV"
+      - name: Build
+        run: python3 tools/release.py --only ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WipeoutXL-${{ matrix.target }}
+          path: build/release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  web:
+    name: Web (build and tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: emscripten/emsdk:6.0.10
+    steps:
+      - run: apt-get update -q && apt-get install -yq --no-install-recommends ninja-build python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Web tests
+        run: sh tools/webtest/run.sh
+      - name: Build
+        run: |
+          emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/web
+
+  ios:
+    name: Build iOS (simulator)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: |
+          cmake -S . -B build/ios -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+                -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build/ios --target wipeoutxl
+
+  android:
+    name: Build Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: {distribution: temurin, java-version: 21}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with: {gradle-version: 8.14.3}
+      - name: Build
+        working-directory: platform/android
+        run: gradle --no-daemon assembleDebug
