@@ -472,13 +472,12 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
     SfxSetReverbDepth(0);
     KillControlledSound();
     {
-        u8 controllerCenter = gameData->negconCentre;
         work.musicX = 512;
         work.musicY = 0;
         work.musicWidth = 240;
         work.musicHeight = 320;
-        turnDivisor = controllerCenter;
     }
+    PortUseNegconSettings(gameData); /* Port: was turnDivisor = gameData->negconCentre, a left lock not mirrored */
     SetSkeletonPosition(raceCamera.camPos, 0, 0, 0);
     SetSkeletonDirection(raceCamera.camPos, 0, 0, 0);
     SetSkeletonPosition(upperSkeleton, 0, 0, 0);
