@@ -42,7 +42,7 @@ static void *renderWindow;
 static RenderBackend backend, requested;
 static int started;
 static char error[256];
-static RgHandle textureUnits[5][2], readTarget, drawTarget, vertexBuffer, packBuffer, depthImage,
+static RgHandle textureUnits[RENDER_IMAGES][2], readTarget, drawTarget, vertexBuffer, packBuffer, depthImage,
     indexBuffer;
 static int activeUnit, unpackAlignment = 4, unpackRowLength, program;
 static RenderDraw state;
@@ -466,8 +466,11 @@ void RgTexParameteri(int kind, int parameter, int value) {
     if (parameter == RG_TEXTURE_MIN_FILTER) {
         s->linear = value != RG_NEAREST;
         s->mipmaps = value == RG_LINEAR_MIPMAP_LINEAR;
-    } else if (parameter == RG_TEXTURE_MAG_FILTER)
-        s->linear = value != RG_NEAREST;
+    } else if (parameter == RG_TEXTURE_MAG_FILTER) {
+        s->crisp = value == RG_NEAREST;
+        if (!s->mipmaps) s->linear = value != RG_NEAREST;
+    } else if (parameter == RG_TEXTURE_ANISOTROPY)
+        s->anisotropy = value;
     else if (parameter == RG_TEXTURE_WRAP_S || parameter == RG_TEXTURE_WRAP_T)
         s->clamp = value == RG_CLAMP_TO_EDGE;
 }
@@ -796,8 +799,8 @@ void RgDrawArrays(int kind, int first, int count) {
     state.vertices = buffers[vertexBuffer].native;
     state.first = first;
     state.count = count;
-    for (int i = 0; i < 5; i++) {
-        Image *im = &images[textureUnits[i][program == RENDER_GAME && i == 4]];
+    for (int i = 0; i < RENDER_IMAGES; i++) {
+        Image *im = &images[textureUnits[i][program == RENDER_GAME && i >= 4]];
         state.images[i] = im->native;
         state.samplers[i] = im->sampler;
     }

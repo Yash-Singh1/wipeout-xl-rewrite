@@ -46,6 +46,7 @@ static void Usage(void)
             "  WIPEOUT_KEYS (scripted keys and gamepad), WIPEOUT_VRAM_DUMP (video memory picture at the end of a run),\n"
             "  WIPEOUT_RUMBLE_LOG (what the pads' motors are asked, one line a request),\n"
             "  WIPEOUT_FAR_VIEW (0: the console's draw distance; 2: the whole track even while tracing), WIPEOUT_FAR_FLARES,\n"
+            "  WIPEOUT_SMOOTH_TRACK (0: the track's textures change detail as on the console),\n"
             "  WIPEOUT_MOVIES (play the movies in fixed-step runs too), WIPEOUT_WAV (the mixed audio, fixed-step),\n"
             "  WIPEOUT_MUSIC (a music folder in place of the disc's music)\n");
 }

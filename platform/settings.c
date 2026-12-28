@@ -47,6 +47,8 @@ static void Set(const char *key, const char *value)
         portSettings.fadeFar = number;
     } else if (!strcmp(key, "depth_buffer")) {
         portSettings.consoleDepth = number == 0;
+    } else if (!strcmp(key, "smooth_track")) {
+        portSettings.consoleTrackDetail = number == 0;
     } else if (!strcmp(key, "widescreen")) {
         portSettings.widescreen = number != 0;
     } else if (!strcmp(key, "frame_rate")) {
@@ -223,6 +225,9 @@ void PortSettingsLoad(void)
     if ((value = SDL_getenv("WIPEOUT_DEPTH_BUFFER"))) {
         portSettings.consoleDepth = SDL_atoi(value) == 0;
     }
+    if ((value = SDL_getenv("WIPEOUT_SMOOTH_TRACK"))) {
+        portSettings.consoleTrackDetail = SDL_atoi(value) == 0;
+    }
     if ((value = SDL_getenv("WIPEOUT_WIDESCREEN"))) {
         portSettings.widescreen = SDL_atoi(value) != 0;
     }
@@ -312,7 +317,8 @@ int PortSettingsSave(void)
             portSettings.rumbleStrength ? portSettings.rumbleStrength : 100, portSettings.farFlares,
             !portSettings.noFocusPause, portSettings.surround, portSettings.fullscreen, portSettings.digitalSteering,
             portSettings.negconPad, !portSettings.noUpdateCheck);
-    fprintf(file, "graphics_backend = %d\nframe_rate_chosen = 1\n", portSettings.graphicsBackend);
+    fprintf(file, "graphics_backend = %d\nframe_rate_chosen = 1\nsmooth_track = %d\n", portSettings.graphicsBackend,
+            !portSettings.consoleTrackDetail);
     PutPath(file, "save_dir", portSettings.saveDir);
     PutPath(file, "disc_dir", portSettings.discDir);
     PutPath(file, "disc", portSettings.discPath);

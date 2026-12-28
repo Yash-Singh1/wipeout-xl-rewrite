@@ -42,6 +42,17 @@ void GpuSetGlyphMemory(const uint32_t *rgba); /* RGBA8, premultiplied by the cov
 #define PORT_PAGES_ACROSS 8
 #define PORT_PAGES_DOWN 8
 void GpuSetPortPage(int page, const uint32_t *rgba);
+/* ... and the track's textures (trackdetail.c), which a primitive of depth 4 reads: size x size RGBA8 each (alpha 0 or
+   255), its coordinates 0 to 128 across whatever the size, filtered where they are drawn smaller (mipmaps, anisotropic)
+   and as they are where they are drawn larger. Made before they are set, all of one size (0: they cannot be);
+   GpuTrackTexturesSet after the last of those set together. */
+#define GPU_TRACK_TEXTURES 32
+int GpuMakeTrackTextures(int size);
+int GpuTrackTexturesReady(void);
+void GpuSetTrackTexture(int texture, const uint32_t *rgba);
+void GpuTrackTexturesSet(void);
+/* A number that changes when video memory does. */
+unsigned GpuMemoryNumber(void);
 
 /* A vertex: position in the drawing area's pixels (fractional when the GTE
    supplied a precise one), w for perspective-correct texturing (1 when not
@@ -62,7 +73,8 @@ typedef struct GpuDrawState {
     int textured;
     int raw;           /* texture without colour modulation */
     int semi;          /* -1 opaque, blend mode 0-3, or 4: Saturn screen-space mesh */
-    int depth;         /* texture colours: 0 = 4-bit, 1 = 8-bit, 2 = 15-bit, 3 = the glyph page */
+    int depth;         /* texture colours: 0 = 4-bit, 1 = 8-bit, 2 = 15-bit, 3 = the glyph page, 4 = a
+                          texture of the track (GpuSetTrackTexture), pageX its number */
     int pageX, pageY;  /* texture page origin in video memory */
     int clutX, clutY;  /* palette origin */
     int windowMaskX, windowMaskY, windowOffsetX, windowOffsetY; /* texture window, in 8-texel units */

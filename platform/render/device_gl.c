@@ -26,6 +26,7 @@ typedef struct GlDevice {
     SDL_Window *window;
     SDL_GLContext context;
     int swapInterval;
+    GLint maxAnisotropy; /* 0: the driver has none */
     GLuint framebuffer, readFramebuffer, vertexArray, windowFramebuffer;
     GlProgram programs[RENDER_SHADER_COUNT];
     RenderDraw last;
@@ -112,8 +113,8 @@ static int Program(GlProgram *p, RenderShader kind) {
         return 0;
     }
     glUseProgram(p->name);
-    const char *samplers[] = {"vram", "glyphs", "hdAtlas", "portPages", "decoded"};
-    for (int i = 0; i < 5; i++)
+    const char *samplers[] = {"vram", "glyphs", "hdAtlas", "portPages", "decoded", "track"};
+    for (int i = 0; i < RENDER_IMAGES; i++)
         glUniform1i(glGetUniformLocation(p->name, samplers[i]), i);
     glUniform1i(glGetUniformLocation(p->name, "source"), 0);
     glUniform1i(glGetUniformLocation(p->name, "coarse"), 1);
@@ -124,6 +125,8 @@ static int Program(GlProgram *p, RenderShader kind) {
         p->uniform[i] = glGetUniformLocation(p->name, names[i]);
     return 1;
 }
+/* (GL_EXT_texture_filter_anisotropic's, in every version's headers or not) */
+enum { TEXTURE_MAX_ANISOTROPY = 0x84FE, MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF };
 static int Create(RenderDevice *d, void *window) {
     SDL_Window *surface = window ? window : SDL_GL_GetCurrentWindow();
     SDL_GLContext context = SDL_GL_GetCurrentContext();
@@ -154,6 +157,9 @@ static int Create(RenderDevice *d, void *window) {
     SDL_strlcpy(d->caps.deviceName, (const char *)glGetString(GL_RENDERER),
                 sizeof(d->caps.deviceName));
     SDL_strlcpy(d->caps.driver, (const char *)glGetString(GL_VERSION), sizeof(d->caps.driver));
+    if (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic") ||
+        SDL_GL_ExtensionSupported("GL_ARB_texture_filter_anisotropic"))
+        glGetIntegerv(MAX_TEXTURE_MAX_ANISOTROPY, &g->maxAnisotropy);
 #ifdef GPU_READ_ASYNC
     d->caps.asyncReadback = 1;
 #endif
@@ -277,8 +283,9 @@ static int Read(RenderDevice *d, RenderTarget target, RenderRect r, RenderFormat
 static void Mipmaps(RenderDevice *d, uintptr_t p) {
     ((GlDevice *)d->data)->valid = 0;
     GlImage *im = Image(p);
-    glBindTexture(GL_TEXTURE_2D, im->name);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    GLenum target = im->desc.layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+    glBindTexture(target, im->name);
+    glGenerateMipmap(target);
 }
 static int WriteBuffer(RenderDevice *d, uintptr_t buffer, const void *data, size_t size,
                        RenderBufferKind kind) {
@@ -393,7 +400,7 @@ static int Draw(RenderDevice *d, const RenderDraw *draw) {
                                 GL_ONE);
         }
     }
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < RENDER_IMAGES; i++) {
         GlImage *im = Image(draw->images[i]);
         if (!im)
             continue;
@@ -408,7 +415,10 @@ static int Draw(RenderDevice *d, const RenderDraw *draw) {
                         sam.mipmaps  ? GL_LINEAR_MIPMAP_LINEAR
                         : sam.linear ? GL_LINEAR
                                      : GL_NEAREST);
-        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, sam.linear ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, sam.linear && !sam.crisp ? GL_LINEAR : GL_NEAREST);
+        if (sam.anisotropy && g->maxAnisotropy > 1)
+            glTexParameteri(target, TEXTURE_MAX_ANISOTROPY,
+                            SDL_min(sam.anisotropy, g->maxAnisotropy));
         glTexParameteri(target, GL_TEXTURE_WRAP_S, sam.clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
         glTexParameteri(target, GL_TEXTURE_WRAP_T, sam.clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT);
     }

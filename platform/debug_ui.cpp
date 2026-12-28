@@ -1927,6 +1927,12 @@ static void Console(void)
             }
             ImGui::TextDisabled("The ships beyond the console's draw distance (it drew no flares there).");
             ImGui::EndDisabled();
+            bool smoothTrack = !portSettings.consoleTrackDetail;
+            if (ImGui::Checkbox("Smooth track detail", &smoothTrack)) {
+                portSettings.consoleTrackDetail = !smoothTrack;
+                Changed();
+            }
+            ImGui::TextDisabled("Off: the track's textures sharpen a row at a time as you get near, as on the console.");
             bool depthBuffer = !portSettings.consoleDepth;
             if (ImGui::Checkbox("Depth buffer", &depthBuffer)) {
                 portSettings.consoleDepth = !depthBuffer;

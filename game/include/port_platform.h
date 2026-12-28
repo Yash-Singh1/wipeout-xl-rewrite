@@ -186,5 +186,8 @@ int PortFadeRange(int *nearDistance, int *farDistance);
 /* The frame recorder (platform/psx/framecap.h): the packets from start to end were built by `what` (an
    object's name, or NULL) for its item `index`. */
 void PortTagPrims(const void *start, const void *end, const char *what, const char *name, int index);
+/* The packet draws the part of a track face with this texture (its plain Surface; mirrored: drawn as the other one) that starts x, y eighths
+   from its first corner and is size eighths wide (platform/psx/trackdetail.c). */
+void PortTrackTile(const void *packet, const void *surface, int texture, int mirrored, int x, int y, int size);
 
 #endif

@@ -1,6 +1,6 @@
 /* The player's settings (settings.c): a small INI file in the data folder (folder.h), changed from the
    debug console (debug_ui.cpp, the ~ key). Environment variables still override them for a
-   run (WIPEOUT_FAR_VIEW, WIPEOUT_FAR_FLARES, WIPEOUT_FADE, WIPEOUT_WIDESCREEN, WIPEOUT_FRAME_RATE, WIPEOUT_SAVE_DIR, WIPEOUT_RENDER_SCALE, WIPEOUT_DOWNSAMPLE, WIPEOUT_DOWNSAMPLE_STYLE,
+   run (WIPEOUT_FAR_VIEW, WIPEOUT_FAR_FLARES, WIPEOUT_SMOOTH_TRACK, WIPEOUT_FADE, WIPEOUT_WIDESCREEN, WIPEOUT_FRAME_RATE, WIPEOUT_SAVE_DIR, WIPEOUT_RENDER_SCALE, WIPEOUT_DOWNSAMPLE, WIPEOUT_DOWNSAMPLE_STYLE,
    WIPEOUT_HD_PACK, WIPEOUT_MUSIC, WIPEOUT_TOUCH, WIPEOUT_SURROUND); the tests' hidden runs ignore the file. */
 #ifndef PORT_SETTINGS_H
 #define PORT_SETTINGS_H
@@ -44,6 +44,7 @@ typedef struct PortSettings {
     int touchSize;        /* ... their size, in percent (0: 100) */
     int touchOpacity;     /* ... how opaque, in percent (0: 60) */
     int consoleDepth;     /* no depth buffer: the game's ordering tables alone decide what is in front (gpu_gl.c) */
+    int consoleTrackDetail; /* the track's textures change detail a row at a time, as on the console (psx/trackdetail.h) */
     int skipLogos;        /* no logo screens at start-up (Sony, the copyright, Dolby, Red Bull) */
     int recordRate;       /* the frame recorder's pictures a second, up to: 30 the game's frames, more the ones between
                              (psx/framecap.h; 0: 60) */

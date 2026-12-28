@@ -19,6 +19,7 @@
 
 #include "../trace.h"
 #include "framecap.h"
+#include "trackdetail.h"
 #include "gpu.h"
 #include "../link.h"
 #include "../settings.h"
@@ -1421,6 +1422,71 @@ static void Record(int kind, uint32_t code, int count, const int32_t *ix, const 
     FrameCapTagRecord(p);
 }
 
+/* A quad of the track drawn from the finest version of its texture (trackdetail.h): a face, or a quarter of
+   one, is cut into the cells the finest detail has, so that neither its shape nor where its texture lies changes as
+   the game changes its detail. 1 when it was drawn. */
+#define DETAIL_FAR 16000.0 /* beyond this fewer cells do */
+static int DrawTrackTile(const GpuDrawState *given, const TrackTile *tile, const GpuVertex *v)
+{
+    float along = interpolating ? interpolationAlong : 1.0f;
+    double nearest = 1e30;
+    CutCorner corner[4], grid[5][5];
+    GpuDrawState draw = *given;
+    int cells = tile->size > 2 ? tile->size / 2 : 1, i, k, x, y;
+
+    draw.depth = 4;
+    draw.pageX = tile->texture;
+    draw.pageY = draw.clutX = draw.clutY = 0;
+    if (resolvedMask != 15) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        if (!GteViewAt(&resolved[i], along, corner[i].view)) {
+            return 0;
+        }
+        corner[i].depth = resolved[i].view[2] != 0.0f ? resolved[i].z / resolved[i].view[2] : 1.0;
+        corner[i].v = v[i];
+        corner[i].v.u = (float)(tile->x + (i & 1) * tile->size) * 16.0f; /* (of 128) */
+        corner[i].v.v = (float)(tile->y + (i >> 1) * tile->size) * 16.0f;
+        if (tile->mirrored) {
+            corner[i].v.u = 128.0f - corner[i].v.u;
+        }
+        nearest = corner[i].view[2] < nearest ? corner[i].view[2] : nearest;
+    }
+    if (nearest > DETAIL_FAR) {
+        cells = nearest > 2 * DETAIL_FAR || cells == 1 ? 1 : cells / 2;
+    }
+    TrackDetailUpdate();
+    for (y = 0; y <= cells; y++) {
+        for (x = 0; x <= cells; x++) {
+            CutCorner *out = &grid[y][x];
+            double right = (double)x / cells, down = (double)y / cells;
+            double share[4] = {(1 - right) * (1 - down), right * (1 - down), (1 - right) * down, right * down};
+
+            out->v = corner[0].v;
+            out->v.u = out->v.v = 0.0f;
+            out->view[0] = out->view[1] = out->view[2] = out->depth = 0.0;
+            for (i = 0; i < 4; i++) {
+                for (k = 0; k < 3; k++) {
+                    out->view[k] += corner[i].view[k] * share[i];
+                }
+                out->depth += corner[i].depth * share[i];
+                out->v.u += (float)(corner[i].v.u * share[i]);
+                out->v.v += (float)(corner[i].v.v * share[i]);
+            }
+        }
+    }
+    for (y = 0; y < cells; y++) {
+        for (x = 0; x < cells; x++) {
+            CutCorner cell[4] = {grid[y][x], grid[y][x + 1], grid[y + 1][x], grid[y + 1][x + 1]};
+
+            CutTriangle(&draw, &cell[0], 0);
+            CutTriangle(&draw, &cell[1], 1);
+        }
+    }
+    return 1;
+}
+
 static void Polygon(const uint32_t *w, uint32_t code)
 {
     int gouraud = (code & 0x10) != 0, quad = (code & 0x08) != 0, textured = (code & 0x04) != 0;
@@ -1474,6 +1540,14 @@ static void Polygon(const uint32_t *w, uint32_t code)
             v[i].r = v[0].r;
             v[i].g = v[0].g;
             v[i].b = v[0].b;
+        }
+    }
+    {
+        TrackTile tile;
+
+        if (code == 0x2C && TrackDetailFind(w, &tile) && DrawTrackTile(&draw, &tile, v)) {
+            Record(FRAMECAP_POLYGON, code, count, ix, iy, v, &draw, flags, w, page, clut);
+            return;
         }
     }
     if (NearCut(&draw, v, count)) {

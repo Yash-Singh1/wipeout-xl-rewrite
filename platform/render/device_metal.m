@@ -276,12 +276,13 @@ static id<MTLDepthStencilState> Depth(WipeoutMetalDevice *m, int test, int write
     return state;
 }
 static id<MTLSamplerState> Sampler(WipeoutMetalDevice *m, RenderSampler s) {
-    NSNumber *key = @(s.linear | (s.mipmaps << 1) | (s.clamp << 2));
+    NSNumber *key = @(s.linear | (s.mipmaps << 1) | (s.clamp << 2) | (s.crisp << 3) | (s.anisotropy << 4));
     id<MTLSamplerState> sam = m.samplers[key];
     if (!sam) {
         MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
         sd.minFilter = s.linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-        sd.magFilter = sd.minFilter;
+        sd.magFilter = s.crisp ? MTLSamplerMinMagFilterNearest : sd.minFilter;
+        sd.maxAnisotropy = SDL_max(s.anisotropy, 1);
         sd.mipFilter = s.mipmaps ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNotMipmapped;
         sd.sAddressMode = s.clamp ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
         sd.tAddressMode = sd.sAddressMode;
@@ -452,7 +453,7 @@ static int Draw(RenderDevice *d, const RenderDraw *draw) {
         if (draw->vertices &&
             (all || last.vertices != draw->vertices || last.vertexOffset != draw->vertexOffset))
             [e setVertexBuffer:VertexBuffer(draw->vertices) offset:draw->vertexOffset atIndex:0];
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < RENDER_IMAGES; i++) {
             if (draw->images[i]) {
                 if (all || last.images[i] != draw->images[i])
                     [e setFragmentTexture:Texture(draw->images[i]) atIndex:i];

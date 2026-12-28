@@ -64,6 +64,14 @@ int main(void)
         PortSettingsLoad();
         assert(portSettings.frameRate == FRAME_RATE_UNCAPPED);
     }
+    /* smooth track detail is on until it is turned off, also with a file from before it */
+    assert(!portSettings.consoleTrackDetail);
+    portSettings.consoleTrackDetail = 1;
+    assert(PortSettingsSave());
+    portSettings.consoleTrackDetail = 0;
+    PortSettingsLoad();
+    assert(portSettings.consoleTrackDetail);
+    portSettings.consoleTrackDetail = 0;
     Set("downsample", "1"); /* the old checkbox setting */
     assert(portSettings.downsample == 1);
     Set("downsample", "3");

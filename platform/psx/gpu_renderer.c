@@ -59,6 +59,8 @@ static RgHandle depthBuffer;           /* ... its depth (the depth buffer: Flush
 static RgHandle vramTexture;           /* the CPU copy, R16UI */
 static RgHandle glyphTexture;          /* the glyph page (GpuSetGlyphMemory): RGBA, premultiplied, filtered */
 static RgHandle portPagesTexture;      /* the port's other pages (GpuSetPortPage), side by side: RGBA, filtered */
+static RgHandle trackTextures;         /* the track's textures (GpuSetTrackTexture), a layer each: RGBA, filtered */
+static int trackTextureSize;           /* ... pixels across; 0: none made */
 static RgHandle hdAtlas;               /* HD textures: the images in use (HdPlaced) */
 static RgHandle program, vertexArray, vertexBuffer;
 static int uniformVram, uniformGlyphs, uniformPortPages, uniformHdAtlas, uniformPass, uniformTarget;
@@ -198,6 +200,18 @@ static int CreateFramebuffer(void)
     return 1;
 }
 
+static void CreateTrackTextures(int size, int layers)
+{
+    RgBindTexture(RG_TEXTURE_2D_ARRAY, trackTextures);
+    RgTexImage3D(RG_TEXTURE_2D_ARRAY, 0, RG_RGBA8, size, size, layers, 0, RG_RGBA, RG_UNSIGNED_BYTE, NULL);
+    RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_MIN_FILTER, RG_LINEAR_MIPMAP_LINEAR);
+    RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_MAG_FILTER, RG_NEAREST);
+    RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_WRAP_S, RG_CLAMP_TO_EDGE);
+    RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_WRAP_T, RG_CLAMP_TO_EDGE);
+    RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_ANISOTROPY, 16);
+    RgGenerateMipmap(RG_TEXTURE_2D_ARRAY);
+}
+
 int GpuInit(void)
 {
     int ok;
@@ -234,6 +248,7 @@ int GpuInit(void)
     RgUniform1i(uniformHdAtlas, 2);
     RgUniform1i(uniformPortPages, 3);
     RgUniform1i(RgGetUniformLocation(program, "decoded"), 4);
+    RgUniform1i(RgGetUniformLocation(program, "track"), 5);
 
     RgGenBuffers(1, &vertexBuffer);
     RgBindBuffer(RG_ARRAY_BUFFER, vertexBuffer);
@@ -257,6 +272,10 @@ int GpuInit(void)
                  RG_RED_INTEGER, RG_UNSIGNED_SHORT, NULL);
     RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_MIN_FILTER, RG_NEAREST);
     RgTexParameteri(RG_TEXTURE_2D_ARRAY, RG_TEXTURE_MAG_FILTER, RG_NEAREST);
+
+    /* the track's textures: a texture without any (one the shader can sample, as drivers want) until they are made */
+    RgGenTextures(1, &trackTextures);
+    CreateTrackTextures(1, 2);
 
     RgGenTextures(1, &glyphTexture);
     RgBindTexture(RG_TEXTURE_2D, glyphTexture);
@@ -294,6 +313,13 @@ int GpuInit(void)
     return 1;
 }
 
+static unsigned memoryNumber; /* GpuMemoryNumber */
+
+unsigned GpuMemoryNumber(void)
+{
+    return memoryNumber;
+}
+
 static void PalettesChanged(void)
 {
     if (++paletteEpoch == 0) {
@@ -319,6 +345,7 @@ void GpuVramChanged(int x, int y, int w, int h)
         bottom = VRAM_HEIGHT;
     }
     PagesChanged(x, y, right - x, bottom - y);
+    memoryNumber++;
     if (!vramDirty) {
         dirtyLeft = x;
         dirtyTop = y;
@@ -350,6 +377,44 @@ void GpuSetPortPage(int page, const uint32_t *rgba)
     RgActiveTexture(RG_TEXTURE0);
 }
 
+int GpuMakeTrackTextures(int size)
+{
+    if (!initialised) {
+        return 0;
+    }
+    Flush(); /* (what is drawn so far, from the textures as they were) */
+    RgActiveTexture(RG_TEXTURE5);
+    CreateTrackTextures(size, GPU_TRACK_TEXTURES);
+    RgActiveTexture(RG_TEXTURE0);
+    trackTextureSize = size;
+    return 1;
+}
+
+int GpuTrackTexturesReady(void)
+{
+    return trackTextureSize > 0;
+}
+
+void GpuSetTrackTexture(int texture, const uint32_t *rgba)
+{
+    Flush();
+    RgActiveTexture(RG_TEXTURE5);
+    RgBindTexture(RG_TEXTURE_2D_ARRAY, trackTextures);
+    RgPixelStorei(RG_UNPACK_ALIGNMENT, 4);
+    RgTexSubImage3D(RG_TEXTURE_2D_ARRAY, 0, 0, 0, texture, trackTextureSize, trackTextureSize, 1, RG_RGBA,
+                    RG_UNSIGNED_BYTE, rgba);
+    RgPixelStorei(RG_UNPACK_ALIGNMENT, 2);
+    RgActiveTexture(RG_TEXTURE0);
+}
+
+void GpuTrackTexturesSet(void)
+{
+    RgActiveTexture(RG_TEXTURE5);
+    RgBindTexture(RG_TEXTURE_2D_ARRAY, trackTextures);
+    RgGenerateMipmap(RG_TEXTURE_2D_ARRAY);
+    RgActiveTexture(RG_TEXTURE0);
+}
+
 void GpuSetGlyphMemory(const uint32_t *rgba)
 {
     SubmitRanges();
@@ -368,6 +433,7 @@ void GpuVramHighChanged(void)
 {
     SubmitRanges();
     PagesChanged(0, VRAM_HEIGHT, VRAM_WIDTH, VRAM_HEIGHT);
+    memoryNumber++;
     PalettesChanged();
     vramHighDirty = 1;
 }
@@ -845,6 +911,8 @@ static void SubmitRanges(void)
     RgBindTexture(RG_TEXTURE_2D, portPagesTexture);
     RgActiveTexture(RG_TEXTURE4);
     RgBindTexture(RG_TEXTURE_2D_ARRAY, decodedTexture);
+    RgActiveTexture(RG_TEXTURE5);
+    RgBindTexture(RG_TEXTURE_2D_ARRAY, trackTextures);
     RgActiveTexture(RG_TEXTURE0);
     RgBufferData(RG_ARRAY_BUFFER, (size_t)(queuedCount * sizeof(BatchVertex)), queuedVertices, RG_STREAM_DRAW);
     RgUniform1f(uniformDepthPull, 1.0f / (1.0f - DEPTH_SLACK));

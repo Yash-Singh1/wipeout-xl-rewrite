@@ -44,6 +44,8 @@ typedef struct RenderRect {
 } RenderRect;
 typedef struct RenderSampler {
     int linear, mipmaps, clamp;
+    int crisp;      /* magnified without filtering */
+    int anisotropy; /* at most this many samples along a slanted surface (0: none) */
 } RenderSampler;
 typedef struct RenderTarget {
     uintptr_t colour, depth;
@@ -63,6 +65,7 @@ typedef struct RenderPipeline {
     int blend; /* 0 disabled, 1 premultiplied, 2 reverse subtract */
     int depthTest, depthWrite, depthLess, colourMask;
 } RenderPipeline;
+#define RENDER_IMAGES 6 /* the textures a draw binds */
 typedef struct RenderDraw {
     RenderTarget target;
     RenderRect viewport, scissor;
@@ -72,8 +75,8 @@ typedef struct RenderDraw {
     uintptr_t vertices, indices;
     size_t vertexOffset, indexOffset;
     int first, count, indexBytes;
-    uintptr_t images[5];
-    RenderSampler samplers[5];
+    uintptr_t images[RENDER_IMAGES];
+    RenderSampler samplers[RENDER_IMAGES];
 } RenderDraw;
 typedef struct RenderClear {
     RenderTarget target;

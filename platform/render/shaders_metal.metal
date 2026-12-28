@@ -95,6 +95,7 @@ fragment float4 gameFragment(GameOut in [[stage_in]], constant Uniforms &u [[buf
                              texture2d<float> glyphs [[texture(1)]], texture2d<float> hdAtlas [[texture(2)]],
                              texture2d<float> portPages [[texture(3)]],
                              texture2d_array<uint> decoded [[texture(4)]],
+                             texture2d_array<float> track [[texture(5)]], sampler trackSampler [[sampler(5)]],
                              sampler glyphSampler [[sampler(1)]], sampler portSampler [[sampler(3)]])
 {
     float4 vColour = in.vColour;
@@ -123,6 +124,13 @@ fragment float4 gameFragment(GameOut in [[stage_in]], constant Uniforms &u [[buf
         if (g.a < 0.004)
             discard_fragment();
         return Output(mode.y == 0 ? g.rgb * c : g.rgb, g.a, semiMode >= 0, in);
+    }
+    if (mode.w == 4) {
+        float4 g = track.sample(trackSampler, t / 128.0, uint(texturePage.x));
+        if (g.a < 0.5)
+            discard_fragment();
+        g.rgb /= g.a;
+        return Output(mode.y == 0 ? min(g.rgb * c * (255.0 / 128.0), float3(1.0)) : g.rgb, 1.0, false, in);
     }
     if (mode.w == 3) {
         float4 g = glyphs.sample(glyphSampler, t / 256.0);

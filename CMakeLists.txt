@@ -143,7 +143,7 @@ set(PLATFORM_PSX_SOURCES
     platform/psx/gte.c platform/psx/gte_tables.c platform/psx/gpu_renderer.c
     platform/render/state.c platform/render/device_gl.c
     platform/psx/libetc.c platform/psx/libgpu.c platform/psx/libgte.c platform/psx/libgte_more.c
-    platform/psx/framecap.c)
+    platform/psx/framecap.c platform/psx/trackdetail.c)
 list(TRANSFORM PLATFORM_PSX_SOURCES PREPEND ${CMAKE_SOURCE_DIR}/)
 # The debug console uses SDL3 input and the shared graphics device interface.
 set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/platform/third_party/imgui)
