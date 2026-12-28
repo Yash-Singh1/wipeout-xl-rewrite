@@ -196,6 +196,20 @@ for test in steering_target steering_ghost guest_motion guest_sign; do
         -include platform/include/port.h -iquote game/include "tools/bugtest/test_$test.c" -lm -o "$test_build/$test"
     "$test_build/$test"
 done
+# The game's own menus and card code: what they call beyond the test (drawing, sound) is made up from the linker's
+# list of what is missing, and never runs.
+negcon_settings() {
+    LC_ALL=C ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -w \
+        -std=gnu11 -include platform/include/port.h -iquote game/include tools/bugtest/test_negcon_settings.c \
+        game/src/card.c game/src/menus.c game/data/*.c "$@" -lm -o "$test_build/negcon_settings"
+}
+echo '#include <stdlib.h>' > "$test_build/missing.c"
+negcon_settings 2>&1 | sed -n -e 's/^ *"_\(.*\)", referenced from:.*/\1/p' \
+    -e "s/.*undefined reference to [\`']\([A-Za-z0-9_]*\)'.*/\1/p" -e 's/.*undefined symbol: \([A-Za-z0-9_]*\).*/\1/p' |
+    sort -u | sed 's/.*/void &(void) { abort(); }/' >> "$test_build/missing.c"
+negcon_settings "$test_build/missing.c"
+"$test_build/negcon_settings"
+
 ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations \
     -include platform/include/port.h -iquote game/include tools/bugtest/test_guest_1995.c \
     game/src/skeleton.c platform/psx/libgte.c platform/psx/gte.c platform/psx/gte_tables.c \

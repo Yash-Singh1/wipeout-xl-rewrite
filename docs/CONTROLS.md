@@ -109,6 +109,11 @@ bindings (`InitPadSettings`):
 Analog sticks feed the NegCon path (axes 0x8FF0-0x8FF2) only when the player
 picks the analog controller type.
 
+A NeGcon steers with the settings of TWIST CONFIG (maximum lock, centre, dead spot) in every race. The console's
+game gave them all to the steering only on that screen: after a race a lock set by twisting left was read unmirrored
+(several times too sensitive), and a loaded save's centre and dead spot were not used (`PortUseNegconSettings`,
+control.c).
+
 Gamepads count only while the game's window has the input focus: SDL reports them
 in the background too, so a pad used in another program does nothing here. Buttons
 still held when the window gets the focus back stay quiet until they are released.

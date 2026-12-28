@@ -5,6 +5,7 @@
 #include "../../platform/trace.h" /* Port: lockstep test hooks */
 #include "ships.h"
 #include "control.h"
+#include "ghost.h"
 
 /* $gp-relative globals are tentative definitions; the rest are extern. */
 extern int startCountdown;
@@ -184,6 +185,25 @@ void SortAllShips(ShipData *shipIndex)
             }
         } while (swapped);
     }
+}
+
+
+/* Port: gives the steering the NeGcon settings as kept (TWIST CONFIG's maximum lock, centre and dead spot). The
+   console's game does this only on that screen: a loaded save left the steering's own as they were, and every return
+   to the menus took the kept lock as it is, where the screen mirrors one set by twisting left (42 steers as 213):
+   the steering was then several times too sensitive until the screen was opened again. */
+void PortUseNegconSettings(ConfigData *settings)
+{
+    u_char lock = settings->negconCentre;
+
+    if (lock < 128) lock = ~lock;
+    if (replayBuffer->control == 2 &&
+        (turnDivisor != lock || twist != settings->negconMin || currScreen != settings->negconType)) {
+        replayBuffer->disabled = 1; /* a ghost steered with other settings would leave its line (as the screen does) */
+    }
+    turnDivisor = lock;
+    twist = settings->negconMin;
+    currScreen = settings->negconType;
 }
 
 

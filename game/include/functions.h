@@ -140,6 +140,7 @@ void loadShipData(TrackSection *section, ShipData *shipIndex, Object **shipShape
 void GeneralStartProcs(ShipData *s);
 void SetUpFirstCheckPoint(void);
 void SortAllShips(ShipData *shipIndex);
+void PortUseNegconSettings(ConfigData *settings);
 void UpdatePlayerShip(ShipData *ships, Object **shapes, int shipNo, WeaponData *weapons, ControlInput *control);
 void UpdatePlayerShipStart(ShipData *shipIndex, Object **shipShapes, int shipNo, WeaponData *weaponIndex, ControlInput *controller);
 void UpdateShips(ShipData *shipIndex, WeaponShape *unused, Object **shipShapes, WeaponData *weaponIndex);

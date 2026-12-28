@@ -742,6 +742,7 @@ u_char LoadCardData(char *name, int slot, ConfigData *settings)
         trackMedals[pair] = *bytes++;
     }
     close(fd);
+    PortUseNegconSettings(settings); /* Port: the steering's too, not only the menus' */
     SetCdVolume(((short)settings->musicVolume * 0xFF) / 100);
     SetSoundVolume(((short)settings->effectVolume * 0xFF) / 100);
     mute = 0;
@@ -907,6 +908,7 @@ int LoadCardInitData(char *name, short port, ConfigData *settings)
     for (i = 0; i < 13; i++) settings->entered.digits[i] = *bytes++;
     for (i = 0; i < 8; i++) trackMedals[i] = *bytes++;
     close(fd);
+    PortUseNegconSettings(settings); /* Port: the steering's too, not only the menus' */
     SetCdVolume(settings->musicVolume * 255 / 100);
     SetSoundVolume(settings->effectVolume * 255 / 100);
     InitMovies();
