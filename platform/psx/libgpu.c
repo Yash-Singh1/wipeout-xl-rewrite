@@ -770,6 +770,7 @@ void PsxShowDisplay(void)
     }
     if (holdPicture) {
         if (!HoldReleased()) {
+            PsxDropPresentation();
             return;
         }
         holdPicture = 0;
@@ -2200,9 +2201,11 @@ static void DrawTableAgain(u_long *p)
 
 void PsxDrawInterpolated(void)
 {
-    uint64_t now = SDL_GetTicksNS();
+    int64_t since;
 
-    PsxDrawInterpolatedAt(frameDrawnTicks ? (float)(now - frameDrawnTicks) / (float)frameTicks : 1.0f);
+    if (!PsxBeginPresentation()) return;
+    since = (int64_t)(PsxPictureTime() - frameDrawnTicks);
+    PsxDrawInterpolatedAt(frameDrawnTicks ? (float)since / (float)frameTicks : 1.0f);
 }
 
 /* Tests: the picture the k-th of n of this field (two fields a frame). */
@@ -2330,8 +2333,9 @@ void DrawOTag(u_long *p)
     WalkTable(p, 1);
     tablesDrawn++;
     if (p == upcoming.table) {
-        /* the frame interpolated towards is drawn: the next starts from here */
-        uint64_t now = SDL_GetTicksNS();
+        /* the frame interpolated towards is drawn: the next starts from here (its field's time, not the time
+           the game's work happened to end) */
+        uint64_t now = PsxFrameStart();
 
         if (frameDrawnTicks && now - frameDrawnTicks > 8000000ull && now - frameDrawnTicks < 150000000ull) {
             frameTicks = (frameTicks * 3 + (now - frameDrawnTicks)) / 4;

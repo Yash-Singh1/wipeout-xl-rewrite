@@ -174,6 +174,21 @@ void PortSwapInterval(int vsync)
     RenderSetVsync(vsync);
 }
 
+double PortDisplayRefresh(void)
+{
+    static uint64_t asked;
+    static double rate;
+    uint64_t now = SDL_GetTicks();
+
+    if (!asked || now - asked > 1000) { /* (the window can move to another display) */
+        const SDL_DisplayMode *mode = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
+
+        rate = mode ? mode->refresh_rate : 0.0;
+        asked = now;
+    }
+    return rate;
+}
+
 void PortVideoShutdown(void)
 {
     DebugUiShutdown();

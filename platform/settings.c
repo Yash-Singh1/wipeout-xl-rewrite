@@ -25,6 +25,8 @@ const char *PortSettingsProblem(void)
     return problem;
 }
 
+static int frameRateChosen; /* the file's frame rate was saved since the Mac's default became VSync */
+
 static void Set(const char *key, const char *value)
 {
     int number = SDL_atoi(value);
@@ -49,6 +51,8 @@ static void Set(const char *key, const char *value)
         portSettings.widescreen = number != 0;
     } else if (!strcmp(key, "frame_rate")) {
         portSettings.frameRate = SDL_clamp(number, FRAME_RATE_UNCAPPED, FRAME_RATE_CONSOLE);
+    } else if (!strcmp(key, "frame_rate_chosen")) {
+        frameRateChosen = number != 0;
     } else if (!strcmp(key, "frame_cap") && number > 0) {
         portSettings.frameCap = SDL_clamp(number, 15, 1000);
     } else if (!strcmp(key, "check_updates")) {
@@ -128,6 +132,12 @@ void PortSettingsLoad(void)
 #ifdef PORT_MOBILE
     portSettings.widescreen = 1; /* a phone or tablet: its wide screen filled (until the player says otherwise) */
 #endif
+#ifdef SDL_PLATFORM_MACOS
+    /* macOS never shows more pictures than the display's refreshes: more only keep the GPU busy, which the system
+       needs too to put them on the screen */
+    portSettings.frameRate = FRAME_RATE_VSYNC;
+#endif
+    frameRateChosen = 0;
     /* the tests' hidden runs keep the defaults: a player's file must not change them */
     if (!portConfig.hidden && (text = SDL_LoadFile(path, NULL))) {
         for (line = text; line && *line; line = next) {
@@ -153,6 +163,11 @@ void PortSettingsLoad(void)
             }
             Set(line, value);
         }
+#ifdef SDL_PLATFORM_MACOS
+        if (!frameRateChosen && portSettings.frameRate == FRAME_RATE_UNCAPPED) {
+            portSettings.frameRate = FRAME_RATE_VSYNC; /* the old default, saved with every other setting */
+        }
+#endif
         SDL_free(text);
     }
     /* the environment overrides the file for this run */
@@ -297,7 +312,7 @@ int PortSettingsSave(void)
             portSettings.rumbleStrength ? portSettings.rumbleStrength : 100, portSettings.farFlares,
             !portSettings.noFocusPause, portSettings.surround, portSettings.fullscreen, portSettings.digitalSteering,
             portSettings.negconPad, !portSettings.noUpdateCheck);
-    fprintf(file, "graphics_backend = %d\n", portSettings.graphicsBackend);
+    fprintf(file, "graphics_backend = %d\nframe_rate_chosen = 1\n", portSettings.graphicsBackend);
     PutPath(file, "save_dir", portSettings.saveDir);
     PutPath(file, "disc_dir", portSettings.discDir);
     PutPath(file, "disc", portSettings.discPath);

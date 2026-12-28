@@ -45,6 +45,25 @@ int main(void)
     assert(PortSettingsSave());
     PortSettingsLoad();
     assert(portSettings.graphicsBackend == -1);
+    /* a Mac's file from before VSync was its default keeps every setting but the old default's frame rate */
+    {
+        char file[256];
+        FILE *old;
+        SDL_snprintf(file, sizeof(file), "%swipeoutxl.ini", directory);
+        assert((old = fopen(file, "w")));
+        fputs("frame_rate = 0\nframe_cap = 90\n", old);
+        fclose(old);
+        PortSettingsLoad();
+#ifdef SDL_PLATFORM_MACOS
+        assert(portSettings.frameRate == FRAME_RATE_VSYNC && portSettings.frameCap == 90);
+#else
+        assert(portSettings.frameRate == FRAME_RATE_UNCAPPED && portSettings.frameCap == 90);
+#endif
+        portSettings.frameRate = FRAME_RATE_UNCAPPED; /* chosen since: kept */
+        assert(PortSettingsSave());
+        PortSettingsLoad();
+        assert(portSettings.frameRate == FRAME_RATE_UNCAPPED);
+    }
     Set("downsample", "1"); /* the old checkbox setting */
     assert(portSettings.downsample == 1);
     Set("downsample", "3");

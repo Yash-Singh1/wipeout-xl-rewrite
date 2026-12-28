@@ -290,15 +290,12 @@ static id<MTLSamplerState> Sampler(WipeoutMetalDevice *m, RenderSampler s) {
     }
     return sam;
 }
-static id<MTLRenderPipelineState> Pipeline(WipeoutMetalDevice *m, int shader, RenderTarget target,
-                                           int blend, int mask) {
-    id<MTLTexture> colour = Colour(m, target);
-    BOOL hasDepth = target.depth != 0;
-    NSNumber *key = @(shader | (blend << 4) | (mask << 8) | (hasDepth << 12) |
-                      ((colour.pixelFormat == MTLPixelFormatBGRA8Unorm) << 13));
-    id<MTLRenderPipelineState> pipeline = m.pipelines[key];
-    if (pipeline)
-        return pipeline;
+static NSNumber *PipelineKey(int shader, int blend, int mask, BOOL hasDepth, MTLPixelFormat format) {
+    return @(shader | (blend << 4) | (mask << 8) | (hasDepth << 12) |
+             ((format == MTLPixelFormatBGRA8Unorm) << 13));
+}
+static id<MTLRenderPipelineState> MakePipeline(WipeoutMetalDevice *m, int shader, int blend, int mask,
+                                               BOOL hasDepth, MTLPixelFormat format, NSError **error) {
     static NSString *const fs[] = {@"gameFragment",      @"averageFragment",   @"detailFragment",
                                    @"compositeFragment", @"uiFragment",        @"copyFragment",
                                    @"clearFragment",     @"clearDepthFragment"};
@@ -308,7 +305,7 @@ static id<MTLRenderPipelineState> Pipeline(WipeoutMetalDevice *m, int shader, Re
                                                                              : @"pictureVertex"];
     pd.fragmentFunction = [m.library newFunctionWithName:fs[shader]];
     MTLRenderPipelineColorAttachmentDescriptor *ca = pd.colorAttachments[0];
-    ca.pixelFormat = colour.pixelFormat;
+    ca.pixelFormat = format;
     ca.writeMask =
         ((mask & 1) ? MTLColorWriteMaskRed : 0) | ((mask & 2) ? MTLColorWriteMaskGreen : 0) |
         ((mask & 4) ? MTLColorWriteMaskBlue : 0) | ((mask & 8) ? MTLColorWriteMaskAlpha : 0);
@@ -355,14 +352,50 @@ static id<MTLRenderPipelineState> Pipeline(WipeoutMetalDevice *m, int shader, Re
         }
         pd.vertexDescriptor = vd;
     }
+    return [m.gpu newRenderPipelineStateWithDescriptor:pd error:error];
+}
+static id<MTLRenderPipelineState> Pipeline(WipeoutMetalDevice *m, int shader, RenderTarget target,
+                                           int blend, int mask) {
+    MTLPixelFormat format = Colour(m, target).pixelFormat;
+    BOOL hasDepth = target.depth != 0;
+    NSNumber *key = PipelineKey(shader, blend, mask, hasDepth, format);
+    id<MTLRenderPipelineState> pipeline = m.pipelines[key];
+    if (pipeline)
+        return pipeline;
     NSError *error = nil;
-    pipeline = [m.gpu newRenderPipelineStateWithDescriptor:pd error:&error];
+    pipeline = MakePipeline(m, shader, blend, mask, hasDepth, format, &error);
     if (!pipeline) {
         Error(error.localizedDescription);
         return nil;
     }
     m.pipelines[key] = pipeline;
     return pipeline;
+}
+/* Every pipeline the game draws with, made as it starts. The first time on a Mac each takes the driver 20 to 40 ms
+   (kept by the system for later runs), which stopped the picture where a race first needed one. */
+static void MakePipelines(WipeoutMetalDevice *m) {
+    static const struct {
+        int shader, blend, mask, depth, window;
+    } used[] = {
+        {RENDER_GAME, 0, 15, 1, 0}, {RENDER_GAME, 1, 15, 1, 0}, {RENDER_GAME, 2, 15, 1, 0},
+        {RENDER_GAME, 0, 0, 1, 0},  {RENDER_AVERAGE, 0, 15, 0, 0}, {RENDER_DETAIL, 0, 15, 0, 0},
+        {RENDER_COMPOSITE, 0, 15, 0, 0}, {RENDER_UI, 1, 15, 0, 1},
+        /* copies, clears and clears with the depth (the shaders after RenderShader's) */
+        {5, 0, 15, 1, 0}, {5, 0, 15, 0, 0}, {5, 0, 15, 0, 1},
+        {6, 0, 15, 1, 0}, {6, 0, 15, 0, 0}, {6, 0, 15, 0, 1}, {6, 0, 8, 0, 1},
+        {7, 0, 15, 1, 0}, {7, 0, 0, 1, 0}};
+    enum { COUNT = SDL_arraysize(used) };
+    __strong id<MTLRenderPipelineState> made[COUNT];
+    __strong id<MTLRenderPipelineState> *into = made;
+
+    dispatch_apply(COUNT, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+      into[i] = MakePipeline(m, used[i].shader, used[i].blend, used[i].mask, used[i].depth != 0,
+                             used[i].window ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm, NULL);
+    });
+    for (int i = 0; i < COUNT; i++)
+        if (made[i]) /* (one that fails says why when it is drawn with) */
+            m.pipelines[PipelineKey(used[i].shader, used[i].blend, used[i].mask, used[i].depth != 0,
+                                    used[i].window ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm)] = made[i];
 }
 static RenderRect Clip(RenderRect r, id<MTLTexture> t, int window) {
     if (window)
@@ -764,6 +797,7 @@ static int Create(RenderDevice *d, void *window) {
 #endif
         if (!m.library)
             return Error(error.localizedDescription);
+        MakePipelines(m);
         NSWindow *native = (__bridge NSWindow *)SDL_GetPointerProperty(
             SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL);
         if (!native)

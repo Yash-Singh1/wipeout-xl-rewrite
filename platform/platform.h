@@ -64,6 +64,10 @@ void PsxPassFields(void);
 uint64_t PsxNextPresentation(void);
 int PsxBeginPresentation(void);
 void PsxEndPresentation(void);
+void PsxDropPresentation(void); /* begun, but nothing is shown after all */
+uint64_t PsxFrameStart(void);  /* the moment the frame being drawn belongs to, in SDL_GetTicksNS's time */
+uint64_t PsxPictureTime(void); /* the moment the picture being drawn is for */
+double PortDisplayRefresh(void); /* the window's display's refreshes a second (0: not known) */
 uint64_t PsxFieldCount(void);
 uint64_t PsxScanlines(void);  /* since power-on */
 

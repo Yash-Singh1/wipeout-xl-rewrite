@@ -1941,6 +1941,11 @@ static void Console(void)
                 portSettings.frameRate = rate;
                 Changed();
             }
+#ifdef SDL_PLATFORM_MACOS
+            if (portSettings.frameRate == FRAME_RATE_UNCAPPED) {
+                ImGui::TextDisabled("Draws more than the display can show. VSync is smoother.");
+            }
+#endif
             if (portSettings.frameRate == FRAME_RATE_CAPPED) {
                 int cap = portSettings.frameCap;
                 if (ImGui::DragInt("Frames per second", &cap, 1.0f, 15, 1000)) {

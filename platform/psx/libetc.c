@@ -70,27 +70,108 @@ uint64_t PsxNextPresentation(void)
     return PresentationPeriod() ? nextPresentation : 0;
 }
 
+/* The moment a field ends (Pace waits for it): when the game's frame after it is drawn. */
+static uint64_t FieldDue(void)
+{
+    return startTicks + (uint64_t)((fields - paceField) * FIELD_SECONDS * 1e9);
+}
+
+uint64_t PsxFrameStart(void)
+{
+    uint64_t now = SDL_GetTicksNS(), due;
+
+    if (!startTicks || portConfig.fixedStep || PortLinkRole() == LINK_SLAVE) {
+        return now;
+    }
+    due = FieldDue();
+    return due <= now && now - due < (uint64_t)(FIELD_SECONDS * 1e9) ? due : now;
+}
+
+/* With VSync the display shows pictures at even steps, but the times they are drawn at are uneven: some
+   wait for a refresh, some follow the game's work. Drawn for those times, the motion between the game's frames
+   would jerk back and forth, so each picture is drawn for a clock that goes one refresh a picture and leans
+   towards the real one. The step follows the pictures too (a display can slow down, or skip refreshes). */
+static double steadyTime, steadyStep; /* the last picture's; 0: none */
+static uint64_t pictureTime;          /* of the picture being drawn */
+
+static int SteadyPictures(void)
+{
+    return portSettings.frameRate == FRAME_RATE_VSYNC && !portConfig.fixedStep && PortLinkRole() != LINK_SLAVE &&
+           PsxInterpolationOn();
+}
+
+static double RefreshStep(void)
+{
+    double rate = PortDisplayRefresh();
+
+    return 1e9 / (rate >= 20.0 ? rate : 60.0);
+}
+
+static uint64_t NextSteadyTime(void)
+{
+    double now = (double)SDL_GetTicksNS(), next = steadyTime + steadyStep, off = now - next;
+
+    if (steadyTime <= 0.0 || off > steadyStep * 2.0 || off < -steadyStep * 2.0) {
+        return (uint64_t)now;
+    }
+    return (uint64_t)(next + off * 0.1);
+}
+
+static void SteadyPictureShown(void)
+{
+    double refresh = RefreshStep(), next = steadyTime + steadyStep, off = (double)presentationStarted - next;
+
+    if (steadyTime <= 0.0 || off > steadyStep * 2.0 || off < -steadyStep * 2.0) {
+        steadyStep = refresh;
+    } else {
+        steadyStep = SDL_clamp(steadyStep + off * 0.005, refresh * 0.98, 5e7);
+    }
+    steadyTime = (double)pictureTime;
+}
+
+uint64_t PsxPictureTime(void)
+{
+    return presentationPending ? pictureTime : SDL_GetTicksNS();
+}
+
 int PsxBeginPresentation(void)
 {
-    uint64_t now;
-    if (!PresentationPeriod() || presentationPending) return 1;
+    uint64_t now, period = PresentationPeriod();
+
+    if (presentationPending) return 1;
     now = SDL_GetTicksNS();
-    if (now < nextPresentation) return 0;
+    if (period && now < nextPresentation) return 0;
+    if (SteadyPictures()) {
+        pictureTime = NextSteadyTime();
+        if (startTicks && pictureTime >= FieldDue() && now < FieldDue()) return 0; /* the next field's */
+    } else {
+        steadyTime = 0.0;
+        /* (a capped picture is for its slot, however late it starts) */
+        pictureTime = period && nextPresentation && now < nextPresentation + period ? nextPresentation : now;
+    }
     presentationStarted = now;
     presentationPending = 1;
     return 1;
 }
 
+void PsxDropPresentation(void)
+{
+    presentationPending = 0;
+}
+
 void PsxEndPresentation(void)
 {
     uint64_t period = PresentationPeriod();
-    if (period && presentationPending) {
+    if (!presentationPending) return;
+    if (period) {
         /* Keep the cadence when a picture starts a little late; restarting the interval there
            accumulates render/scheduler jitter and turns a 60 cap into a much lower rate. */
         nextPresentation = nextPresentation && presentationStarted < nextPresentation + period
                                ? nextPresentation + period : presentationStarted + period;
-        presentationPending = 0;
+    } else if (SteadyPictures()) {
+        SteadyPictureShown();
     }
+    presentationPending = 0;
 }
 
 static void Pace(void)
@@ -113,11 +194,28 @@ static void Pace(void)
     if (!startTicks) {
         startTicks = SDL_GetTicksNS();
     }
-    due = startTicks + (uint64_t)((fields - paceField) * FIELD_SECONDS * 1e9);
+    due = FieldDue();
     now = SDL_GetTicksNS();
     PortSwapInterval(portSettings.frameRate == FRAME_RATE_CONSOLE || portSettings.frameRate == FRAME_RATE_VSYNC ||
                      !PsxInterpolationOn());
-    if (due > now && PsxCanInterpolate()) {
+    if (SteadyPictures() && PsxCanInterpolate() && now < due + 250000000ull) {
+        /* one picture a refresh, as many as are for this field; showing one waits for the display */
+        while (now < due + (uint64_t)steadyStep) {
+            uint64_t time = NextSteadyTime(), ahead = (uint64_t)(steadyStep / 2.0);
+
+            if (time >= due) {
+                break;
+            }
+            if (time > now + ahead) {
+                SDL_DelayPrecise(time - now - ahead); /* (a display that does not make it wait, or not yet) */
+            }
+            PsxDrawInterpolated();
+            now = SDL_GetTicksNS();
+        }
+        if (now < due) {
+            SDL_DelayPrecise(due - now);
+        }
+    } else if (due > now && PsxCanInterpolate()) {
         /* frame interpolation: pictures between the game's frames until the field is due, as many as the
            settings allow (each waits for the display's refresh with VSync) */
         while ((now = SDL_GetTicksNS()) < due) {
@@ -158,7 +256,7 @@ static void Field(void)
        so GPU load reduces displayed frames rather than slowing the simulation clock. The slave
        is paced by its master, and deterministic captures must still include every field. */
     if (!startTicks || portConfig.fixedStep || PortLinkRole() == LINK_SLAVE ||
-        SDL_GetTicksNS() <= startTicks + (uint64_t)((fields - paceField + 0.5) * FIELD_SECONDS * 1e9)) {
+        SDL_GetTicksNS() <= FieldDue() + (uint64_t)(0.5 * FIELD_SECONDS * 1e9)) {
         uint64_t began = SDL_GetTicksNS();
         int shown = PortShownFrames();
         PsxShowDisplay();

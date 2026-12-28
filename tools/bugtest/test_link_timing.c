@@ -22,7 +22,31 @@ int PortLinkRole(void) { return linkRole; }
 int PortLinkSplit(void) { return split; }
 int PortLinkField(void) { return 0; }
 void PsxIoField(uint64_t field) { servicedFields++; }
-void PsxShowDisplay(void) { if (!PsxBeginPresentation()) return; presentations++; now += presentationCost + (jitter && !(presentations % 10) ? 80000000ull : 0); PsxEndPresentation(); }
+static double refresh; /* a display, with VSync: pictures wait in a queue of two for its refreshes (0: none) */
+static int waits;      /* showing a picture waits for room in the queue */
+static double PortDisplayRefreshRate = 120.0;
+double PortDisplayRefresh(void) { return PortDisplayRefreshRate; }
+static uint64_t slot, frameStart;
+static int shownFrom, late;
+static double worst, worstOutside;
+static void Display(void)
+{
+    static uint64_t lastSlot, lastTime;
+    uint64_t time = PsxPictureTime(), at = (uint64_t)(now / 1e9 * refresh) + 1;
+    double period = 1e9 / refresh;
+
+    slot = at > slot ? at : slot + 1;
+    if (presentations > shownFrom) {
+        double off = SDL_fabs((double)(int64_t)(time - lastTime) - (slot - lastSlot) * period) / 1e6;
+        double outside = SDL_max((double)(int64_t)(frameStart - time), (double)(int64_t)(time - frameStart) - FIELD_SECONDS * 2e9) / 1e6;
+        worst = SDL_max(worst, off);
+        late += slot - lastSlot > 1;
+        worstOutside = SDL_max(worstOutside, outside);
+    }
+    lastSlot = slot; lastTime = time;
+    if (waits && slot > 2 && (uint64_t)((slot - 2) * period) > now) now = (uint64_t)((slot - 2) * period);
+}
+void PsxShowDisplay(void) { if (!PsxBeginPresentation()) return; presentations++; if (refresh > 0) Display(); now += presentationCost + (jitter && !(presentations % 10) ? 80000000ull : 0); PsxEndPresentation(); }
 int PortPumpEvents(void) { pumpedEvents++; return 1; }
 void PortSwapInterval(int vsync) {}
 int PsxInterpolationTest(void) { return 0; }
@@ -53,7 +77,11 @@ static double Run(int updates)
     presentations = servicedFields = pumpedEvents = 0;
     presentationPending = presentationCap = 0; nextPresentation = 0;
     began = now;
-    for (int tick = 0; tick < updates; tick++) { now += simulationCost; VSync(2); }
+    for (int tick = 0; tick < updates; tick++) {
+        frameStart = tick ? PsxFrameStart() : now;
+        now += simulationCost + (refresh > 0 ? (uint64_t)(tick * 7 % 5) * 1000000ull : 0); /* (uneven work) */
+        VSync(2);
+    }
     assert(servicedFields == updates * 2 && pumpedEvents == updates * 2);
     return (now - began) / 1e9;
 }
@@ -154,6 +182,36 @@ int main(void)
             assert(elapsed > 9.9 && elapsed < 10.8);
         }
     }
+    /* With VSync every picture is for a moment one refresh after the last one's, however uneven the game's work, and
+       the frames move on just when their pictures end. Drawn for the moments they started at, they were up to a whole
+       refresh off. */
+    portPal = 0;
+    portSettings.frameRate = FRAME_RATE_VSYNC;
+    const double rates[] = {60, 120, 144, 165, 240};
+    for (int i = 0; i < 5; i++) for (int pal = 0; pal < 2; pal++) {
+        portPal = pal;
+        PortDisplayRefreshRate = refresh = rates[i]; waits = 1; slot = 0; steadyTime = 0.0;
+        presentationCost = 1500000ull; simulationCost = 1000000ull;
+        worst = worstOutside = 0.0; late = 0; shownFrom = (int)rates[i];
+        elapsed = Run(pal ? 250 : 300);
+        printf("VSync %.0f Hz %s: %.1f displayed FPS, a step at most %.2f ms off, %.2f ms outside its frame, %d missed\n",
+               rates[i], pal ? "PAL" : "NTSC", presentations / elapsed, worst, worstOutside, late);
+        assert(elapsed > 9.9 && elapsed < 10.25);
+        assert(presentations / elapsed > rates[i] * 0.985 && presentations / elapsed < rates[i] * 1.015);
+        assert(worst < 0.8 && worstOutside < 0.8 && late <= 2);
+    }
+    portPal = 0;
+    /* a display that makes nothing wait does not get more than its refreshes either */
+    PortDisplayRefreshRate = 120; waits = 0; steadyTime = 0.0;
+    elapsed = Run(300);
+    printf("VSync that does not wait: %.1f displayed FPS\n", presentations / elapsed);
+    assert(presentations / elapsed < 130 && presentations / elapsed > 115 && elapsed > 9.9 && elapsed < 10.25);
+    /* pictures slower than the refresh, and one long stall */
+    waits = 1; presentationCost = 12000000ull; stallInterpolation = 1;
+    elapsed = Run(300);
+    printf("VSync with 12ms pictures and a 500ms stall: %.1f displayed FPS, %.3f seconds\n", presentations / elapsed, elapsed);
+    assert(presentations / elapsed > 55 && elapsed > 9.9 && elapsed < 10.8);
+    refresh = 0;
     puts("single-player and split-screen NTSC/PAL race clocks keep their rate under presentation load: OK");
     return 0;
 }
