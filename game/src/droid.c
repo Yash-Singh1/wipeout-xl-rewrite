@@ -163,6 +163,11 @@ void UpdateDroidStart(RescueData *droid, ShipData *ships, Object **shapes)
     if ((s16) droid->updateCount < 0x1F4) {
         droid->updateCount = 0x320;
         droid->droidUpdate = UpdateDroidCircle;
+        /* Concept circuits have long sight lines. Fly on from the launch
+           position instead of snapping across the course to the patrol. */
+        if (PortOriginalTrackIsNew()) {
+            return;
+        }
         droid->pos.vx = droid->section->centre.vx;
         droid->pos.vy = droid->section->centre.vy - 0x1388;
         droid->pos.vz = droid->section->centre.vz;
@@ -201,6 +206,19 @@ void UpdateDroidCircle(RescueData *d, ShipData *ship, Object **shapes)
     d->acc.vx = (-rsin(d->hdg) * rcos(d->pitch)) >> 15;
     d->acc.vy = distance.vy >> 6;
     d->acc.vz = (rcos(d->hdg) * rcos(d->pitch)) >> 15;
+    if (PortOriginalTrackIsNew()) {
+        /* Without a jump the search stops on an arbitrary section. Let
+           the droid climb away. Otherwise approach the jump above the
+           scenery before descending into the normal patrol. */
+        if (!(d->section->flags & TRACK_JUMP)) {
+            d->acc.vy = d->pos.vy > -40000 ? -600 : 0;
+            d->acc.vx = d->acc.vz = 0;
+        } else if (abs(distance.vx) > 8000 || abs(distance.vz) > 8000) {
+            d->acc.vx = distance.vx / 64;
+            d->acc.vz = distance.vz / 64;
+            d->acc.vy = (-27000 - d->pos.vy) / 64;
+        }
+    }
     if (ship->attr & RESCUE) {
         d->droidUpdate = UpdateDroidRescue;
         d->updateCount = 800;
@@ -298,6 +316,13 @@ void SetDroidVectors(RescueData *d, Object **shapes)
     face = track->faces + d->section->faceStart;
     while (!(face->flags & TRACK_BASE)) {
         face++;
+    }
+    /* The near renderer has a signed 16-bit transform range. */
+    if (PortOriginalTrackIsNew() &&
+        (abs(d->pos.vx + cameraPtr->camPos->relative.t[0]) > 30000 ||
+         abs(d->pos.vy + cameraPtr->camPos->relative.t[1]) > 30000 ||
+         abs(d->pos.vz + cameraPtr->camPos->relative.t[2]) > 30000)) {
+        return;
     }
     AsmDrawObjectLit(shapes[RescueDroidModel], cameraPtr->camPos, 0, (CVECTOR *)&face->red);
 }

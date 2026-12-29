@@ -1,4 +1,5 @@
 """Course plans in thousands of game units. A numbered bend also locates its art and racing line."""
+import numpy as np
 from kit import Road, corners, helix
 
 
@@ -24,7 +25,12 @@ def karman():
     r.width(10, 3370)
     r.width(17, 3740)
     r.width(19, 4280)
-    r.jump('over+1800', 5200, 1800, 180)
+    # Roll off one wall of the bearing onto the other, then straighten
+    # for the launch. Both ends of the transfer stay level in roll.
+    for at, roll in [(16.6, 12), (17.03, 34), (17.45, -38), (17.8, 0)]:
+        r.banked(at, roll)
+    r.height(17.51, 9800)
+    r.jump('over-2900', 8700, 2850, 295)
     return r.build()
 
 
@@ -40,7 +46,10 @@ def theed():
         (132, -46, -4, 14), (116, -72, 0, 9), (94, -68, 2, 4.5),
         (79, -37, 6, 9), (54, -33, 6, 8), (31, -61, 3, 14), (0, -54, 3, 10)),
         bank=.95, max_bank=16)
-    r.fork(5.16, 5.84, 8400, lift=2000)
+    # Split before the weir. The low line ducks through the stonework,
+    # the outside line climbs above the water and banks back to the merge.
+    r.height(5.48, 6150)
+    r.fork(5.12, 5.87, 10400, lift=8500, arch=True)
     r.pit_lane(22.16, 22.70)
     r.width(5, 3600)
     r.width(11, 4050)
@@ -60,7 +69,13 @@ def kobe():
         (106, -28, 5, 10), (106, 4, 1, 3.7), (78, 4, 0, 7), (78, -57, -2, 11),
         (51, -76, -1, 12), (34, -51, 0, 8), (0, -51, 0, 10)), bank=.85)
     r.pit_lane(19.17, 19.82)
-    r.height(16.39, 13500)
+    # Two displaced spans of the bridge. Deflect only the straight
+    # between the towers, joining at zero slope and curvature.
+    u = np.clip((np.arange(r.count)*r.scale-r.s(16.1))/(r.s(16.9)-r.s(16.1)), 0, 1)
+    r.line[:, 1] += 7300*np.sin(np.pi*u)**2*np.sin(2*np.pi*u)
+    r.height(16.33, 14200)
+    r.height(16.76, 6800)
+    r.width(16.5, 3140)
     r.width(4, 3850)
     r.width(9, 3150)
     r.width(15, 3450)
@@ -74,7 +89,7 @@ def kobe():
 
 
 def hekla():
-    # The old service road winds up the west face. One committed launch
+    # The old service road winds up the west face. Two quick launches
     # over the fissure followed by a long downhill run with two false flats.
     r = circuit(0.84, corners(
         (0, 0, 0, 0), (0, 30, 1, 10), (-29, 58, 4, 14), (-27, 84, 7, 12),
@@ -86,11 +101,19 @@ def hekla():
         (157, 27, -5, 13), (144, 3, -5, 9), (159, -23, -2, 7), (135, -41, -2, 10),
         (111, -21, -4, 10), (85, -28, -3, 9), (65, -58, 0, 15), (0, -58, 0, 15)),
         bank=1.25, max_bank=21)
-    r.pit_lane(26.15, 26.81)
-    r.jump(13.32, 7100, 2100, 235)
+    r.pit_lane(26.31, 26.89)
+    # Two shelves of the fault. The first landing is also the run-up
+    # for the second jump, with a bank change between the two lips.
+    r.jump(13.21, 5400, 1900, 235)
+    r.height(13.5, 15100)
+    r.jump(13.69, 6400, 2360, 240)
+    r.banked(13.44, 11)
+    r.banked(13.62, -9)
     r.width(9, 3650)
     r.width(13.2, 3290)
-    r.width(13.6, 4450)
+    r.width(13.38, 4300)
+    r.width(13.65, 3470)
+    r.width(13.88, 4650)
     r.width(15, 3800)
     r.width(21, 3420)
     return r.build()
@@ -100,17 +123,28 @@ def bespin():
     # The loop is wrapped around the gas intake. A second pressure line
     # undercuts the high road on the way back out to the city.
     r = circuit(0.74, corners(
-        (0, 0, 1, 0), (0, 40, 1, 16), (-22, 64, 4, 9), (-15, 91, 7, 12),
+        (0, 0, 1, 0), (0, 60, 1, 16), (-21, 73, 4, 9), (-15, 91, 7, 12),
         (16, 104, 9, 10), (38, 86, 12, 9), (58, 93, 13, 8), (58, 121, 14, 11),
         (33, 147, 13, 12), (46, 174, 11, 13), (83, 174, 11, 16),
-        helix(128, 152, 22, 0, 450, 11, -12, 'well'),
-        (150, 113, -12, 14), (181, 90, -11, 10), (212, 100, -9, 9),
+        [c._replace(x=128000+(c.x-128000)*f, z=152000+(c.z-152000)*f, r=c.r*.78)
+         for c, f in zip(helix(128, 152, 22, 0, 450, 11, -12, 'well'), np.linspace(1.34, .86, 10))],
+        (147, 113, -12, 14), (181, 90, -11, 10), (212, 100, -9, 9),
         (223, 71, -8, 10), (190, 47, -3, 9), (202, 19, -1, 10),
         (229, 10, 0, 8), (230, -17, 1, 9), (204, -38, 2, 9), (138, -38, 3, 10),
         (119, -6, 5, 9), (97, -3, 7, 7), (70, -42, 2, 10), (45, -37, 0, 8),
         (22, -65, 1, 9), (0, -53, 1, 9)), bank=1.2, max_bank=19)
-    r.pit_lane(.14, .84)
-    r.fork(29.12, 29.84, 7600, lift=-2100)
+    # Let the player drift left after the grid rather than commit to
+    # a side road directly underneath the start gantry.
+    r.width(.23, 5100)
+    r.width(.74, 5100)
+    r.width(1.05, 3610)
+    # The dive tightens towards the shaft. The banking builds in two
+    # stages, releasing as the road shoots out below the entry.
+    for j in range(10):
+        r.banked(11+j, [9, 15, 18, 26, 34, 31, 28, 21, 15, 6][j])
+    r.width(14.5, 4350)
+    r.width(17.4, 3300)
+    r.fork(29.12, 29.84, 7600, lift=-3200, arch=True)
     r.width(6, 3680)
     r.width('well0', 3550)
     r.width('well8', 4100)

@@ -4,9 +4,9 @@ import numpy as np
 from PIL import Image
 
 from kit import Profile, Track, Light, place, roads, sky
-from kit.layout import SPEED_UP
-from kit.paint import canvas, grain, mix, on_wall, rgb, written
-from . import _routes
+from kit.layout import PIT_LANE, SPEED_UP
+from kit.paint import canvas, grain, mix, noise, on_wall, rgb, written
+from . import _routes, _passages
 
 ART = Path(__file__).resolve().parents[1] / 'art'
 # Order is the difficulty progression in the class menu.
@@ -21,19 +21,19 @@ COURSES = [
 # First section after an apex for the boost, outside lane before the next
 # turn for the pickup. Two consecutive pads are a commitment to that line.
 BOOSTS = [
-    ('r1.35 l2.4 r4.35 r6.33 l8.4 r10.4 r12.45 l14.42 r16.4 b17.55 l19.46 r21.32 l23.4 r24.5',
+    ('r1.35 l2.4 r4.35 r6.33 l8.4 r10.4 r12.45 l14.42 r16.4 r17.28 b17.71 l19.46 r21.32 l23.4 r24.5',
      [0.72, 3.45, 5.5, 7.49, 9.6, 11.6, 13.74, 15.34, 20.47, 22.52]),
     ('l1.45 r3.29 l4.37 r5.5 r6.45 l8.45 r10.3 l11.3 r13.54 l15.23 r16.38 r18.28 l20.4 r21.4',
      [.65, 2.7, 4.7, 7.6, 9.3, 12.5, 14.5, 15.8, 17.5, 19.5]),
-    ('r1.4 l2.4 r4.28 l5.32 r7.38 l8.5 r9.42 l11.44 r13.32 l15.4 b16.24 r17.35 r19.38 l20.45 r22.3',
+    ('r1.4 l2.4 r4.28 l5.32 r7.38 l8.5 r9.42 l11.44 r13.32 l15.4 r16.19 l16.6 r17.35 r19.38 l20.45 r22.3',
      [.73, 3.45, 6.38, 9.57, 12.53, 15.38, 18.41]),
-    ('l1.32 r2.4 l4.37 r6.31 l7.42 r9.4 l11.46 b13.07 r14.42 l16.37 r17.34 r19.35 l20.32 r22.26 l24.4 r25.4 r26.42',
+    ('l1.32 r2.4 l4.37 r6.31 l7.42 r9.4 l11.46 b13.05 l13.5 r14.42 l16.37 r17.34 r19.35 l20.32 r22.26 l24.4 r25.4 r26.42',
      [.5, 3.46, 5.43, 8.42, 10.37, 12.56, 15.5, 18.5, 21.4, 23.5, 25.78]),
-    ('r.46 l2.36 r3.47 l5.42 l7.25 r9.45 r10.4 r12.4 r16.4 l20.38 r21.5 l23.39 r24.45 l26.35 r28.4 r29.52 l31.42 r33.4 l34.55',
+    ('r.46 l2.36 r3.47 l5.42 l7.25 r9.45 r10.4 r12.4 l15.5 r17.4 l20.38 r21.5 l23.39 r24.45 l26.35 r28.4 r29.52 l31.42 r33.4 l34.55',
      [1.36, 4.35, 6.51, 8.45, 10.78, 14.38, 18.6, 22.34, 25.4, 27.4, 30.45, 32.43])
 ]
 
-# Regions with a solid roof. The remainder are open to the sky, including
+# Covered stretches, including open galleries. The remainder are open to the sky, including
 # the two extra lanes. Shadow bands on the approaches announce the change.
 COVERS = [[(6.65, 8.45)], [(7.12, 8.62), (12.45, 14.6)], [(6.42, 8.7), (19.92, 21.25)],
           [(4.47, 6.6), (20.45, 22.42)], [(3.45, 5.5), (23.5, 25.2)]]
@@ -64,7 +64,23 @@ def horizon(t):
     img[:, :64] = mix(img[:, -64:], img[:, :64], np.linspace(0, 1, 64)[None, :, None])
     img = np.roll(img[:, :1280], [330, 114, -245, -600][row], axis=1)
     low, high = [(-24, 28), (-13, 38), (-17, 34), (-26, 28)][row]
-    sky.panorama(t, lambda *args: img, low, high, columns=20, rows=3)
+    if row == 2:
+        # Keep the summit low in the frame. Continue the ash column up
+        # into the cap, fading to a common colour before the last row.
+        h, w = 128, img.shape[1]
+        # Continue the turbulent edge into the wind. Sample an actual
+        # band of the cloud, since stretching one scanline leaves streaks.
+        up = np.linspace(1, 0, h)[:, None]
+        dust = noise(w, h, 42, 19, 6, stretch=(1.6, .85))
+        drift = noise(w, h, 29, 128, 5)
+        x = np.arange(w) - up*(113 + 94*(drift-.5))
+        y = np.minimum(up*130, 48)*(.27+.73*dust)
+        cloud = img[np.rint(y).astype(int), np.rint(x).astype(int) % w]
+        cloud *= (1+(dust-.5)*np.minimum(up*9, 1)*.78)[..., None]
+        extension = mix(cloud, rgb('34333e'), up**1.2)
+        img = np.concatenate([extension, img])
+        low, high = -19, 45
+    sky.panorama(t, lambda *args: img, low, high, columns=20, rows=len(img)//64)
 
 
 def road_art(t):
@@ -98,11 +114,6 @@ def road_art(t):
     t.tile('rail', on_wall(wall))
     chevron = ((x + abs(y-62)*.72) % 65 < 32) & (y > 9) & (y < 111)
     t.tile('guide', on_wall(mix(wall*.62, white, roads.worn(chevron, 11))))
-    tunnel = material([0, 4, 9, 12, 15][n], 128)
-    t.tile('liner', on_wall(tunnel))
-    lid = material([1, 10, 1, 12, 14][n], 128)*.7
-    lid[7:18, 15:112] = rgb(white)
-    t.tile('lid', lid)
     r = t.road
     barrier = [(0, 0), ([250, 110, 85, 360, 200][n], [520, 720, 590, 650, 500][n])]
     rail = Profile(barrier, ['rail'])
@@ -119,7 +130,6 @@ def road_art(t):
                                   right=['guide' if coming < 0 else 'rail'])
     for a, b in COVERS[n]:
         for k, sec in enumerate(r.span(a, b)):
-            sec.profile = Profile(barrier + [(330, 3470)], ['rail', 'liner', 'lid'], roof=True)
             sec.light = .75 if k % 4 == 0 else .42
             sec.tint = [(1, 1.3, 1.8), (.58, 1.25, 1.25), (1.8, 1, .48), (2, .68, .36), (1.8, .96, .53)][n]
     boosts, items = BOOSTS[n]
@@ -132,6 +142,10 @@ def road_art(t):
             for sec in lane['sections'][5:-4:7]:
                 sec.tiles[0] = 'speed'
                 sec.marks[0] = SPEED_UP
+    if n == 4:
+        for sec in r.span(.24, .75):
+            sec.tiles[0] = 'pit'
+            sec.marks[0] = PIT_LANE
     r.grid()
 
 
@@ -140,7 +154,7 @@ def course(index):
     plan = [_routes.karman, _routes.theed, _routes.kobe, _routes.hekla, _routes.bespin][index]
     t = Track(name, ['karman', 'theed', 'kobe', 'hekla', 'tibanna'][index], speed, index, plan(), Light(*LIGHTS[index]))
     t.text = text
-    t.seconds = [(20, 21, 20), (20, 21, 20), (18, 18, 19), (18, 19, 18), (19, 20, 19)][index]
+    t.seconds = [(19, 20, 20), (21, 22, 20), (18, 18, 19), (18, 19, 18), (20, 20, 20)][index]
     t.menu_colours = (rgb(base), rgb(accent)*.75, rgb(white), (1, .92, .2))
     t.weather = int(index == 2)
     road_art(t)
@@ -159,6 +173,7 @@ class Stage:
         if index:
             horizon(self.t)
         self.start()
+        _passages.build(self, COVERS[index])
 
     def tex(self, i):
         if i not in self.textures:
@@ -199,16 +214,34 @@ class Stage:
         m.face([(-2710, 5110, -440), (2710, 5110, -440), (2710, 3780, -440), (-2710, 3780, -440)], banner, lit=False)
         self.shade(0)
 
-    def deck(self, a, b, tex, depth, width=2110, colour=1):
-        for side in (-1, 1):
-            place.sweep(self.t, 'web%d%d' % (len(self.t.models), side), a, b, side,
-                        lambda s, k: [(0, -depth), (width, -depth), (width, -120), (1660, -120)],
-                        tex, colour=colour, step=1780, most=0, upright=False, both=True)
+    def deck(self, tex, depth, colour=1):
+        # Build from the actual front/back edges, including the second
+        # routes. A sampled strip would bridge the jumps and cut across
+        # the racing surface where the camber changes quickly.
+        for i, sec in enumerate(self.r.sections):
+            if i % 6 == 0 or (i and self.r.sections[i-1].next != i):
+                m = self.t.model('deck%d' % i)
+            a, b = sec.front, sec.back
+            for side in (-1, 1):
+                x, y = a.at(side, 0, -depth), b.at(side, 0, -depth)
+                m.face([x, y, b.mid-b.up*depth, a.mid-a.up*depth], tex, both=True, colour=colour)
+                if side == 1 or not sec.left_open:
+                    m.face([a.at(side, 0, -20), b.at(side, 0, -20), y, x],
+                           tex, both=True, colour=colour)
 
     def beacons(self, a, b, spacing, height, side, colour='ffba56'):
         lamp = self.t.texture('bulb%d' % len(self.t.models), canvas(16, 16, colour))
         for at in self.row(a, b, spacing):
-            m = self.model(at, side*2450, radius=210)
+            m = self.model(at, side*2490, radius=210, upright=False)
             if m:
                 m.box(-65, 65, -500, height, -65, 65, self.tex(1))
                 m.box(-105, 105, height-640, height, -94, 94, lamp, lit=False)
+
+    def circle(self, model, radius, period, phase=0, bank=12):
+        """A banked orbit with the nose tangent to the path, including at the loop seam."""
+        keys = []
+        for i in range(17):
+            a = i*np.pi/8
+            p = model.place + radius*np.array([np.sin(a), 0, np.cos(a)])
+            keys.append((round(period*i/16), p, (90+i*22.5, 0, bank)))
+        self.t.motion.keys(model, keys, phase=phase)

@@ -14,7 +14,7 @@ def make():
     beacon = t.texture('beacon', halo(32, 'ff2611', power=2.1), kind='glow', own=True)
     t.motion.flash(beacon, 11, '1-0000')
     place.ground(t, 'port', lambda x, z: -4200, blue, cell=12400, around=26000, light=False)
-    s.deck(0, 0, concrete, 1200)
+    s.deck(concrete, 1200)
 
     def bulb(m, x, y, z, tex=light, r=1080):
         m.face([(x-r, y+r, z), (x+r, y+r, z), (x+r, y-r, z), (x-r, y-r, z)],
@@ -32,7 +32,7 @@ def make():
             bulb(m, -side*1080, 3480, -210)
             t.light.lamp(m.to((-side*1080, 3380, 0)), (2.9, 1.55, .6), 9600)
     # Warehouse roofs stop short of the bridge to open a sightline to the pylons.
-    for a, b, side in [(22.3, 2.3, -1), (2.3, 4, 1), (5.5, 7.7, -1), (12, 14, -1), (17.4, 19, 1), (20.5, 22.45, -1)]:
+    for a, b, side in [(22.3, 2.3, -1), (2.3, 3.26, 1), (5.5, 7.7, -1), (12, 14, -1), (17.4, 19, 1), (20.5, 22.45, -1)]:
         for i, at in enumerate(s.row(a, b, 8100)):
             m = s.model(at, side*(10000+2400*(i % 3)), -2000, 4350)
             if not m:
@@ -46,7 +46,7 @@ def make():
                 bulb(m, 0, h+4330, 0, beacon)
     # Low container stacks open on the inside of a bend. Alternating paint
     # lets the eye estimate closing speed even in the deep shade.
-    for a, b, side in [(1.15, 3.9, -1), (3.6, 6.4, 1), (5.3, 6.47, -1),
+    for a, b, side in [(1.15, 2.98, -1), (3.6, 6.4, 1), (5.3, 6.47, -1),
                        (8.65, 10, 1), (9, 11.6, -1), (12.18, 14.2, 1), (18, 19.4, 1), (21.6, 23.2, 1)]:
         for at in s.row(a, b, 5440):
             # Leave the inside of the first quay corner clear.
@@ -56,8 +56,31 @@ def make():
                 for k in range(s.rng.integers(1, 5)):
                     colour = [(1.52, 1, .8), (.55, 1.27, 1.65), (1.8, 1.77, 1.39)][s.rng.integers(3)]
                     m.box(-1340, 1340, k*1840, k*1840+1825, -2620, 2620, cargo, colour=colour)
+    # A short elevated commuter train crosses the straight before the
+    # hook. Run the ends of the guideway into stations behind the sheds.
+    crossing = 3.63
+    m = s.model(crossing)
+    m.box(-26700, 26700, 4100, 5060, -940, 940, concrete, tile=3700)
+    for side in (-1, 1):
+        x = side*7300
+        m.box(x-610, x+610, -5400, 4100, -910, 910, concrete)
+        strut(m, (x, 1900, 0), (x*.55, 4200, 0), 670, iron)
+        station = s.model(crossing)
+        x = side*25400
+        station.box(x-7200, x+7200, -5960, 4490, -3830, 3830, concrete, tile=4060)
+        station.box(x-7200, x+7200, 4490, 10800, -3830, 3830, glass, tile=3690, lit=False)
+    train = s.model(crossing, 0, 5130, moving=True)
+    for x in (-6440, 0, 6440):
+        train.box(x-3150, x+3150, 0, 1850, -910, 910, concrete, colour=1.53)
+        train.box(x-3080, x+3080, 340, 560, -960, 960, colour=(.08,.65,.75), lit=False)
+        for dx in range(-2400, 2401, 1200):
+            train.box(x+dx-510, x+dx+510, 760, 1490, -940, 940, colour=(1,.82,.52), lit=False)
+        train.box(x-1440, x+1440, 1850, 2100, -510, 510, iron)
+    t.motion.keys(train, [(0, train.to((-29100,0,0))), (121, train.to((29100,0,0)))],
+                  smooth=False, trigger=2.38)
+    s.shade(crossing, .38, 2)
     # A loading gantry's trolley transfers a suspended box from ship to quay.
-    for i, at in enumerate([.41, 2.43, 8.96, 9.64, 10.45, 11.56, 13.42, 19.68, 22.78]):
+    for i, at in enumerate([.41, 8.96, 9.64, 10.45, 11.56, 19.68]):
         m = s.model(at)
         for x in (-8660 if at == 19.68 else -4300, 4300):
             for z in (-1520, 1520):
@@ -70,7 +93,7 @@ def make():
             strut(m, (x, 9840, 0), (-1870, 18400, 0), 125, concrete, colour=1.55)
         bulb(m, -1870, 18580, 0, beacon, 1420)
         bulb(m, 1300, 8520, -550, light, 1830)
-        if i in (0, 3, 5, 8):
+        if i in (0, 2, 4):
             box = s.model(at, 0, 5900, moving=True)
             box.box(-2450, 2450, -970, 970, -890, 890, cargo, colour=1.7)
             for x in (-2010, 2010):
@@ -88,8 +111,12 @@ def make():
             strut(m, (x, 8100, 0), (side*960, 18900, 0), 1050, concrete, colour=1.5)
             for sign in (-1, 1):
                 for j in range(6):
+                    # The anchor is on the curved deck. A straight fan would
+                    # run through the racing line on the offset spans.
+                    d = s.r.s(at) + sign*(12600-1610*j)
+                    anchor = s.r.point(d, side*3650, -280)
                     strut(m, (side*(890+265*j), 18300-926*j, 0),
-                          (side*2910, -1200, sign*(15500-2080*j)), 95, colour=(.79, .74, .62), lit=False)
+                          m.matrix.T @ (anchor-m.place), 95, colour=(.79, .74, .62), lit=False)
             bulb(m, side*940, 19000, 0, beacon)
         m.box(-3800, 3800, 7460, 8310, -630, 630, concrete)
         t.light.lamp(m.to((0, 3880, 0)), (.68, .85, 1.8), 10500)

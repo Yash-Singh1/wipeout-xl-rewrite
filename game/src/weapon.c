@@ -2787,6 +2787,13 @@ void CheckPitShips(void)
                 }
                 AddPitParticles(particleSlots, 10, &shipIndex[i].ppivot, 8);
             } else if ((facePtr + 1)->flags & PIT_LANE) {
+                /* A Concept repair strip can occupy just the left base
+                   face. Use the same side test as the speed pads. */
+                if (PortOriginalTrackIsNew() && !(facePtr->flags & TRACK_BASE) &&
+                    !((facePtr + 2)->flags & PIT_LANE) && !(shipIndex[i].attr & LSIDE)) {
+                    if (i == ownShip) SetVolume((short)ambientVoice2, 0);
+                    continue;
+                }
                 DamageCollide(128, i);
                 for (j = 0; j < 8; j++) {
                     AddElectric(&shipIndex[i].ppivot, 2);

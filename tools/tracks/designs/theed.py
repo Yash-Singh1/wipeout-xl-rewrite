@@ -1,8 +1,8 @@
 """Theed Falls. The racing line traces the course of the spillway
 from the gardens to the river floor, then follows the viaduct home."""
 import numpy as np
-from kit import place
-from kit.paint import halo, mix, noise, rgb
+from kit import place, strut
+from kit.paint import mix, noise, rgb
 from ._race import Stage
 
 
@@ -14,10 +14,11 @@ def make():
     water = t.texture('water', mix(rgb('1c4946'), '589194', noise(64, 64, 9, 12, stretch=(4, .6))))
     streams = noise(64, 128, 8, 72, 4, (.42, 4))
     falls = t.texture('falls', mix(rgb('477679'), 'effffc', streams**.7))
-    mist = t.texture('mist', halo(64, 'caeeef', power=1.2, core=.04) *
-                     noise(64, 64, 15, 19, 5)[:, :, None]*.64, kind='glow')
+    droplets = noise(32, 32, 5, 19, 3, stretch=(.65, 1.8))
+    broken = np.maximum(0, droplets-.36)*np.sin(np.linspace(0, np.pi, 32))[:, None]
+    foam = t.texture('foam', broken[..., None]*rgb('d7fffa')*1.7, kind='glow')
     place.ground(t, 'river', lambda x, z: -10100, water, cell=10600, around=25000, light=False)
-    s.deck(0, 0, limestone, 1250, colour=(1.4, 1.31, .97))
+    s.deck(limestone, 1250, colour=(1.4, 1.31, .97))
 
     def palace(at, side, size, high):
         m = s.model(at, side, high, size+500)
@@ -38,6 +39,8 @@ def make():
             palace(at, side*(9700 if j % 3 else 15500), [3180, 2310, 4080][j % 3],
                    [5200, 7230, 10400, 3200][j % 4])
         for at in s.row(a, b, 6400):
+            if 1.9 < at < 3.45 or 16 < at < 17.7:
+                continue
             m = s.model(at, side*5000, radius=2240)
             if m:
                 m.box(-1720, 1720, -16300, -600, -3100, 3100, cliff)
@@ -46,11 +49,11 @@ def make():
                 m.box(-1850, 1850, 3570, 4950, -3050, 3050, copper, taper=.34)
     # Broken escarpments across the valley. Water is lit by the sky even
     # where the cliff is in shadow. Thin ribbons of spray break up the foot.
-    for a, b, side in [(2.1, 4.7, 1), (5.8, 10.35, -1), (8.75, 12.3, 1),
-                       (11.1, 16.1, -1), (16.7, 18.9, 1), (19, 21, -1)]:
+    for a, b, side in [(2.1, 4.7, 1), (6.15, 7.3, -1), (8.75, 12.3, 1),
+                       (11.1, 12.65, -1), (14.48, 15.2, -1), (16.7, 18.9, 1), (19, 21, -1)]:
         def bank(d, j):
             h = 9400+3200*np.cos(j*.64)+950*np.sin(j*3)
-            x = 6600+1550*np.cos(j*.9)
+            x = 7300+2080*np.cos(j*.9)+1350*np.sin(j*.39)
             return [(x-1500, -19000), (x, h*.16), (x+600, h), (x+3400, h+1350),
                     (x+6240, h+260), (x+6940, -19000)]
         # Seen end-on from the aqueduct, each ridge needs a solid
@@ -71,33 +74,45 @@ def make():
             m = s.model(at, side*(4650+470*np.sin(j)), 0, 1200)
             if not m:
                 continue
-            if j % 6 in (0, 1, 2):
-                h = 8900+1200*np.cos(j)
-                m.face([(0, h, -3130), (0, h, 3130), (-side*890, -18200, 3130),
-                        (-side*890, -18200, -3130)], falls, colour=[1.3, 1.3, .55, .55], both=True, lit=False, split=5000)
-                m.box(-570, 570, h-130, h+160, -3130, 3130, water)
+            if np.cos(at*3.5+side)+.6*np.sin(j*1.6) > .12:
+                h = 8250+1840*np.cos(at*4)
+                w = 2150+980*np.cos(at*8)
+                m.face([(0, h, -w), (0, h, w), (-side*890, -18200, w),
+                        (-side*890, -18200, -w)], falls, colour=[1.3, 1.3, .55, .55], both=True, lit=False, split=5000)
+                m.box(-570, 570, h-130, h+160, -w, w, water)
                 m.box(min(side*240, side*2680), max(side*240, side*2680),
-                      -18400, h-110, -3110, 3110, cliff, tile=6500, top=trees)
-                if j % 6 == 1:
-                    spray = s.model(at, side*3610, -1110, moving=True)
-                    for dx, dz, size in [(0, 0, 4380), (-side*1250, 1490, 3170), (0, -2810, 3920)]:
-                        spray.face([(dx-size, size, dz), (dx+size, size, dz),
-                                    (dx+size, -size, dz), (dx-size, -size, dz)], mist,
-                                   lit=False, glow=True, both=True)
-                    t.motion.keys(spray, [(0, spray.place), (63, spray.to((-side*890, 1840, 1210))),
-                                          (141, spray.place)], phase=j*32)
-            else:
+                      -18400, h-110, -w, w, cliff, tile=6500, top=trees)
+                # Break the sheet against a ledge at road level. Short
+                # glints travel down the face, ending in a fan of foam.
+                m.box(-980, 980, -3210, -990, -w, w, cliff, taper=.9, top=water)
+                spray = s.model(at, side*(4650+470*np.sin(j)-970), -970, moving=True)
+                for dz in np.linspace(-w, w, 6):
+                    height = s.rng.integers(340, 1070)
+                    spray.face([(-side*1550, height, dz-390), (-side*1180, height, dz+670),
+                                (0, 0, dz+570), (0, 0, dz-510)], foam, lit=False, glow=True, both=True)
+                    m.face([(-side*230, h, dz), (-side*230, h, dz+170),
+                            (-side*810, -1060, dz+330)], colour=(.78,.92,.92), both=True, lit=False)
+                t.motion.keys(spray, [(0, spray.place), (11, spray.to((-side*250, 220, 110))),
+                                      (26, spray.place)], phase=j*11)
+            elif j % 4 != 3:
                 p = m.place
-                for dz in (-1380, 1370):
+                for dz in s.rng.uniform(-2370, 2370, 3):
                     m.place = p + m.matrix[:, 2]*dz
-                    m.lathe([(760, -6000), (1130, 1200), (840, 4000), (0, 6540+dz)], 6, trees, around=3)
-    # Aqueduct across the river, with columns separating the two playable routes.
-    for at in s.row(5.39, 5.69, 6400):
-        m = s.model(at, -4230, -1800)
-        m.box(-930, 930, -22400, 11300, -930, 930, arcade, tile=5300)
-        m.box(-1260, 1260, 9750, 11090, -1220, 1220, limestone, colour=1.7)
-        m.lathe([(1060, 11300), (890, 12100), (0, 12900)], 8, copper)
-    for a, b in [(22.81, .5), (3.47, 4.6), (10.4, 11.5), (14.74, 15.54), (19.1, 19.81)]:
+                    h = s.rng.integers(2800, 7200)
+                    m.lathe([(760, -6000), (1130, 1200), (840, h*.7), (0, h)], 6, trees, around=3)
+    # The spillway is above the low line and below the eye of a pilot
+    # on the aqueduct. Each stone sluice carries water out to the gorge.
+    for at in (5.36, 5.48, 5.60):
+        m = s.model(at)
+        for x in (-4260, 4260):
+            m.box(x-860, x+860, -21500, 5340, -1200, 1200, arcade, tile=4800)
+            m.box(x-1180, x+1180, 3230, 4150, -1400, 1400, limestone, colour=1.6)
+            strut(m, (x, 2900, 0), (x*.45, 5180, 0), (880, 2160), limestone, colour=1.6)
+        m.box(-5420, 5420, 4890, 6250, -1190, 1190, limestone, tile=2700, top=water)
+        m.face([(5450,6250,-1200), (5450,6250,1200), (7380,-20000,1200),
+                (7380,-20000,-1200)], falls, both=True, lit=False, split=4100)
+        s.shade(at, .45, 2)
+    for a, b in [(22.81, .5), (10.4, 11.5), (19.1, 19.81)]:
         for at in s.row(a, b, 6600):
             m = s.model(at)
             for side in (-1, 1):
@@ -114,12 +129,26 @@ def make():
                            limestone, both=True, colour=1.52)
             m.box(-3980, 3980, 6710, 7880, -960, 960, arcade)
             s.shade(at, .5)
-    # Copper-winged river ferries pass over the falls, clear of both lanes.
-    for i, at in enumerate([5.6, 9.5, 16.35]):
-        m = s.model(at, 0, 4840, moving=True)
-        m.tube([(0, 0, -1540), (0, 0, 220), (0, 0, 2370)], [290, 500, 0], 6, copper)
+    # A single patrol above the basin. The two ferries stay in formation
+    # all the way round instead of disappearing on the return trip.
+    for i in range(2):
+        m = s.model(15.84, 0, 6540+i*980, moving=True)
+        m.move(m.place)
+        m.tube([(0, 0, -1540), (0, 0, 220), (0, 0, 2370)], [290, 500, 0], 6, copper, ends=True)
         for side in (-1, 1):
             m.face([(0, 0, 1360), (side*3000, 140, -990), (0, 0, -780)], copper, both=True, colour=1.55)
-        d = m.matrix[:, 0]*16900
-        t.motion.keys(m, [(0, m.place-d), (85, m.place+d), (86, m.place+d, None, False), (145, m.place-d)], smooth=False)
+            m.tube([(side*1730, 80, -1380), (side*1730, 80, 300)], 230, 6, limestone, ends=True)
+        s.circle(m, 12600+i*2450, 403, phase=43-i*23)
+    # A small flock lifts from the parapet as the player enters the weir.
+    for j in range(7):
+        m = s.model(5.63, 2710, 2760, moving=True)
+        for side in (-1, 1):
+            elbow = (side*220, 110, 0)
+            m.face([(0,0,90), elbow, (0,0,-140)], colour=(1,.96,.85), both=True, lit=False)
+            m.face([elbow, (side*420,20,-70), (0,0,-140)], colour=(.79,.87,.9), both=True, lit=False)
+        x = 540*(j%3)
+        z = j*780
+        mpath = [(0, (x,0,z)), (28+j, (x-1140,1470+j*80,z+1240)),
+                 (57+j, (x-4420,4280+j*330,z+6740)), (154, (x-19300,18300,z+27400))]
+        t.motion.keys(m, [(f, m.to(p)) for f,p in mpath], trigger=5.23)
     return t

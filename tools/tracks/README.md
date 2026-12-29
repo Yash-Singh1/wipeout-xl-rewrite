@@ -1,15 +1,15 @@
 # Concept circuits
 
 Choose **Racing Class → CONCEPT**, then use left and right to select a course.
-Each course has a fixed class, a pit lane and three timed sectors.
+Each course has a fixed class, a repair lane and three timed sectors.
 
 | Course | Class | Racing line | Seconds per gate |
 | --- | --- | --- | --- |
-| Karman Line | Venom | Pass under the transfer bridge on the way out. Line up with Earth for the jump on the return. | 20 / 21 / 20 |
-| Theed Falls | Venom | Take the raised aqueduct on the left for extra pads, then set up for the narrow bend below the falls. | 20 / 21 / 20 |
-| Kobe Pier 7 | Rapier | Brake before the container yard hook. Carry speed up the bridge and leave room for the square turns at the far end. | 18 / 18 / 19 |
-| Hekla | Rapier | Follow the pipes uphill and aim down the centre of the launch ramp. The landing fans out before the descent. | 18 / 19 / 18 |
-| Tibanna | Phantom | Hold a right turn through the descending spiral. Take the lower line on the left under the gas ducts for extra pads. | 19 / 20 / 19 |
+| Karman Line | Venom | Roll through the three rotating collars. Level out for the jump over the outbound straight. | 19 / 20 / 20 |
+| Theed Falls | Venom | Take the left aqueduct for extra pads or stay low under the three sluices. | 21 / 22 / 20 |
+| Kobe Pier 7 | Rapier | Brake after the railway crossing. Switch sides between the offset bridge towers to catch both boosts. | 18 / 18 / 19 |
+| Hekla | Rapier | Land the first jump on the banked shelf. Aim for the left pad before the second launch. | 18 / 19 / 18 |
+| Tibanna | Phantom | Use the red left half of the straight after the grid to recharge. Tighten your line as the spiral narrows. | 20 / 20 / 20 |
 
 The scripts in `designs/` build the geometry and markings. The builder samples the
 [source atlases](art/README.md) for materials and four of the horizons. Karman Line uses
@@ -31,9 +31,10 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --driver good
 WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
 ```
 
-* `--check` clips solid scenery at its rest position against the inside of the
-  banked road, including the forks and pits. This is an approximate clearance
-  test. Inspect moving parts and steep changes of slope in the game too.
+* `--check` clips solid scenery against the inside of the banked road, including
+  the forks and pits. It tests the rest pose, samples moving paths at and
+  between keys and checks rotors every 30 degrees. Check in the game too.
+  A fast object can cross the road between samples.
 * `shoot.py` runs hidden on autopilot. Inspect `OUT/sheet.png` or pass `--menu`
   for the selector. The checkpoint logger holds the clock open.
 * `drive.py` tests steering and airbrakes with the normal race clock. Use `average`
@@ -53,7 +54,9 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
 * `road.width/height/banked/jump/fork/pit_lane`, then `build()`, then `surface/walls/speed/weapon/grid`; `road.point(road.s(place),
   side, up)` is a point by it, `place.frame(road, place, side, up)` the same with axes for `Model.frame`.
 * Start with `designs/_routes.py` for the plan and `designs/_race.py` for the
-  road surfaces, lights, tunnels, boost pads, pickups and checkpoint times.
+  road surfaces, lights, boost pads, pickups and checkpoint times.
+  `designs/_passages.py` builds the tunnels and open galleries from the
+  banked cross sections of the road. The collision rails remain continuous.
   Each venue has its own scenery script, such as `designs/kobe.py`.
 
 ## Tiles (the road and its walls)

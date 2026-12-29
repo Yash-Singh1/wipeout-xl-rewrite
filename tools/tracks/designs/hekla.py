@@ -15,8 +15,7 @@ def make():
     ash = t.texture('ash', mix(rgb('171923'), '6d645e', noise(64, 64, 13, 84)))
     place.ground(t, 'flow', lambda x, z: -8000, lambda x, z: lava if z > 80000 else ash, cell=11900,
                  around=22000, light=False)
-    s.deck(0, 13.32, soot, 1010)
-    s.deck(13.5, 0, soot, 1010)
+    s.deck(soot, 1010)
 
     # Asymmetrical rock cuts. Leave the view to the volcano clear at the
     # summit and break the outer wall as the ship picks up downhill speed.
@@ -51,7 +50,7 @@ def make():
                 (-side*2320, 4750, 0), (-side*3150, 3920, 0), (-side*3150, -5600, 0)],
                518, 8, steel, around=4)
         s.shade(b)
-    for at, side in [(27, 1), (.6, -1), (2, 1), (8, -1), (10, -1), (16, -1), (24, -1), (25.6, 1), (26.6, 1)]:
+    for at, side in [(27, 1), (.6, -1), (2, 1), (8, -1), (24, -1), (25.6, 1), (26.6, 1)]:
         m = s.model(at, side*11200, radius=5400)
         if m:
             m.lathe([(4940, -18500), (4730, 900), (3950, 2880), (2120, 6130),
@@ -68,6 +67,8 @@ def make():
                     lambda d, j: [(1900, -1130), (7400, -1650), (10400, 1680+1230*np.cos(j))],
                     lava, step=4530, both=True, light=False)
         for j, at in enumerate(s.row(a, b, 8080)):
+            if 12.8 < at < 14.3 and j % 3 != 0:
+                continue
             m = s.model(at, 5240*side, 1300, moving=True)
             t.light.lamp(m.to((-side*2520, 1520, 0)), (3.2, .52, .12), 9680)
             for y, r in [(0, 3700), (3720, 5920)]:
@@ -76,4 +77,16 @@ def make():
     for side in (-1, 1):
         s.beacons(13, 13.3, 3800, 1720, side)
         s.beacons(13.51, 13.95, 4500, 2390, side, 'ffefe3')
+    # Two short fans of incandescent ejecta, clear of the landing strip.
+    # Parabolic flight, with a darker crust on top and a hot broken edge.
+    for at, side, cue in [(13.26, -1, 12.67), (13.77, 1, 13.19)]:
+        for i in range(9):
+            m = s.model(at, side*5100, -2300, moving=True)
+            r = s.rng.uniform(74, 288)
+            m.lathe([(0,-r*1.6), (r,0), (0,r*.92)], 5, [lava, basalt], lit=False, colour=[1.73, 1.1])
+            duration = 53 + i*3
+            h, x, z = s.rng.uniform(4200, 9700), s.rng.uniform(-1560, 4520), s.rng.uniform(-3150, 4800)
+            arc = [(i*3+round(u*duration), m.to((u*x*side, 4*h*u*(1-u), u*z)), (u*260, u*490, 0))
+                   for u in np.linspace(0, 1, 9)]
+            t.motion.keys(m, arc, trigger=cue)
     return t

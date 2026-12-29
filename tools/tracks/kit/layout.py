@@ -214,9 +214,10 @@ class Road:
         floor marked as the pits'."""
         self.lanes.append(dict(start=start, end=end, offset=offset, tile=tile, red=True, lift=0))
 
-    def fork(self, start, end, offset=9000, tile='road', lift=0):
-        """Another way on the left, which may go further from the road, and higher (lift)."""
-        self.lanes.append(dict(start=start, end=end, offset=offset, tile=tile, red=False, lift=lift))
+    def fork(self, start, end, offset=9000, tile='road', lift=0, arch=False):
+        """A route on the left. With arch, ease out to maximum separation
+        and lift at the midpoint, keeping the mouths almost level."""
+        self.lanes.append(dict(start=start, end=end, offset=offset, tile=tile, red=False, lift=lift, arch=arch))
 
     def _keyed(self, keys, sigma):
         """Values given at places, joined by eased steps along the road, and smoothed."""
@@ -387,7 +388,12 @@ class Road:
             f = float(ease((t + 0.6) / (reach + 0.6)))
             near = 1750 + 600.0
             off = near + (p['offset'] - near) * f
-            middles.append(base.mid - base.out * (off + np.linalg.norm(base.left - base.mid) - 1750) + base.up * p['lift'] * f)
+            rise = p['lift'] * f
+            if p.get('arch'):
+                u = np.sin(np.pi*k/n)**2
+                off += 3900*u
+                rise = p['lift'] * u
+            middles.append(base.mid - base.out * (off + np.linalg.norm(base.left - base.mid) - 1750) + base.up * rise)
         middles.append(last.mid)
         lines = [first]
         for k in range(1, n):

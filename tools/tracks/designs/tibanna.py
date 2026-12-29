@@ -11,15 +11,23 @@ def make():
     t = s.t
     shell, windows, iron = s.tex(14), s.tex(15), s.tex(1)
     gold = rgb('ffd181')
-    # Set the underside back at the two mouths of the descending branch.
-    s.deck(29.94, 29.07, windows, 870)
-    s.deck(29.33, 29.69, windows, 870)
+    s.deck(windows, 870)
 
+    # Signal the broad repair lane on the approach to the grid.
+    pit = s.sign('PIT', '9f1f14', 'fff3da')
+    m = s.model(.21)
+    m.box(-3350, -2980, -940, 4250, -230, 220, shell)
+    m.box(-3300, -130, 3280, 4270, -140, 140, iron)
+    m.face([(-3210,4170,-165), (-220,4170,-165), (-220,3380,-165), (-3210,3380,-165)], pit, lit=False)
+    for at in s.row(.23, .75, 3300):
+        m = s.model(at, -2950)
+        m.box(-120, 120, -430, 1170, -180, 180, iron)
+        m.box(-150, 150, 610, 1170, -210, 210, colour=(1,.17,.08), lit=False)
     # The inhabited decks taper to a needle far beneath the promenades.
     # In the lower district the ship looks up at their shadowed bellies.
     for a, b, side, high in [(35, 2, 1, -2200), (1.4, 3.4, -1, -1800), (5.2, 7.6, 1, -1200),
                               (7.7, 10, -1, -6200), (21.3, 23.3, -1, 6400), (25, 28.4, 1, 5610),
-                              (26.7, 29, -1, -4210), (30, 32, 1, 2200), (32.2, 35.6, -1, -1820)]:
+                              (27.7, 29, -1, -4210), (30, 32, 1, 2200), (32.2, 35.6, -1, -1820)]:
         for j, at in enumerate(s.row(a, b, 18300)):
             scale = [1, .65, 1.45][j % 3]
             m = s.model(at, side*(9400*scale+5400), high+1850*np.sin(j*5), 8630*scale)
@@ -30,7 +38,8 @@ def make():
             m.lathe([(90, -13900), (700, -6500), (2850, -4870), (6120, -2990),
                      (8250, -1180), (8310, -810), (7500, -330), (5800, 0), (0, 60)], 12,
                     [iron, shell, windows, shell, windows, shell, windows, shell], around=6)
-            for dx, dz, h in [(0, 0, 11300), (2440, 2060, 6400), (-3340, 430, 3500), (590, -3600, 4750)]:
+            towers = [(0, 0, 11300), (2440, 2060, 6400), (-3340, 430, 3500), (590, -3600, 4750)]
+            for dx, dz, h in towers[:1+int(at*7)%4]:
                 m.move(p+scale*V(dx, 0, dz), scale=(scale, scale*h/8000, scale))
                 m.lathe([(1440, 0), (1440, 960), (960, 1600), (810, 6020),
                          (925, 6350), (880, 7200), (245, 7810), (0, 10500)], 6,
@@ -74,7 +83,7 @@ def make():
                 (-2540, 4250, 0), (7960, 4290, 0)], 590, 8, shell, around=4)
         m.box(-3370, -2900, 480, 2340, -240, 240, colour=gold, lit=False)
         t.light.lamp(m.to((-2500, 2120, 0)), (2.2, .92, .26), 6380)
-        if i % 4 in (1, 2):
+        if .24 < (at-10.8)/9.46 < .54 or i in (0, 2):
             # See the outer lip in chase view even with the camera
             # looking tangentially past the central shaft.
             m.box(-6290, -4800, -5200, 8900, -1830, 1830, windows, tile=4380)
@@ -89,14 +98,12 @@ def make():
                810, 8, windows, around=4, ends=True)
         m.lathe([(1080, -900), (1080, 700)], 8, shell, around=4)
     # A few refinery tugs make the depth of the open approaches legible.
-    for i, at in enumerate([1.89, 7.57, 10.12, 21.36, 28.75, 34.88]):
-        m = s.model(at, 0, 5330, moving=True)
-        direction = m.matrix[:, 0]*23210*(-1)**i
-        m.frame(m.place, m.matrix[:, 2]*(-1)**(i+1), V(0, 1, 0), direction)
+    for i, at in enumerate([7.57, 7.57, 21.36]):
+        m = s.model(at, 0, 5330+i*1260, moving=True)
+        m.move(m.place)
         m.tube([(0, 0, -1940), (0, 0, 310), (0, 0, 2180)], [490, 740, 130], 6, shell, ends=True)
         m.box(-2180, 2180, -200, 150, -610, 310, windows)
         for x in (-1910, 1910):
             m.tube([(x, 0, -1820), (x, 0, 540), (x, 0, 960)], [400, 380, 160], 6, windows, ends=True)
-        t.motion.keys(m, [(0, m.place-direction), (143, m.place+direction),
-                          (144, m.place+direction, None, False), (280, m.place-direction)], smooth=False, phase=i*73)
+        s.circle(m, 15400 + 3800*i, 512, phase=i*24, bank=7)
     return t
