@@ -1,8 +1,8 @@
 """STARBASE ZERO: a rocket company's floating prototype: steel platforms held over the sea by engines, at sunrise.
 
-The lap: a fast start along the assembly bay and two easy sweeps up to the first gap between platforms; a second gap
-hidden by the brow before the launch tower, whose hairpin needs the airbrakes; then the slalom down among the tanks,
-through a booster lying on its side, up past the catch tower, and the long jump home."""
+The lap: a fast start along the assembly bay, a gap between two platforms, through a booster lying on its side, then hard
+on the airbrakes down among the tanks; round and up the launch tower, a turn and a half about the rocket that stands in
+it; and off the end of its top arm, down to the landing ship, to slide round the booster that has just come back."""
 import math
 
 import numpy as np
@@ -14,20 +14,25 @@ from kit.paint import *
 K = 1000
 ORANGE, STEEL, BLACK, WHITE = '#e8641e', '#9aa0ac', '#15161b', '#f2efe6'
 SEA = 0
+TOWER = 86 * K, 10 * K     # the middle of the climb
 
 
 def plan():
-    c = [(0, 0, 4, 0), (-2, 42, 4.5, 24), (20, 66, 7, 8), (12, 92, 10, 7), (38, 120, 9.5, 9), (72, 104, 9, 14), (98, 122, 9.5, 8),
-         (128, 140, 10.5, 7), (150, 122, 10, 5), (132, 106, 9.5, 4.6), (110, 92, 8, 5), (116, 70, 6, 6), (100, 54, 5, 6),
-         (108, 34, 5, 9), (90, 8, 8, 4.4), (112, -14, 11.5, 5), (88, -38, 11, 9), (62, -34, 8, 6), (50, -62, 6, 8), (14, -74, 4.5, 10),
-         (0, -44, 4, 16)]
-    r = Road([(x * K, z * K, h * K, q * K) for x, z, h, q in c], smoothing=950, max_bank=18)
-    r.jump(3.42, 7800, 1700)
-    r.jump(6.45, 7000, 1000)
-    r.jump(16.5, 9400, 3000)
-    for p, w in ((7.2, 3500), (7.8, 5000), (9.4, 5000), (10, 3500), (13.6, 3500), (14, 4600), (14.5, 3500)):
+    c = [(0, 0, 4, 0, 'line'), (0, 44, 4, 26, 'shore'), (16, 76, 5, 12, 'barge'), (8, 100, 6, 12, 'rise'), (28, 126, 8, 14, 'booster'),
+         (58, 132, 8.5, 40, 'belly'), (86, 120, 8, 9, 'tanks'), (104, 96, 7, 7, 'tank1'), (86, 78, 5.5, 5, 'tank2'), (100, 58, 4.5, 6, 'tank3'),
+         (99.5, 38, 4, 30, 'foot')]
+    c = [(x * K, z * K, h * K, r * K, name) for x, z, h, r, name in c]
+    c += circle(TOWER[0], TOWER[1], 13500, 90, 630, 4000, 17500, 'climb')
+    c += [(x * K, z * K, h * K, r * K, name) for x, z, h, r, name in
+          [(72.5, 24, 17.6, 0, 'top'), (72.5, 76, 7.2, 0, 'deck'), (72, 92, 7, 7.5, 'pin'), (55, 92, 6.5, 7.5, 'pin2'), (54, 58, 3.5, 24, 'swell'),
+           (46, 26, 3, 20, 'trough'), (52, -4, 4, 14, 'turn'), (34, -32, 5, 16, 'back'), (4, -46, 4, 14, 'home')]]
+    r = Road(c, smoothing=1000, max_bank=20)
+    r.jump('shore+16000', 7800, 1200)
+    r.jump('top+9000', 21000, 10000, 500)
+    for p, w in (('top', 3500), ('top+20000', 5200), ('pin2', 5200), ('swell-12000', 3500), ('tank2-9000', 3500), ('tank2', 4300), ('tank3', 4300),
+                 ('tank3+9000', 3500)):
         r.width(p, w)
-    r.pit_lane(19.4, 20.35)
+    r.pit_lane('home+7000', 'line-13000')
     return r.build()
 
 
@@ -129,8 +134,8 @@ def pictures(t):
     def low(k, block, text=None, right=False, ink=WHITE):
         p = brushed(128, 128, '#b4b9c4', 30 + k, 0, .2)
         p[:14] = rgb(BLACK) * 1.2
-        p = mix(p, block, mask(128, 128, lambda d: d.poly([(0, 34), (52, 34), (78, 112), (26, 112)]) if block else None) if not text
-                else np.zeros((128, 128)))
+        if block:
+            p = mix(p, block, mask(128, 128, lambda d: d.poly([(0, 34), (52, 34), (78, 112), (26, 112)])))
         if text:
             p = mix(p, ORANGE, mask(128, 128, lambda d: d.rect(0, 30, 128, 112)))
             p = mix(p, ink, written(128, 128, text, 44, 1.0, .06))
@@ -354,20 +359,22 @@ def make():
     for i, sec in enumerate(road.sections):
         sec.profile = named if i % 9 == 4 else walls[i // 2 % 2]
     # through the booster
-    barrel = [Profile([(0, 0), (900, 1100), (700, 2500), (-250, 3500)], ['barrel', 'barrel2', 'barrel', 'barrel'], roof=True)]
-    inside = [road.index(12.25), road.index(12.95)]
+    barrel = Profile([(0, 0), (950, 1500), (-350, 3150)], ['barrel2', 'barrel', 'barrel'], roof=True)
+    inside = [road.index('booster+9000'), road.index('tanks-9000')]
     for i in range(inside[0], inside[1] + 1):
-        road.sections[i].profile = barrel[0]
+        road.sections[i].profile = barrel
         road.sections[i].light = .62
     for i, sec in enumerate(road.sections[:road.main]):
         if sec.flags & 1:
             for k in (0, 1):
                 road.sections[i - k].tiles = ['lip'] * 2
     road.grid()
-    for p, side in ((.55, 'r'), (1.5, 'l'), (3.25, 'b'), (4.5, 'r'), (5.6, 'l'), (6.3, 'b'), (10.5, 'r'), (12.5, 'l'), (13.5, 'r'), (15.5, 'l'), (16.35, 'b'),
-                    (18.5, 'r')):
-        road.speed(p, side)
-    for p, side in ((1.05, 'l'), (2.5, 'r'), (5.2, 'r'), (8.55, 'l'), (11.5, 'l'), (14.5, 'r'), (17.6, 'l'), (19.2, 'r')):
+    for p, side in (('line+9000', 'l'), ('line+30000', 'r'), ('barge+8000', 'r'), ('booster+12000', 'l'), ('booster+30000', 'r'), ('tank2+6000', 'r'),
+                    ('climb0', 'r'), ('climb3', 'r'), ('climb6', 'r'), ('climb9', 'r'), ('top', 'b'), ('top+5400', 'b'), ('pin2+9000', 'l'),
+                    ('trough-9000', 'r'), ('turn+12000', 'r')):
+        road.speed(p, side, 2)
+    for p, side in (('line+20000', 'r'), ('rise', 'l'), ('booster+21000', 'l'), ('tank1', 'l'), ('foot-6000', 'l'), ('climb5', 'l'), ('deck', 'r'), ('swell-6000', 'l'), ('turn-9000', 'l'),
+                    ('back-9000', 'l')):
         road.weapon(p, side)
 
     # ---- the platforms: a hull under the road ----
@@ -377,6 +384,7 @@ def make():
         first = (a + 1) % road.main
         ends.append((first, b))
     glows = []
+    clear = place.Clear(road)
     for n, (a, b) in enumerate(ends):
         count = (b - a) % road.main + 1
         ids = [(a + k) % road.main for k in range(count)]
@@ -415,14 +423,17 @@ def make():
             m = t.model('pod%d.%d' % (n, k // every))
             for side in (-1, 1):
                 edge = np.linalg.norm(line.right - line.left) / 2
-                far = place.Clear(road).reach(road.sections[i].s, side, edge, edge + 6000, 1500, 5000)
+                far = clear.reach(road.sections[i].s, side, edge, edge + 6000, 1500, 5000)
                 if (side < 0 and any(lane['sections'][0].s - 6000 < road.sections[i].s < lane['sections'][-1].s + 6000 for lane in road.lanes)) or \
                         far < edge + 3000:
                     continue
                 pod(m, s, line, side, 1900, glows)
-    for k in range(0, len(glows), 6):
-        m = t.model('fire%d' % (k // 6), light=False)
-        for at, x, z in glows[k:k + 6]:
+    m, last = None, None
+    for at, x, z in glows:
+        if last is None or np.linalg.norm(at - last) > 24 * K:
+            last = at
+            m = t.model('fire%d' % len(t.models), light=False)
+        for _ in (0,):
             for a in (x, z):
                 m.face([at - a * 620, at + a * 620, at + a * 700 - V(0, 3600, 0), at - a * 700 - V(0, 3600, 0)], s['flameblue'], both=True, glow=True)
 
@@ -471,7 +482,7 @@ def make():
     # the stand on the left of the start
     m = t.model('stand')
     for k in range(5):
-        at, x, y, z = f(.05 + .0 * k, -5200, 0)
+        at, x, y, z = f('line+2200', -5200, 0)
         m.frame(at + z * (k * 3200 - 9000), x, y, z)
         for j in range(4):
             y0 = 400 + j * 750
@@ -481,7 +492,7 @@ def make():
         m.box(-4400, 0, -900, 380, -1500, 1500, s['hull'], tile=2000, sides='lrfbu')
         m.face([(300, 4900, 1500), (300, 4900, -1500), (300, 4200, -1500), (300, 4200, 1500)][::-1], s[('board4', 'board1', 'board3', 'board2', 'board1')[k]], lit=False, colour=1.2, both=True)
     # gantries over the road
-    for n, (p, board) in enumerate(((.02, 'board1'), (2.55, 'board3'), (10.62, 'board2'), (15.55, 'board4'), (18.1, 'board3'))):
+    for n, (p, board) in enumerate((('line+400', 'board1'), ('barge+9000', 'board3'), ('tanks+8000', 'board2'), ('foot-10000', 'board4'), ('top+3000', 'board3'), ('trough', 'board2'), ('back+15000', 'board4'))):
         m = t.model('gantry%d' % n)
         at, x, y, z = f(p, 0)
         half = np.linalg.norm(road.line_at(road.s(p)).right - road.line_at(road.s(p)).left) / 2 + 700
@@ -495,31 +506,26 @@ def make():
         m.face([(half * .8, 4500, 260), (-half * .8, 4500, 260), (-half * .8, 3300, 260), (half * .8, 3300, 260)], s['hull'])
         m.box(-half, half, 4600, 4800, -260, 260, s['hazard'], tile=(1000, 400), sides='fbtu')
 
-    # ---- the launch tower, inside the hairpin ----
-    a, b = road.point(road.s(8.0)), road.point(road.s(9.35))
-    before, after = road.point(road.s(7.3)), road.point(road.s(9.7))
-    pad = (road.point(road.s(8.0), 9200) + road.point(road.s(7.55), 9000)) / 2
-    m, deck = barge('pad', pad[0], pad[2], 6200, 6200, 5200, 20)
-    look = math.degrees(math.atan2(before[0] - pad[0], before[2] - pad[2]))
-    base = deck + V(-1700, 0, -2300)
-    stand = base + V(*[math.sin(math.radians(20)) * 5200, 0, math.cos(math.radians(20)) * 5200])
+    # ---- the launch tower, inside the climb, and the rocket that stands by it ----
+    m, deck = barge('pad', TOWER[0], TOWER[1], 6800, 6800, 3000, 45)
+    base, stand = deck + V(3300, 0, -2600), deck + V(-1500, 0, 1900)
     m = t.model('tower')
-    tower(m, s, base, 20)
+    tower(m, s, base, math.degrees(math.atan2(stand[0] - base[0], stand[2] - base[2])), 24000)
     m = t.model('arms')
-    arms(m, s, base, 20, 15200)
+    arms(m, s, base, math.degrees(math.atan2(stand[0] - base[0], stand[2] - base[2])), 17600, 7200)
     m = t.model('stack')
     m.move(stand)
-    m.lathe([(1500, 0), (1250, 1600)], 8, s['hazard'], 1.0, around=4)
-    rocket(m, s, stand + V(0, 1600, 0), 1000, True, True, 200)
-    for k, (x, z) in enumerate(((4300, 4300), (-4600, 4400), (4600, -4200))):
+    m.lathe([(1900, 0), (1550, 1500)], 8, s['hazard'], 1.0, around=4)
+    rocket(m, s, stand + V(0, 1500, 0), 1250, True, True, 200)
+    for k, (x, z) in enumerate(((5600, 5600), (-5600, 5600), (-5600, -5600), (5600, -5600))):
         m = t.model('mast%d' % k)
         flood(m, s, deck + V(x, 0, z), math.degrees(math.atan2(stand[0] - deck[0] - x, stand[2] - deck[2] - z)), 7600)
 
     # ---- the tank farm down the slalom ----
     n = 0
-    for p, side in ((10.4, 1), (11.1, 1), (11.5, -1), (12.05, -1), (13.4, 1), (13.8, -1)):
+    for p, side in (('tank1-9000', -1), ('tank1+9000', 1), ('tank2-6000', 1), ('tank2', 1), ('tank2+13000', -1), ('tank3+3000', 1), ('tank3+15000', -1)):
         at, x, y, z = f(p, side * 9400)
-        c = place.Clear(road)
+        c = clear
         if c.edge(at[0], at[2]) < 5200:
             at, x, y, z = f(p, side * 12500)
         if c.edge(at[0], at[2]) < 4500:
@@ -556,7 +562,7 @@ def make():
             m.face([at + d * 3000 + w, at + d * 3000 - w, at - w, at + w], s['fin'], both=True)
 
     # ---- far away: another tower at sea whose rocket goes up, a booster coming down, ships ----
-    away = V(mid[0] + 128 * K, SEA, mid[2] - 40 * K)
+    away = V(mid[0] - 116 * K, SEA, mid[2] + 66 * K)
     m, deck = barge('farpad', away[0], away[2], 9000, 9000, 6000)
     m = t.model('fartower')
     tower(m, s, deck + V(-5200, 0, 0), 90, 26000, 2300)
@@ -576,9 +582,8 @@ def make():
     t.motion.keys(fire, [(0, top, None, False), (149, top, None, False)] + [(a, lean(y), (0, 0, -y / 150000 * 14), True) for a, y in path[1:]] +
                   [(641, lean(150000), None, False), (1800, top, None, False)])
 
-    # a booster comes back to its ship, by the long jump
-    j = road.point(road.s(16.62), 16000)
-    m, deck = barge('catch', j[0], j[2], 5600, 7600, 1900, 30)
+    # a booster comes back to the ship under the landing, inside the turn
+    m, deck = barge('ship', 63.5 * K, 78 * K, 5000, 9500, 4600)
     m = t.model('lander', pivot=deck)
     rocket(m, s, deck, 1050, True, False)
     fire = t.model('landerfire', light=False, pivot=deck)
@@ -599,7 +604,7 @@ def make():
         for _ in range(7):
             x, y, z = rng.normal(0, 1500), rng.normal(0, 500), rng.normal(0, 1500)
             m.face([(x - 260, y + 60, z + 160), (x + 260, y + 60, z + 160), (x + 260, y + 60, z - 160), (x - 260, y + 60, z - 160)], s['gull'], both=True)
-        c = road.point(road.s((2.0, 9.0, 17.6)[k]), 5000 - 9000 * (k % 2), 5200)
+        c = road.point(road.s(('barge', 'top', 'turn')[k]), 5000 - 9000 * (k % 2), 5200)
         turns = 24
         t.motion.keys(m, [(i * 45, c + V(math.sin(i / turns * 2 * math.pi) * 14000, 900 * math.sin(i / 4 * math.pi), math.cos(i / turns * 2 * math.pi) * 14000),
                            (90 + i / turns * 360, 0, 12)) for i in range(turns + 1)])

@@ -821,6 +821,11 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
             return;
         }
     } else {
+        extern char *primBuffers[];
+
+        if (nextPrim.ptr + (u_short)object->primitiveCount * (int)sizeof(POLY_GT4) > primBuffers[CurrentScreen] + PRIMITIVE_BUFFER_SIZE) {
+            return; /* Port: no room for it (the console's pool would have run over) */
+        }
         drawnFlags = PortFarObjectPrimitives(object); /* Port: the far view draws what the game did not */
         SetSkeletonTransform(object->skeleton);
         out = nextPrim.ptr;

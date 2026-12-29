@@ -193,6 +193,8 @@ int PortFadeRange(int *nearDistance, int *farDistance);
 
 /* The frame recorder (platform/psx/framecap.h): the packets from start to end were built by `what` (an
    object's name, or NULL) for its item `index`. */
+/* The room for a screen's drawing packets: 44032 bytes on the console; the port's own tracks draw more. */
+#define PRIMITIVE_BUFFER_SIZE 0x80000
 void PortTagPrims(const void *start, const void *end, const char *what, const char *name, int index);
 /* The packet draws the part of a track face with this texture (its plain Surface; mirrored: drawn as the other one) that starts x, y eighths
    from its first corner and is size eighths wide (platform/psx/trackdetail.c). */

@@ -337,7 +337,7 @@ def menu_model(road, colours, name):
     mid = (pts.min(0) + pts.max(0)) / 2
     k = 488 / np.abs(pts - mid)[:, [0, 2]].max()
     m = mesh.Model(name)
-    wide, thick = 17.0, 9.0
+    wide, thick = 25.0, 9.0
     lift = 1.5
     line = lambda l: (np.array([(l.mid[0] - mid[0]) * k, (l.mid[1] - mid[1]) * k * lift, (l.mid[2] - mid[2]) * k]), l.out)
     side_colour, top_a, top_b, start = [np.asarray(c, float) for c in colours]

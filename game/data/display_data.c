@@ -2,8 +2,8 @@
 #include "functions.h"
 
 char *primBuffers[2];
-char PrimitiveBuffer0[44032];
-char PrimitiveBuffer1[44032];
+char PrimitiveBuffer0[PRIMITIVE_BUFFER_SIZE];
+char PrimitiveBuffer1[PRIMITIVE_BUFFER_SIZE];
 DRAWENV DrawEnv0;
 DRAWENV DrawEnv1;
 DISPENV DispEnv0;

@@ -23,6 +23,8 @@ class Texture:
     def __init__(self, name, picture, kind='solid', alpha=None, colours=16, dither=0.6, own=False, palette=None):
         self.name, self.kind, self.colours, self.own = name, kind, colours, own
         self.picture = np.clip(np.asarray(picture, float), 0, 1)
+        if np.isnan(self.picture).any():
+            raise ValueError('%s: not a number in it' % name)
         self.h, self.w = self.picture.shape[:2]
         self.alpha = np.ones((self.h, self.w), bool) if alpha is None else np.asarray(alpha) > 0.5
         if self.w % 4 or self.w > (256 if colours == 16 else 128) or self.h > 256:
@@ -272,11 +274,10 @@ def text_width(text, height, width=.62, gap=.24):
 
 
 def written(w, h, text, height=None, weight=.95, slant=0.0, width=.62, at=None):
-    """A map with text in its middle (or from at), as large as fits when no height is given."""
-    if height is None:
-        height = h * .7
-        while text_width(text, height, width) + slant * height > w * .92:
-            height *= .97
+    """A map with text in its middle (or from at), `height` high (else as high as fits), and never wider than the picture."""
+    height = height or h * .7
+    while at is None and text_width(text, height, width) + slant * height > w * .94:
+        height *= .97
     x = (w - text_width(text, height, width) - slant * height) / 2 if at is None else at[0]
     y = (h - height) / 2 if at is None else at[1]
     return mask(w, h, lambda p: letters(p, text, x, y, height, weight, width, slant=slant))

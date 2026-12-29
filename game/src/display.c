@@ -14,10 +14,10 @@ extern u_long otBuffer0[0x2000];
 extern u_long otBuffer1[0x2000];
 extern u_long ot2Buffer0[0x640];
 extern u_long ot2Buffer1[0x640];
-/* The primitive pool of each screen (44032 bytes on the console). */
+/* The primitive pool of each screen (44032 bytes on the console; Port: more, for the port's own tracks). */
 extern char *primBuffers[];
-extern char PrimitiveBuffer0[0xAC00];
-extern char PrimitiveBuffer1[0xAC00];
+extern char PrimitiveBuffer0[PRIMITIVE_BUFFER_SIZE];
+extern char PrimitiveBuffer1[PRIMITIVE_BUFFER_SIZE];
 extern ConfigData *gameData;
 extern short fastFrame;
 extern int primsDrawn;

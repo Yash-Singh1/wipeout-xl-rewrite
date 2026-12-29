@@ -47,6 +47,19 @@ def circle(x, z, radius, first, last, h0, h1, name='', step=45):
     return out
 
 
+def corners(*rows):
+    """A plan in thousands of units: rows (x, z, h, r, name), and lists of corners (helix) among them."""
+    out = []
+    for row in rows:
+        out += row if isinstance(row, list) else [Corner(*[v * 1000 for v in row[:4]], *row[4:])]
+    return out
+
+
+def helix(x, z, radius, first, last, h0, h1, name='', step=45):
+    """circle() in thousands of units, for corners()."""
+    return circle(x * 1000, z * 1000, radius * 1000, first, last, h0 * 1000, h1 * 1000, name, step)
+
+
 def ease(t):
     t = np.clip(t, 0, 1)
     return t * t * (3 - 2 * t)

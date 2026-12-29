@@ -1,6 +1,6 @@
 """The track kit: see tools/tracks/README.md."""
 from .files import Motion, write
-from .layout import Profile, Road
+from .layout import Profile, Road, circle, corners, helix
 from .mesh import Light, Model, strut, unit, V
 from .paint import Texture, Tile
 
