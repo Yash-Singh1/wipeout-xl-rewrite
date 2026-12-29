@@ -89,4 +89,5 @@ def make():
             arc = [(i*3+round(u*duration), m.to((u*x*side, 4*h*u*(1-u), u*z)), (u*260, u*490, 0))
                    for u in np.linspace(0, 1, 9)]
             t.motion.keys(m, arc, trigger=cue)
+    t.opening_view = (152, 146, 8400)
     return t

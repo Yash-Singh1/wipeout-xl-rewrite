@@ -1,4 +1,5 @@
 #include "functions.h"
+#include "../../platform/flight.h"
 #include "racectrl.h"
 #include "sfx.h"
 #include "portorig.h" /* Port: the original Wipeout's tracks */
@@ -13,6 +14,7 @@
 #include "trackasm.h"
 #include "control.h"
 #include "track.h"
+#include "portnew.h"
 #include "portfar.h" /* Port: the far view */
 #include "dynam.h"
 #include "pad.h"
@@ -336,7 +338,10 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
         else if(gameData->rapierComplete) LoadModel(teamShip,phantomShipName);
     }
     trackNameScroll=480;gameData->raceInfo=0;medalDisplay=0;
+    portFlight.menu = 0;
+    if (gameType != GAME_SINGLE_PLAYER || attractMode || !PortOriginalTrackIsNew() || PortTracing()) portFlight.request = 0;
     PortLinkRaceView(1); /* Port: a linked race splits the window between the two players (portlink.c) */
+    portFlight.opening = portFlight.request;
     for(;;) {
         Restart(&locals.resetData);InitRaceData(&pauseState);
         if(attractMode!=1) attractDelayFrames=0;
@@ -348,6 +353,33 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
             if(portPal) GetJoyPadPacketOnVsync(pauseState.stage); /* the European program: the link slave waits a field while a two-player pause is requested */
             buildGameKeyPad(padBuf1,playerControl);buildFixedPad(padBuf1);
             PortRaceControls((shipIndex[ownShip].attr&RACING) && pauseState.selection==-1,keyDef); /* Port: the keyboard steers the ship only while racing */
+            portFlight.available = gameType == GAME_SINGLE_PLAYER && !attractMode && !raceEndTimer &&
+                                   !medalDisplay && pauseState.selection == -1 && PortOriginalTrackIsNew() && !PortTracing();
+            if (!portFlight.available) portFlight.request = 0;
+            if ((portFlight.request || portFlight.active) &&
+                PortFlightFrame(&raceCamera, track, shipIndex[ownShip].nearTrkSect)) {
+                /* Keep the normal race state parked while the camera flies. */
+                shipClassIndex = gameData->shipClass;
+                clipLevel = gameData->trackNum;
+                quadIndex = CurrentScreen * 300;
+                ClearOTagR(OT[CurrentScreen],8192);
+                ClearOTagR(OT2[CurrentScreen],1600);
+                PortFade(1);
+                if (!portFlight.hideRoad) {
+                    DrawAllTrack(&raceCamera,trackCache);
+                    PortTrackPools();
+                }
+                if (!portFlight.hideScene) DrawLandscape(&shipIndex[ownShip],&raceCamera);
+                PortFarDraw(&raceCamera,NULL,NULL);
+                PortWideScene();
+                prmObjects[(short)locals.skyIndex]->skeleton->update=1;
+                PortFade(0);
+                if (!portFlight.hideSky) AsmDrawObjectFixed(prmObjects[(short)locals.skyIndex],raceCamera.camPos,8191);
+                PortOriginalSceneUpdate(0);
+                AddPrim(OT[CurrentScreen]+8191,locals.clearPolys[CurrentScreen]);
+                Swap();
+                continue;
+            }
             if(raceType==RACE_TIME_TRIAL) RecordKeypresses(shipIndex);
             UpdateCheatSequence(0);ClearOTagR(OT[CurrentScreen],8192);ClearOTagR(OT2[CurrentScreen],1600);
             PortFade(1); /* Port: distant geometry fades out (portfar.c) */
@@ -395,6 +427,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                     else if(linkRemoteState==3) {linkMyState=4;raceEndTimer=1;playCredits=1;}
                 } else {raceEndTimer--;playCredits=1;}
                 if(!raceEndTimer) {
+                    portFlight.available = portFlight.request = 0;
                     PortLinkRaceView(0); /* Port: the window is whole again (portlink.c) */
                     PortFade(0);
                     QuitGame();

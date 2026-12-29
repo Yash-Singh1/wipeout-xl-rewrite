@@ -122,4 +122,5 @@ def make():
         t.light.lamp(m.to((0, 3880, 0)), (.68, .85, 1.8), 10500)
     for side in (-1, 1):
         s.beacons(15.62, 17, 4800, 1140, side, 'eee2b2')
+    t.opening_view = (16, 146, 8400)
     return t

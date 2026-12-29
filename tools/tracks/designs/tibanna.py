@@ -106,4 +106,5 @@ def make():
         for x in (-1910, 1910):
             m.tube([(x, 0, -1820), (x, 0, 540), (x, 0, 960)], [400, 380, 160], 6, windows, ends=True)
         s.circle(m, 15400 + 3800*i, 512, phase=i*24, bank=7)
+    t.opening_view = (98, 146, 8400)
     return t

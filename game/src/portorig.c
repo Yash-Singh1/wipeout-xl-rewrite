@@ -10,12 +10,14 @@
    droid section are the guest's until an XL track is chosen again. Its times are not records: the
    records and medals of Talon's Reach stay its own. */
 #include "functions.h"
+#include "../../platform/flight.h"
 #include "menus.h"
 #include "effects.h"
 #include "ttf.h"
 #include "portfar.h"
 #include "portorig.h"
 #include "portnew.h"
+#include "racectrl.h"
 #include <math.h>
 
 extern s32       raceType;
@@ -159,6 +161,7 @@ int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
             selection->current = 0; /* (no longer offered) */
         }
     }
+    if (selection->current != CONCEPT_OPTION) portFlight.request = 0;
     if (selection->current < WIPEOUT_OPTION) {
         PortOriginalChoose(-1);
         return 0;
@@ -178,6 +181,10 @@ int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
     selection->actTrackNum = HOST_FOLDER;
     selection->shipClass = (char)PortOriginalTrackClass(PortOriginalGuestOf(selection));
     if (selection->current == CONCEPT_OPTION) {
+        if (!PortTracing() && gameType == GAME_SINGLE_PLAYER) {
+            portFlight.menu = 1;
+            Print((u_char *)(portFlight.request ? "F6  FREE CAMERA ON" : "F6  FREE CAMERA"), 111, 203, 8);
+        }
         PrintCX((u_char *)"CONCEPT", 68, 186);
         Print((u_char *)PortNewTrackText(), 120, 182, 8);
     } else {

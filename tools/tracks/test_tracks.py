@@ -9,7 +9,7 @@ import unittest
 import build
 import drive
 from kit import Motion, write
-from kit.files import validate
+from kit.files import opening_view, validate
 import review
 import shoot
 import starter
@@ -29,6 +29,16 @@ class TrackTests(unittest.TestCase):
             out = source.with_suffix('.trk')
             write(out, track)
             self.assertEqual(out.read_bytes()[:4], b'XLT1')
+
+    def test_opening_view(self):
+        track = starter.make()
+        self.assertEqual(opening_view(track), 0)
+        track.opening_view = (0, -90, 8300)
+        self.assertEqual(opening_view(track), 1 | 192 << 16 | 83 << 24)
+        for pose in [(-1, 0, 100), (len(track.road.sections), 0, 100), (0, 0, 25600)]:
+            track.opening_view = pose
+            with self.assertRaises(ValueError):
+                opening_view(track)
 
     def test_limits(self):
         track = starter.make()
@@ -95,6 +105,22 @@ class TrackTests(unittest.TestCase):
         rows[1]['attr'] = 0x400
         self.assertFalse(review.describe(road, lanes, name, rows)['passed'])
         self.assertFalse(review.describe(road, lanes, name, rows[:-1])['completed'])
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_free_camera_suspends_race(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(__file__).resolve().parents[2] / 'assets/tracks/karman.trk'
+            script = Path(work) / 'keys'
+            shoot.keys(script)
+            with script.open('a') as out:
+                out.write('4330 down F6\n4334 up F6\n4350 down W\n4390 up W\n'
+                          '4400 down Right\n4410 up Right\n4470 down Return\n4474 up Return\n')
+            normal = drive.race(str(source), frames=4870)
+            flight = drive.race(str(source), frames=5010, more={'WIPEOUT_KEYS': str(script)})
+            self.assertTrue(normal and normal[-1]['lap'] >= 1)
+            self.assertEqual(len(normal), len(flight))
+            for a, b in zip(normal, flight):
+                self.assertEqual(a, b)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_installed_course(self):

@@ -5,6 +5,7 @@
    (again and again, or once when the player passes a section), or are seen by turns; and textures whose colours go
    round or whose light flickers, by their palettes in video memory. The race moves them at 30 ticks a second. */
 #include "functions.h"
+#include "../../platform/flight.h"
 #include "portnew.h"
 #include <math.h>
 #include <stdio.h>
@@ -285,7 +286,13 @@ void PortNewSceneUpdate(int tick)
             break;
         }
         case MOVE_KEYS:
-            FollowKeys(m, tick);
+            /* Only ambient motion runs in the viewer. Keep an in-progress
+               race event at its current key until the ship can move again. */
+            if (portFlight.active && (m->trigger >= 0 || (m->c & KEY_RADIUS))) {
+                if (m->started >= 0) m->started++;
+            } else {
+                FollowKeys(m, tick);
+            }
             break;
         case MOVE_BLINK:
             Show(m, (tick + m->c) % (m->a + m->b) < m->a);
@@ -298,4 +305,133 @@ void PortNewSceneUpdate(int tick)
             break;
         }
     }
+}
+
+static void FlightMap(PortFlight *f, TrackData *road)
+{
+    int i;
+    float left = 1e10f, right = -1e10f, top = -1e10f, bottom = 1e10f;
+
+    f->map = malloc(sizeof(*f->map) * road->sectionCount);
+    if (!f->map) return;
+    for (i = 0; i < road->sectionCount; i++) {
+        TrackSection *s = &road->sections[i], *next = s->nextSection.ptr;
+        FlightSegment *line = &f->map[i];
+
+        line->x = s->centre.vx;
+        line->z = s->centre.vz;
+        line->endX = next->centre.vx;
+        line->endZ = next->centre.vz;
+        line->section = s->secNo;
+        left = fminf(left, line->x);
+        right = fmaxf(right, line->x);
+        top = fmaxf(top, line->z);
+        bottom = fminf(bottom, line->z);
+    }
+    f->midX = (left + right) / 2;
+    f->midZ = (top + bottom) / 2;
+    f->span = fmaxf(1, fmaxf(right - left, top - bottom));
+}
+
+/* The world uses positive Y down and 4096 units per turn. Restore the
+   original skeletons on Play, including the roll of an internal camera. */
+int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
+{
+    static TrackCamera saved;
+    static Skeleton position, rotation;
+    PortFlight *f = &portFlight;
+    const float turn = 6.28318530718f / 4096.0f;
+    const float dt = 1.0f / (portPal ? 25 : 30);
+    float forward, side, step, co, si, level;
+    double nearest = 1e30;
+    int i;
+
+    if (!f->request) {
+        if (f->active) {
+            *camera = saved;
+            *camera->camPos = position;
+            *camera->camPos->super = rotation;
+            camera->camPos->update = camera->camPos->super->update = 1;
+            free(f->map);
+            f->map = NULL;
+            f->active = 0;
+            PortFlightRelease();
+        }
+        return 0;
+    }
+    if (!f->active) {
+        saved = *camera;
+        position = *camera->camPos;
+        rotation = *camera->camPos->super;
+        f->active = 1;
+        f->hidden = 0;
+        f->hideScene = f->hideRoad = f->hideSky = 0;
+        f->inspector = f->opening;
+        FlightMap(f, road);
+        f->speed = 1;
+        f->name = PortOriginalTrackName(PortOriginalTrack());
+        f->count = road->sectionCount;
+        f->seek = f->opening ? FLIGHT_OPENING : FLIGHT_HOME;
+        f->opening = 0;
+    }
+    if (f->seek == FLIGHT_OPENING) {
+        uint32_t view = PortNewTrackOpeningView();
+        int section = (int)(view & 65535) - 1;
+        f->seek = FLIGHT_HOME;
+        if (section >= 0 && section < road->sectionCount) {
+            TrackSection *s = &road->sections[section];
+            float height = (view >> 24) * 100;
+            f->yaw = ((view >> 16) & 255) * 16 * turn;
+            f->pitch = atan2f(height - 2200, 14000);
+            f->x = s->centre.vx - 14000 * sinf(f->yaw);
+            f->y = s->centre.vy - height;
+            f->z = s->centre.vz - 14000 * cosf(f->yaw);
+            f->seek = FLIGHT_FREE;
+        }
+    }
+    if (f->seek != FLIGHT_FREE) {
+        TrackSection *s = home, *ahead;
+        if (f->seek >= 0) {
+            for (i = 0; i < road->sectionCount; i++) {
+                if (road->sections[i].secNo == f->seek) s = &road->sections[i];
+            }
+        }
+        ahead = s->nextSection.ptr->nextSection.ptr;
+        f->x = s->centre.vx;
+        f->y = s->centre.vy - (f->seek == FLIGHT_HOME ? 2950 : 1300);
+        f->z = s->centre.vz;
+        f->yaw = atan2f(ahead->centre.vx - f->x, ahead->centre.vz - f->z);
+        f->pitch = f->seek == FLIGHT_HOME ? .18f : .08f;
+        f->seek = FLIGHT_FREE;
+    }
+    f->yaw += f->mouseX * .003f + (f->panRight - f->panLeft) * dt * 1.75f;
+    f->pitch += f->mouseY * .003f + (f->panDown - f->panUp) * dt * 1.5f;
+    f->mouseX = f->mouseY = 0;
+    f->pitch = fminf(1.56f, fmaxf(-1.56f, f->pitch));
+    f->yaw = remainderf(f->yaw, 6.28318530718f);
+    step = 15000 * f->speed * dt * (f->fast ? 3 : 1);
+    forward = (f->forward - f->back) * step;
+    side = (f->right - f->left) * step;
+    co = cosf(f->yaw);
+    si = sinf(f->yaw);
+    level = cosf(f->pitch);
+    f->x += forward * level * si + side * co;
+    f->y += forward * sinf(f->pitch) + (f->fall - f->rise) * step;
+    f->z += forward * level * co - side * si;
+    for (i = 0; i < road->sectionCount; i++) {
+        TrackSection *s = &road->sections[i];
+        double x = s->centre.vx - f->x, y = s->centre.vy - f->y, z = s->centre.vz - f->z;
+        double distance = x*x + y*y + z*z;
+        if (distance < nearest) {
+            nearest = distance;
+            camera->section = s;
+        }
+    }
+    f->section = camera->section->secNo;
+    camera->hdg = (short)(f->yaw / turn);
+    camera->pitch = (short)(f->pitch / turn);
+    camera->roll = 0;
+    SetSkeletonPosition(camera->camPos, -(int)f->x, -(int)f->y, -(int)f->z);
+    SetSkeletonDirection(camera->camPos->super, camera->pitch, camera->hdg, 0);
+    return 1;
 }

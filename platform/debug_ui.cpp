@@ -14,6 +14,7 @@
 
 extern "C" {
 #include "debug_ui.h"
+#include "flight.h"
 #include "discimage.h"
 #include "folder.h"
 #include "mobile.h"
@@ -161,6 +162,7 @@ extern "C" int DebugUiEvent(const SDL_Event *event)
         return 1;
     }
     if (!consoleOpen && !PortUpdateAvailable()) {
+        if (portFlight.active && !portFlight.hidden) ImGui_ImplSDL3_ProcessEvent(event);
         return 0;
     }
     ImGui_ImplSDL3_ProcessEvent(event);
@@ -2209,13 +2211,144 @@ extern "C" void DebugUiSplash(const char *text, float fraction)
     RenderPresent();
 }
 
+static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
+{
+    ImGui::TextColored(muted, "SCENE");
+    ImGui::Separator();
+    auto layer = [](const char *name, int &hidden) {
+        bool visible = !hidden;
+        if (ImGui::Checkbox(name, &visible)) hidden = !visible;
+    };
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, accent);
+    layer("Track", f.hideRoad);
+    layer("Scenery", f.hideScene);
+    layer("Skybox", f.hideSky);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::TextColored(muted, "CAMERA");
+    ImGui::Separator();
+    ImGui::Text("Yaw   %4.0f    Pitch %3.0f", f.yaw * 57.29578f, -f.pitch * 57.29578f);
+    if (ImGui::Button("Opening view", ImVec2(-1, 0))) f.seek = FLIGHT_OPENING;
+    if (ImGui::Button("Frame section", ImVec2(-1, 0))) f.seek = f.section;
+    if (!f.map) return;
+
+    ImGui::Spacing();
+    ImGui::TextColored(muted, "NAVIGATOR");
+    ImGui::Separator();
+    const float size = ImGui::GetContentRegionAvail().x;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##map", ImVec2(size, size));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, ImVec2(origin.x + size, origin.y + size), IM_COL32(25,27,31,255));
+    const float scale = (size - 2*em) / f.span;
+    auto project = [&](float x, float z) {
+        return ImVec2(origin.x + size*.5f + (x-f.midX)*scale, origin.y + size*.5f - (z-f.midZ)*scale);
+    };
+    const ImVec2 mouse = ImGui::GetMousePos();
+    float best = size*size;
+    for (int i = 0; i < f.count; ++i) {
+        const FlightSegment &s = f.map[i];
+        const ImVec2 a = project(s.x, s.z), b = project(s.endX, s.endZ);
+        draw->AddLine(a, b, IM_COL32(205,213,225,255), em*.20f);
+        if (ImGui::IsItemActive()) {
+            const float dx = mouse.x - a.x, dy = mouse.y - a.y;
+            if (dx*dx + dy*dy < best) {
+                best = dx*dx + dy*dy;
+                f.seek = s.section;
+            }
+        }
+    }
+    ImVec2 p = project(f.x, f.z);
+    p.x = SDL_clamp(p.x, origin.x+em, origin.x+size-em);
+    p.y = SDL_clamp(p.y, origin.y+em, origin.y+size-em);
+    const float x = SDL_sinf(f.yaw)*em, y = -SDL_cosf(f.yaw)*em;
+    const ImVec2 a(p.x+x,p.y+y), b(p.x-.6f*(x+y),p.y+.6f*(x-y)), c(p.x-.6f*(x-y),p.y-.6f*(x+y));
+    draw->AddTriangle(a, b, c, IM_COL32(10,14,15,255), em*.3f);
+    draw->AddTriangleFilled(a, b, c, ImGui::GetColorU32(accent));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to jump to a section");
+}
+
+static void FlightViewport(void)
+{
+    PortFlight &f = portFlight;
+    const ImGuiViewport *v = ImGui::GetMainViewport();
+    const ImVec4 accent(.35f, .91f, .73f, 1), muted(.60f, .65f, .71f, 1);
+    const float em = ImGui::GetFontSize(), bar = em * 2.9f, width = v->Size.x;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(.85f*em, .58f*em));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(.6f*em, .32f*em));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, .2f*em);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(.065f,.075f,.09f,.97f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.16f,.18f,.21f,1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.24f,.27f,.31f,1));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.12f,.14f,.17f,1));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(.18f,.52f,.45f,1));
+    ImGui::SetNextWindowPos(v->Pos);
+    ImGui::SetNextWindowSize(ImVec2(width, bar));
+    ImGui::Begin("##circuit-camera", nullptr, flags);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(accent,"FREE CAM");
+    if (width > em*46) {
+        ImGui::SameLine();
+        ImGui::TextColored(muted," / ");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(f.name);
+    }
+    ImGui::SameLine(width - em*28);
+    if (ImGui::Button("Inspector")) f.inspector = !f.inspector;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(em*8);
+    ImGui::SliderFloat("##speed", &f.speed, .1f, 12, "%.1fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Camera speed  /  scroll wheel");
+    ImGui::SameLine();
+    if (ImGui::Button("Home")) f.seek = FLIGHT_HOME;
+    ImGui::SameLine();
+    if (ImGui::Button("H")) f.hidden = 1;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("H  /  show or hide viewport tools");
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.6f,1,.84f,1));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.03f,.07f,.08f,1));
+    if (ImGui::Button("Play", ImVec2(em*4.6f,0))) f.request = 0;
+    ImGui::PopStyleColor(3);
+    ImGui::End();
+    if (f.inspector) {
+        const float panel = em*16.5f;
+        ImGui::SetNextWindowPos(ImVec2(v->Pos.x + width - panel, v->Pos.y + bar));
+        ImGui::SetNextWindowSize(ImVec2(panel, v->Size.y - bar*2.65f));
+        ImGui::Begin("##circuit-inspector", nullptr, flags);
+        FlightInspector(f, em, accent, muted);
+        ImGui::End();
+    }
+    ImGui::SetNextWindowPos(ImVec2(v->Pos.x,v->Pos.y + v->Size.y - bar*1.65f));
+    ImGui::SetNextWindowSize(ImVec2(width,bar*1.65f));
+    ImGui::Begin("##circuit-section", nullptr, flags);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(muted,"SECTION");
+    ImGui::SameLine();
+    int section = f.section;
+    ImGui::SetNextItemWidth(width > em*48 ? width - em*32 : width - em*7);
+    if (ImGui::SliderInt("##section", &section, 0, f.count-1, "%03d", ImGuiSliderFlags_NoInput)) f.seek = section;
+    if (width > em*48) {
+        ImGui::SameLine(); ImGui::TextColored(ImVec4(1,.48f,.43f,1),"X"); ImGui::SameLine(); ImGui::Text("%7.0f",f.x);
+        ImGui::SameLine(); ImGui::TextColored(accent,"Y"); ImGui::SameLine(); ImGui::Text("%7.0f",-f.y);
+        ImGui::SameLine(); ImGui::TextColored(ImVec4(.42f,.68f,1,1),"Z"); ImGui::SameLine(); ImGui::Text("%7.0f",f.z);
+    }
+    ImGui::TextColored(muted, "RMB  Look    WASD  Move    Q/E  Lift    Shift  Boost    I  Inspector    H  Hide    Enter  Play");
+    ImGui::End();
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(4);
+}
+
 extern "C" void DebugUiRender(void)
 {
     if (!ready) {
         return;
     }
     Rates();
-    if (!consoleOpen && !portSettings.showFps && !RecorderNoteWanted() && !TouchShown() && !PortUpdateAvailable()) {
+    if (!consoleOpen && !portFlight.active && !portSettings.showFps && !RecorderNoteWanted() && !TouchShown() && !PortUpdateAvailable()) {
         return;
     }
     int width, height;
@@ -2227,7 +2360,9 @@ extern "C" void DebugUiRender(void)
     RenderImGuiNewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    if (portSettings.showFps) {
+    if (portFlight.active && !consoleOpen) {
+        if (!portFlight.hidden) FlightViewport();
+    } else if (portSettings.showFps) {
         FpsOverlay();
     }
     if (RecorderNoteWanted()) {

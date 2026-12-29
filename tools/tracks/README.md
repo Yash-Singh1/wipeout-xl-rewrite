@@ -18,20 +18,46 @@ the player's own game data.
 
 ## Explore a course in 3D
 
-Open [viewer.html](viewer.html) locally in a current desktop browser. Drop an
-XLT1 `.trk` onto the page or use **Open .trk**. The viewer runs offline
-and reads the packed course directly. No game data or server is needed.
+### Free camera and Play in the game
 
-* **Ride** follows the course. Switch routes to approach a fork or a pit.
-  Drag the slider, press the arrow keys or click the map to jump ahead.
-* Drag the road view to look around. Fly with **WASD**, rise with **E**,
-  descend with **Q** and hold **Shift** for speed. **Start** returns to the grid.
-* **Overview** shows height from blue to lime, with repair lanes in red.
-  Drag to orbit, scroll to zoom and click a point to return to the road.
-  Toggle **Scenery** in either view to inspect the road and its surroundings.
+In single player, highlight **Racing Class → Concept** and choose a circuit.
+Press **F6** to switch on the free camera, then finish choosing your ship.
+The course opens before the countdown. **Play** or **Enter** starts the race.
+Press **F6** during a race to explore from above your ship. Play resumes
+the race where you left it, including the countdown and any triggered events.
+Ambient scenery keeps moving while you explore.
 
-This is a geometry preview. It shows authored models at rest, without race
-physics, weather or triggered animation. Use in-game tests for those.
+* Hold the right mouse button and drag to look, or use the arrow keys.
+  Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**
+  to boost. The scroll wheel changes camera speed.
+* **I** toggles the inspector. Click the map or drag the section slider to
+  jump. **F** frames the nearest section and **Home** returns to your ship.
+* Hide the track, scenery or skybox independently in the inspector.
+  **H** hides or restores the entire interface.
+
+### Opening view for authors
+
+Set `track.opening_view = (section_index, heading_degrees, height)` before
+returning the track from `make()`. The section is a zero-based index into
+`road.sections`, before branches are numbered for racing. Heading runs
+clockwise from +Z. The camera sits 14,000 units back and aims 2,200 units
+above the section. Height is measured above the road in units of 100,
+from 100 to 25,500. The kit rounds the heading to 1/256 turn.
+The optional pose uses the spare word at byte 76 of the XLT1 info block.
+Without a pose, the camera opens above the starting grid.
+
+### Offline inspection
+
+Open [viewer.html](viewer.html) locally in a current desktop browser.
+Drop one or more XLT1 `.trk` files onto it or choose **Open**.
+It runs without game data or a server. Drag to look and fly with the
+same movement keys. Edit position and angles in the camera inspector.
+
+**Overview** shows elevation and repair lanes. Drag to orbit, scroll to
+zoom and click to jump to a section. Use the route selector to inspect a
+fork or pit. **Flythrough** follows the chosen route and **Stop** restores
+the previous free camera. **Home** restores the opening view. This preview
+shows static models. Use the game for racing, weather and animated scenery.
 
 To make a single HTML file that opens with the courses already loaded, run
 either command from the repository root. The first includes all five built-in

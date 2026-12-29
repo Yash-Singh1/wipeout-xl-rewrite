@@ -13,6 +13,7 @@ class Track:
         self.road, self.light = road, light     # ship_class: 0 Vector, 1 Venom, 2 Rapier, 3 Phantom
         self.tiles, self.textures, self.models = [], [], []
         self.sky, self.sky_textures, self.sky_height = [], [], 0
+        self.opening_view = None                # section index, heading in degrees, height above the road
         self.motion = Motion()
         self.seconds = (25, 25, 25)             # each gate's, measured with tools/checkpoint_times.py
         self.text = ''                          # a line about it in the menu

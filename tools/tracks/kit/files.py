@@ -405,6 +405,18 @@ def menu_model(road, colours, name):
     return m
 
 
+def opening_view(track):
+    """XLT1's spare word. Zero keeps the opening view above the starting grid."""
+    if track.opening_view is None:
+        return 0
+    section, heading, height = track.opening_view
+    if not isinstance(section, int) or not 0 <= section < min(65535, len(track.road.sections)):
+        raise ValueError('opening view needs a valid section index')
+    if not math.isfinite(heading) or not 100 <= height <= 25500:
+        raise ValueError('opening view needs a heading and height from 100 to 25500')
+    return section + 1 | (round(heading * 256 / 360) % 256) << 16 | round(height / 100) << 24
+
+
 def validate(track):
     """Reject mistakes before truncating strings or exceeding game arrays."""
     road = track.road
@@ -507,8 +519,8 @@ def write(path, track):
     if road.pits:
         pit = road.numbers[road.pits[0]], road.numbers[road.pits[0] + 1]     # the two sections it leaves the road from
     menu, _ = mesh.write([menu_model(road, track.menu_colours, track.model_name)], [])
-    info = struct.pack('<32s16s8i48s', track.name.encode(), track.model_name.encode(), track.ship_class, road.numbers[road.start], -track.sky_height,
-                       pit[0], pit[1], track.weather, track.order, 0, track.text.upper().encode())
+    info = struct.pack('<32s16s7iI48s', track.name.encode(), track.model_name.encode(), track.ship_class, road.numbers[road.start], -track.sky_height,
+                       pit[0], pit[1], track.weather, track.order, opening_view(track), track.text.upper().encode())
     parts = [info, trv, trf, trs, vew, sequence(library), ttf, sequence(scene_tims), sequence(sky_tims), scene, sky, tex, check,
              track.motion.bytes(road), menu]
     body = struct.pack('<%dI' % len(parts), *[len(p) for p in parts]) + b''.join(p + bytes(-len(p) % 4) for p in parts)

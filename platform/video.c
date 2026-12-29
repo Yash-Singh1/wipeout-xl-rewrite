@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "debug_ui.h"
+#include "flight.h"
 #include "link.h"
 #include "platform.h"
 #include "psx/gpu.h"
@@ -21,6 +22,70 @@
 
 static SDL_Window *window;
 static SDL_GLContext context;
+
+PortFlight portFlight;
+static bool looking;
+
+void PortFlightRelease(void)
+{
+    PortFlight *f = &portFlight;
+    f->forward = f->back = f->left = f->right = f->rise = f->fall = f->fast = 0;
+    f->panLeft = f->panRight = f->panUp = f->panDown = 0;
+    f->mouseX = f->mouseY = 0;
+    if (looking) SDL_SetWindowRelativeMouseMode(window, false);
+    looking = false;
+}
+
+/* Releases still go to the pad, including any held when the camera detached. */
+static int FlightEvent(const SDL_Event *event)
+{
+    PortFlight *f = &portFlight;
+    int down = event->type == SDL_EVENT_KEY_DOWN;
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST || DebugUiOpen()) {
+        if (f->active) PortFlightRelease();
+        return 0;
+    }
+    if (down && event->key.scancode == SDL_SCANCODE_F6 && (f->menu || f->available || f->active)) {
+        if (!event->key.repeat) f->request = !f->request;
+        return 1;
+    }
+    if (!f->active) return 0;
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        if (event->button.button == SDL_BUTTON_RIGHT) {
+            looking = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            SDL_SetWindowRelativeMouseMode(window, looking);
+        }
+    } else if (event->type == SDL_EVENT_MOUSE_MOTION && looking) {
+        f->mouseX += event->motion.xrel;
+        f->mouseY += event->motion.yrel;
+    } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+        f->speed = SDL_clamp(f->speed * SDL_powf(1.25f, event->wheel.y), .1f, 12.0f);
+    }
+    if (!down && event->type != SDL_EVENT_KEY_UP) return 0;
+    switch (event->key.scancode) {
+    case SDL_SCANCODE_W: f->forward = down; break;
+    case SDL_SCANCODE_S: f->back = down; break;
+    case SDL_SCANCODE_A: f->left = down; break;
+    case SDL_SCANCODE_D: f->right = down; break;
+    case SDL_SCANCODE_Q: f->fall = down; break;
+    case SDL_SCANCODE_E: f->rise = down; break;
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: f->fast = down; break;
+    case SDL_SCANCODE_LEFT: f->panLeft = down; break;
+    case SDL_SCANCODE_RIGHT: f->panRight = down; break;
+    case SDL_SCANCODE_UP: f->panUp = down; break;
+    case SDL_SCANCODE_DOWN: f->panDown = down; break;
+    case SDL_SCANCODE_I: if (down && !event->key.repeat) f->inspector = !f->inspector; break;
+    case SDL_SCANCODE_F: if (down) f->seek = f->section; break;
+    case SDL_SCANCODE_H: if (down && !event->key.repeat) f->hidden = !f->hidden; break;
+    case SDL_SCANCODE_HOME: if (down) f->seek = FLIGHT_HOME; break;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_ESCAPE:
+        if (down && !event->key.repeat) f->request = 0;
+        break;
+    case SDL_SCANCODE_GRAVE: case SDL_SCANCODE_TAB: return 0;
+    default: break;
+    }
+    return down;
+}
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -475,7 +540,7 @@ int PortPumpEvents(void)
             PortSettingsSave();
         }
 #endif
-        if (DebugUiEvent(&event)) {
+        if (FlightEvent(&event) || DebugUiEvent(&event)) {
             continue; /* the debug console's (the ~ key) */
         }
         if (TouchEvent(&event)) {

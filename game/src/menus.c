@@ -1,4 +1,5 @@
 #include "functions.h"
+#include "../../platform/flight.h"
 #include "pc/pc.h"
 #include "portlink.h" /* Port: two players on one machine */
 #include "portorig.h" /* Port: the original Wipeout's tracks */
@@ -574,7 +575,9 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
         cdMusicTrack = musicIndex;
     }
     CdMusicPlay(musicIndex, 0);
+    portFlight.request = portFlight.menu = 0;
     while (!negconCentre) {
+        portFlight.menu = 0;
         if (currMenu == MENU_MAIN || currMenu == MENU_RACE_TYPE || currMenu == MENU_RACING_CLASS || currMenu == MENU_ARCADE_SCORES || currMenu == MENU_TIME_TRIAL_SCORES) fastFrame = 0;
         else fastFrame = 1;
         buttonCount = 0;

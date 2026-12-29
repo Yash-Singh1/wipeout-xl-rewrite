@@ -139,6 +139,7 @@ int PortNewTrackCount(void);
 int PortOriginalTrackIsNew(void);
 int PortNewTrackPit(int which);
 int PortNewTrackWeather(void);
+uint32_t PortNewTrackOpeningView(void);
 const char *PortNewTrackText(void); /* a line about it, for the class menu */
 const unsigned char *PortNewTrackMotion(void);
 int PortOriginalStartLine(void);

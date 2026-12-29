@@ -2,6 +2,7 @@
 #ifndef PORTNEW_H
 #define PORTNEW_H
 
+int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home);
 void PortNewSceneInit(Object **prm, int prmCount);
 void PortNewSceneRestart(void);
 void PortNewSceneUpdate(int tick);

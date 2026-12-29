@@ -515,6 +515,11 @@ int PortNewTrackPit(int which)
     return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->pit[which] : 0;
 }
 
+uint32_t PortNewTrackOpeningView(void)
+{
+    return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->openingView : 0;
+}
+
 int PortNewTrackWeather(void)
 {
     return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->weather : 0;

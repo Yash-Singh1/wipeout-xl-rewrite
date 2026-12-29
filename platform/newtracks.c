@@ -58,6 +58,7 @@ static int Unpack(NewTrack *t, const uint8_t *data, size_t size)
     t->pit[1] = (int32_t)Le32(data + 64);
     t->weather = (int32_t)Le32(data + 68);
     t->order = (int32_t)Le32(data + 72);
+    t->openingView = Le32(data + 76);
     SDL_strlcpy(t->text, (const char *)data + 80, sizeof(t->text));
     return 1;
 }

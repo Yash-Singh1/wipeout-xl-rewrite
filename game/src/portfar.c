@@ -4,6 +4,7 @@
 
 #include "functions.h"
 #include "portfar.h"
+#include "../../platform/flight.h"
 #include "trails.h"
 #include "effects.h"
 #include "port_platform.h"
@@ -723,10 +724,12 @@ void PortFarDraw(TrackCamera *camera, ShipData *ships, Object **shipShapes)
     }
     BeginFarFrame();
     farShips = 0;
-    DrawFarTrack(camera);
-    DrawFarScenery();
-    DrawFarShips(ships, shipShapes);
-    DrawFarShadows(camera, ships);
+    if (ships || !portFlight.hideRoad) DrawFarTrack(camera);
+    if (ships || !portFlight.hideScene) DrawFarScenery();
+    if (ships) {
+        DrawFarShips(ships, shipShapes);
+        DrawFarShadows(camera, ships);
+    }
     AddPrims(OT[CurrentScreen] + FAR_ENTRY, farTable[CurrentScreen] + FAR_BUCKETS - 1, farTable[CurrentScreen]);
     frame++;
 }

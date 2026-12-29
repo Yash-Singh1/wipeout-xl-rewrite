@@ -11,6 +11,7 @@
 #endif
 
 #include "platform.h"
+#include "flight.h"
 #include "controls.h"
 #include "psx/disc.h"
 #include "psx/gte.h"
@@ -644,7 +645,7 @@ int PortFarViewEnabled(void)
            the lockstep tests compare the console's drawing */
         mode = value && SDL_atoi(value) == 2 ? 2 : SDL_getenv("WIPEOUT_TRACE") ? 0 : 1;
     }
-    return mode == 2 || (mode == 1 && portSettings.farView);
+    return portFlight.active || mode == 2 || (mode == 1 && portSettings.farView);
 }
 
 int PortFarFlaresEnabled(void)

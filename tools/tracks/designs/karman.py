@@ -673,4 +673,5 @@ def make():
         s.shade(at)
     s.beacons(17, 18, 4800, 1320, -1, 'fff0bf')
     s.beacons(17, 18, 4800, 1320, 1, 'fff0bf')
+    t.opening_view = (237, 162, 5900)
     return t

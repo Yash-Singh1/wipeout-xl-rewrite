@@ -22,6 +22,7 @@ typedef struct NewTrack {
     int skyY;
     int pit[2];             /* the sections of the road where a second way leaves it and comes back (0, 0: none) */
     int weather;            /* 0 none, 1 rain, 2 snow */
+    uint32_t openingView;   /* section + 1, heading and height for the free camera */
     int order;              /* its place in the menu */
     uint8_t *file;          /* the parts, unpacked */
     const uint8_t *parts[TRACK_PARTS];
