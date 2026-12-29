@@ -3,6 +3,7 @@
 #define PORTNEW_H
 
 void PortNewSceneInit(Object **prm, int prmCount);
+void PortNewSceneRestart(void);
 void PortNewSceneUpdate(int tick);
 
 #endif

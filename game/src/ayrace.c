@@ -10,6 +10,7 @@
 #include "options.h"
 #include "raceinit.h"
 #include "trails.h" /* Port: Restart clears the trails */
+#include "portnew.h" /* Port: rearm triggered scenery when the race restarts */
 
 /* $gp-relative globals are tentative definitions; the rest are extern. */
 extern short continueAnimFrame;
@@ -229,6 +230,7 @@ void Restart(ResetData *reset)
     }
     cameraPtr->section = reset->ships[ownShip].nearTrkSect;
     ResetStartBoom();
+    PortNewSceneRestart();
     if (reset->config->actTrackNum == 2) {
         ResetAnimatedObjects();
     }

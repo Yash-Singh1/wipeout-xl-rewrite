@@ -188,6 +188,26 @@ static void FollowKeys(Mover *m, int tick)
     Show(m, k[1].seen);
 }
 
+/* Restart reuses the loaded scene. Rearm the race events without
+   disturbing continuous motion or rereading hidden primitive counts. */
+void PortNewSceneRestart(void)
+{
+    int i;
+
+    for (i = 0; i < moverCount; i++) {
+        Mover *m = &movers[i];
+        if (m->kind == MOVE_KEYS && (m->trigger >= 0 || (m->c & KEY_RADIUS))) {
+            m->started = -1;
+            m->passed = 0;
+            if (m->c & KEY_WAIT) {
+                FollowKeys(m, 0);
+            } else {
+                Show(m, 0);
+            }
+        }
+    }
+}
+
 static void LoadPalette(const Mover *m, const unsigned short *colours)
 {
     static u_long words[8];
