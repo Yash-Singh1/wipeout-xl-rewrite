@@ -3,7 +3,7 @@ the terminator it is a row of black silhouettes against the ocean."""
 import numpy as np
 from kit import sky, roads, V, unit, strut
 from kit.layout import JUMP
-from kit.paint import noise, mix, rgb
+from kit.paint import canvas, letters, mask, noise, mix, rgb
 from ._race import Stage
 
 
@@ -69,7 +69,7 @@ def solar_wing(s):
         for side in (-1, 1):
             base = line.at(side, 1850, -810)
             bearing = t.model('bearing%d' % len(t.models))
-            strut(bearing, line.at(side, -390, -480), base, 710, spar)
+            strut(bearing, line.at(side, -190, -850), base, 710, spar)
             panel = t.model('wing%d' % len(t.models), pivot=base).move(base)
             panel.tube([(0,0,-2030), (0,0,2030)], 385, 6, spar, ends=True)
             length = 8800 if i % 3 else 6500
@@ -159,12 +159,18 @@ def catch_tower(s):
     # the sill below each deck, readable as the roads go over one another.
     y, x = np.mgrid[:128, :128]
     base = roads.surface('363d48', 712, plates=2, seams=.35)
+    a, b = s.r.index(split['start']), s.r.index(split['end'])
+    approach = s.r.sections[a-8:a] + s.r.sections[b+2:b+7]
     for arm, ink, path in [('A', 'ffab24', list(s.r.span(split['start'], split['end']))),
                            ('B', '50e8f5', lane)]:
         stripe = (x < 19) | ((x < 39) & ((y+2*x) % 64 < 28))
         floor = mix(base, ink, roads.worn(stripe, 13))
         floor[:, 113:118] = rgb('ebe8dc')
         tile = t.tile('arm'+arm, floor)
+        # Show lane colours a second ahead of the divider, then taper
+        # back to plain road after both arms have rejoined.
+        for sec in approach:
+            sec.tiles[1 if arm == 'A' else 0] = tile
         for i, sec in enumerate(path):
             for h in (0, 1):
                 if not sec.marks[h]:
@@ -184,13 +190,13 @@ def catch_tower(s):
                 strut(m, edge(top,-230), edge(bottom,-1470), 245, steel)
             sec.light *= 1.18
     # A strip of lights set above the two actual mouths of the junction.
-    m = s.model(split['start']+.18)
-    m.box(-8140, 2400, 3660, 4740, -470, 470, black)
-    for x, ink, text in [(-4850, '50e8f5', 'B  LOW'), (0, 'ffab24', 'A  HIGH')]:
+    m = s.model(split['start']+.14)
+    m.box(-3860, 3860, 3660, 4740, -470, 470, black, sides='lrftu')
+    for x, ink, text in [(-1930, '50e8f5', 'B  LOW'), (1930, 'ffab24', 'A  HIGH')]:
         sign = s.sign(text, '121724', ink)
-        m.face([(x-1810,4650,-510), (x+1810,4650,-510), (x+1810,3740,-510),
-                (x-1810,3740,-510)], sign, lit=False)
-    for x in (-7890, 2600):
+        m.face([(x-1930,4740,-470), (x+1930,4740,-470), (x+1930,3660,-470),
+                (x-1930,3660,-470)], sign, lit=False)
+    for x in (-4100, 4100):
         m.box(x-270, x+270, -2200, 4480, -410, 410, steel)
 
 
@@ -296,6 +302,68 @@ def boostback(s):
         m.lathe([(3660,h), (3660,h+510)], 12, colour=(1,.5,.12), lit=False, both=True)
 
 
+def sponsors(s):
+    """Trackside screens. Bold silhouettes survive the 16-colour palette
+    and the brief view across the outside of a bend."""
+    steel, black = s.tex(2), s.tex(1)
+
+    def screen(name, paper, layers):
+        p = canvas(128, 40, paper)
+        for ink, draw in layers:
+            p = mix(p, ink, mask(128, 40, draw))
+        p[1::2] *= .90
+        return s.t.texture(name, p)
+
+    space = screen('launch', '112645', [
+        ('ffffff', lambda p: letters(p, 'SPACE', 5, 15, 14, 1.24, .74, .30, .15)),
+        ('ffffff', lambda p: p.poly([(85,14), (94,14), (112,30), (103,30)])),
+        ('69dffa', lambda p: p.poly([(82,30), (90,30), (103,18), (116,10), (127,5),
+                                     (114,7), (100,13), (91,20)]))])
+    flux = screen('flux', 'ffcb0d', [
+        ('161422', lambda p: letters(p, 'FLUX', 43, 9, 22, 1.65, .60, .30, .23)),
+        ('161422', lambda p: p.poly([(0,0), (42,0), (27,40), (0,40)])),
+        ('ffcb0d', lambda p: p.poly([(21,4), (34,4), (22,16), (31,16), (6,37),
+                                     (15,23), (6,23)]))])
+    soda = screen('ion', 'ef1737', [
+        ('ffb115', lambda p: p.disc(21,20,17)),
+        ('ffffee', lambda p: p.ring(21,20,17,3)),
+        ('ef1737', lambda p: p.poly([(3,25),(14,16),(26,17),(39,10),(39,17),(26,24),(14,23),(4,30)])),
+        ('ffffee', lambda p: letters(p, 'ION', 40, 9, 21, 1.49, .54, .32, .20)),
+        ('ffffee', lambda p: letters(p, 'POP', 100, 11, 9, 1.28, .59, .26, .19)),
+        ('ffdd65', lambda p: p.poly([(98,25),(126,25),(124,30),(96,30)]))])
+    link = screen('link', '091626', [
+        ('096cd9', lambda p: p.poly([(0,40),(0,32),(55,18),(128,4),(128,8),(61,25)])),
+        ('32e5fc', lambda p: p.poly([(1,37),(10,19),(4,11),(14,14),(26,2),(22,15),(31,20),(19,21)])),
+        ('ffffff', lambda p: letters(p, 'STARLINK', 31, 13, 14, 1.1, .56, .29, .14))])
+
+    def board(at, distance, height, ad, angle, width=7800):
+        m = s.model(at, distance, height)
+        # Angle the screens into the approach. Brace the foot back
+        # against the deck and leave the checkpoint's sight line open.
+        a = np.radians(angle)
+        x, y, z = m.matrix.T
+        m.frame(m.place, x*np.cos(a)-z*np.sin(a), y, z*np.cos(a)+x*np.sin(a))
+        w, h = width/2, width*5/32
+        m.box(-w,w,-h,h,-100,300,black, sides='lrftu')
+        m.face([(-w,h,-100),(w,h,-100),(w,-h,-100),(-w,-h,-100)], ad, lit=False, split=2600)
+        for side in (-1, 1):
+            u = side*(w+70)
+            m.box(u-80,u+80,-h-120,h+120,-160,10,steel)
+            strut(m, (side*w*.62,-h,110), (0,-height-400,110), 300, steel)
+        edge = m.matrix.T @ (s.r.point(s.r.s(at), np.sign(distance)*1600, -460)-m.place)
+        strut(m, (0,-height-400,110), edge, 460, black)
+
+    for side in (-1, 1):
+        board(0, side*6330, 2310, space, side*15, 7560)
+    for at, distance, height, ad, angle in [
+            (3.84, -6010, 2220, flux, -29), (5.74, 5810, 2440, soda, 40),
+            (8.61, -5400, 3310, link, -56), (10.08, 6230, 3530, flux, 27),
+            (15.26, 6960, 3630, soda, 32), (19.86, -5820, 2290, link, -33),
+            (21.68, -6710, 3210, flux, -25), (24.14, 6220, 3270, space, 35),
+            (26.09, -6110, 3520, soda, -40), (27.08, -5760, 2050, link, -39)]:
+        board(at, distance, height, ad, angle)
+
+
 def make():
     s = Stage(0)
     t = s.t
@@ -306,8 +374,9 @@ def make():
     catch_tower(s)
     recovery(s)
     boostback(s)
+    sponsors(s)
     # Pressurised pit modules share a docking collar with each tanker.
-    for a, b, side in [(26.7, 1.3, -1), (4, 5.13, 1), (25.62, 26.53, 1)]:
+    for a, b, side in [(.64, 1.3, -1), (4, 5.13, 1), (25.62, 26.53, 1)]:
         for j, at in enumerate(s.row(a, b, 9300)):
             m = s.model(at, 6150*side, 700, 2010)
             if m:

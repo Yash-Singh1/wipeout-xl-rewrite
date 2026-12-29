@@ -112,23 +112,31 @@ def make():
         m.face([(5450,6250,-1200), (5450,6250,1200), (7380,-20000,1200),
                 (7380,-20000,-1200)], falls, both=True, lit=False, split=4100)
         s.shade(at, .45, 2)
-    for a, b in [(22.81, .5), (10.4, 11.5), (19.1, 19.81)]:
-        for at in s.row(a, b, 6600):
-            m = s.model(at)
-            for side in (-1, 1):
-                x = side*3340
-                m.box(x-540, x+540, -13900, 3470, -700, 700, limestone, colour=1.68)
-                m.box(x-790, x+790, 3350, 3820, -810, 810, copper)
-            m.tube([(0, 2840, -720), (0, 2840, 720)], 2790, 10, limestone,
-                   start=-90, sweep=180, inside=True, both=True)
-            for sign in (-1, 1):
-                for j in range(8):
-                    a, b = (j-4)*.7, (j-3)*.7
-                    p = lambda x: (x*1000, 2800+1000*np.sqrt(max(0, 7.84-x*x)), sign*720)
-                    m.face([(a*1000, 6720, sign*720), (b*1000, 6720, sign*720), p(b), p(a)],
-                           limestone, both=True, colour=1.52)
+    # Put the finish on the arch itself. Clear the first grid boxes
+    # and keep a full bay between the banner and the preceding arch.
+    arches = [*s.row(22.68, 22.94, 7900), 0, .36, *s.row(10.4, 11.5, 6600), *s.row(19.1, 19.81, 6600)]
+    for at in arches:
+        m = s.model(at)
+        for side in (-1, 1):
+            x = side*3340
+            m.box(x-540, x+540, -13900, 3470, -700, 700, limestone, colour=1.68)
+            m.box(x-790, x+790, 3350, 3820, -810, 810, copper)
+        m.tube([(0, 2840, -720), (0, 2840, 720)], 2790, 10, limestone,
+               start=-90, sweep=180, inside=True, both=True)
+        for sign in (-1, 1):
+            for j in range(8):
+                a, b = (j-4)*.7, (j-3)*.7
+                p = lambda x: (x*1000, 2800+1000*np.sqrt(max(0, 7.84-x*x)), sign*720)
+                m.face([(a*1000, 6720, sign*720), (b*1000, 6720, sign*720), p(b), p(a)],
+                       limestone, both=True, colour=1.52)
+        if at == 0:
+            banner = s.sign('THEED', '1f534c', 'ffe7ae')
+            m.box(-3980, 3980, 6710, 7880, -960, 960, arcade, sides='lrftu')
+            m.face([(-3980,7880,-960), (3980,7880,-960), (3980,6710,-960), (-3980,6710,-960)],
+                   banner, lit=False)
+        else:
             m.box(-3980, 3980, 6710, 7880, -960, 960, arcade)
-            s.shade(at, .5)
+        s.shade(at, .5)
     # A single patrol above the basin. The two ferries stay in formation
     # all the way round instead of disappearing on the return trip.
     for i in range(2):

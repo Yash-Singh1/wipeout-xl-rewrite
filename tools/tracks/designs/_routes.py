@@ -13,30 +13,31 @@ def karman():
     # Eastbound under the transfer, westbound through the catch tower,
     # then south over the transfer and back above the landing deck.
     r = circuit(.84, corners(
-        (0, 0, 0, 0, 'grid'), (0, 31, 4.2, 17), (16, 53, -6, 12), (14, 72, -9, 10),
+        (0, 10, 0, 0, 'grid'), (0, 33, 4.2, 17), (16, 53, -6, 12), (14, 72, -9, 10),
         (30, 88, -6, 13), (88, 88, -6, 12, 'under'), (120, 88, -4, 12),
-        (145, 109, 1, 10), (165, 102, 4, 7), (182, 112, 5, 9), (205, 173, 7, 15),
-        (171, 168, 8, 14), (150, 168, 8, 0), (125, 168, 8, 0),
-        (100, 168, 8, 0), (74, 168, 8, 14), (69, 150, 6, 11), (88, 132, 6, 12),
+        (145, 109, 1, 10), (165, 102, 4, 7), (182, 112, 5, 9), (215, 168, 7, 15),
+        (180, 168, 8, 14), (150, 168, 8, 0), (125, 168, 8, 0),
+        (100, 168, 8, 0), (61, 168, 8, 14), (59, 147, 6, 11), (88, 132, 6, 12),
         (88, 88, 5, 0, 'over'), (88, 60, 1, 14), (132, 42, -6, 12),
         (132, 16, -2, 11), (109, 16, 4, 11), (109, 65, 12, 10),
-        (62, 65, 13, 14), (62, 19, 2, 15), (46, -33, -2, 13), (0, -37, 0, 14)),
+        (62, 65, 13, 14), (62, 19, 2, 15), (46, -55, -2, 21), (0, -61, 0, 14)),
         bank=1.15, max_bank=20)
     r.pit_lane(4.18, 4.86)
     # Roll down the deployed solar wing. The compression widens out
     # before the right-hander that points back towards the pits.
-    r.width(1.26, 3220)
+    r.width(1.26, 3580)
     r.width(2.35, 4700)
     r.width(3, 3750)
     r.banked(1, 19)
     r.banked(2.06, -27)
     r.banked(3, 25)
-    r.width(10, 3370)
+    r.width(9, 3900)
+    r.width(10, 3760)
     r.width(11, 3900)
     r.width(12, 3500)
     r.width(14, 3500)
     r.width(15, 4000)
-    r.fork(11.37, 14.65, 5500)
+    r.fork(11.42, 14.49)
     r.width(17, 3740)
     # Roll off one wall of the bearing onto the other, then straighten
     # for the launch. Both ends of the transfer stay level in roll.
@@ -47,7 +48,7 @@ def karman():
     # Flare out onto the recovery deck, then peel away underneath the
     # return span. Climb the inside of the turn in one continuous pull.
     for at, width in [(17.84, 3250), (18.21, 6800), (18.46, 6800), (18.86, 3340),
-                      (20, 3780), (21.5, 4480), (22.8, 3130), (24, 3820), (26, 3500)]:
+                      (20, 3780), (21.5, 4480), (22.8, 3690), (24, 3820), (26, 3500)]:
         r.width(at, width)
     for at, bank in [(20.8, 22), (21.18, 38), (21.55, 47), (21.9, 42), (22.24, 24),
                      (22.66, 0), (23, -25)]:
@@ -62,48 +63,78 @@ def _catch_arms(r):
     actual junctions intact at both ends, including the shared edges."""
     lane = r.lanes[-1]
     branch = lane['sections']
-    start = r.index(lane['start']) + 1
-    main = r.sections[start:start+len(branch)]
-    for path, side in [(main, 1), (branch, -1)]:
-        lines = [s.back for s in path]+[path[-1].front]
-        mids = np.array([line.mid for line in lines])
-        # The first crossover crests on the main arm. The second crests
-        # on the branch. Both run level with the clamps at mid-span.
-        t = np.linspace(0, 1, len(lines))
+    a, b = r.index(lane['start']), r.index(lane['end'])
+    road = r.sections
+    up = np.array([0., 1., 0.])
+    right = np.array([0., 0., 1.])
+
+    def join(i, line):
+        road[i-1].front = road[i].back = line
+
+    # Open a full lane on either side of the incoming centreline. The
+    # two open left edges run diagonally from the shoulder to the nose
+    # of the divider. XL uses those edges as the low arm's first row.
+    for i, step in [(a, 1), (b+2, -1)]:
+        for k in range(7):
+            line = road[i-step*k].back
+            f = .5 + .5*np.cos(np.pi*k/7)
+            join(i-step*k, Line(line.left*(1-f)+(line.mid-3600*right)*f,
+                                line.mid, line.right*(1-f)+(line.mid+3600*right)*f,
+                                unit(line.up*(1-f)+up*f)))
+        for k in (1, 2):
+            mid = road[i+step*k].back.mid
+            join(i+step*k, Line(mid-(2-k)*1800*right, mid+k*900*right,
+                                mid+3600*right, up))
+
+    # Match both decks in plan at their tips. Leave a short straight
+    # before either bank rolls in, then exchange heights twice.
+    start, end = road[a+2].back.mid-1800*right, road[b].back.mid-1800*right
+    for path, side in [(road[a+2:b], 1), (branch, -1)]:
+        count = len(path)
+        t = np.linspace(0, 1, count+1)
         blend = np.sin(np.pi*t)**4
-        rise = np.sin(2*np.pi*t)*np.sin(np.pi*t)**2
-        # Heading west, the left branch starts south of the centreline.
-        # Bring it across that initial offset before sending it north.
-        shift = -7250 if side == 1 else lane['offset']+7250
-        mids[:, 2] += shift*blend
-        mids[:, 1] += side*7300*rise
-        for i in range(2, len(lines)-2):
+        rise = np.sin(2*np.pi*t)*np.sin(np.pi*t)**1.2
+        mids = start+(end-start)*t[:, None]
+        spread = 1800+3500*np.sin(np.pi*t)**2-11300*blend
+        mids += side*(spread[:, None]*right+5600*rise[:, None]*up)
+        for i in range(1, count):
             forward = unit(mids[i+1]-mids[i-1])
-            right = unit(np.cross([0, 1, 0], forward))
-            lean = np.radians(side*20*np.cos(4*np.pi*t[i])*np.sin(np.pi*t[i]))
-            out = right*np.cos(lean)-np.cross(forward, right)*np.sin(lean)
-            half = 1750 - (190 if side == -1 else 0)*blend[i]
-            line = Line(mids[i]-out*half, mids[i], mids[i]+out*half, np.cross(forward, out))
+            out = unit(np.cross(up, forward))
+            lean = np.radians(side*20*np.cos(4*np.pi*t[i])*np.sin(np.pi*t[i])**2)
+            out = out*np.cos(lean)-np.cross(forward, out)*np.sin(lean)
+            half = 1740 + (130 if side == -1 else 380)*blend[i]
+            # At Rapier speed a ship floats over the crest. Give the
+            # downhill runout room before the next bank.
+            landing = .73 if side == 1 else .44
+            shoulder = 1040*np.cos(np.pi/2*min(abs(t[i]-landing)/.20, 1))**2
+            edge = out*(half+shoulder)
+            line = Line(mids[i]-edge, mids[i], mids[i]+edge, np.cross(forward, out))
             path[i-1].front = path[i].back = line
+    for sec, i, step in [(branch[0], a, 1), (branch[-1], b+2, -1)]:
+        edge = Line(*(road[i+step*k].back.left for k in range(3)), up)
+        if step == 1:
+            sec.back = edge
+        else:
+            sec.front = edge
 
 
 def theed():
     # A high aqueduct splits just before the first cascade. The river then
     # gathers speed through three terraces and empties into the basin.
     r = circuit(0.95, corners(
-        (0, 0, 3, 0), (0, 32, 4, 17), (-24, 59, 8, 14), (-16, 87, 9, 10),
+        (0, 12, 3, 0), (0, 34, 4, 17), (-24, 59, 8, 14), (-16, 87, 9, 10),
         (10, 96, 10, 10), (26, 122, 11, 10), (98, 122, 11, 13),
         (121, 98, 8, 12), (152, 102, 6, 10), (163, 82, 3, 7),
         (143, 62, 0, 11), (154, 36, -4, 13), (134, 15, -7, 11),
         (111, 29, -8, 3.3), (98, 20, -8, 8), (102, -13, -8, 13),
         (132, -46, -4, 14), (116, -72, 0, 9), (94, -68, 2, 4.5),
-        (79, -37, 6, 9), (54, -33, 6, 8), (31, -61, 3, 14), (0, -54, 3, 10)),
+        (79, -37, 6, 9), (54, -33, 6, 8), (32, -76, 3, 14), (0, -76, 3, 10)),
         bank=.95, max_bank=16)
     # Split before the weir. The low line ducks through the stonework,
     # the outside line climbs above the water and banks back to the merge.
     r.height(5.48, 6150)
     r.fork(5.12, 5.87, 10400, lift=8500, arch=True)
-    r.pit_lane(22.16, 22.70)
+    r.pit_lane(22.13, 22.41)
     r.width(5, 3600)
     r.width(11, 4050)
     r.width(16, 3400)
