@@ -5,7 +5,7 @@ Each course has a fixed class, a repair lane and three timed sectors.
 
 | Course | Class | Racing line | Seconds per gate |
 | --- | --- | --- | --- |
-| Karman Line | Venom | Roll through the three rotating collars. Level out for the jump over the outbound straight. | 19 / 20 / 20 |
+| Karman Line | Venom | Take the cyan dive on the left for more boosts or the wider amber climb on the right. Aim for the recovery deck and climb back over it. | 22 / 24 / 22 |
 | Theed Falls | Venom | Take the left aqueduct for extra pads or stay low under the three sluices. | 21 / 22 / 20 |
 | Kobe Pier 7 | Rapier | Brake after the railway crossing. Switch sides between the offset bridge towers to catch both boosts. | 18 / 18 / 19 |
 | Hekla | Rapier | Land the first jump on the banked shelf. Aim for the left pad before the second launch. | 18 / 19 / 18 |

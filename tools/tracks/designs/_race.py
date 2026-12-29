@@ -21,8 +21,8 @@ COURSES = [
 # First section after an apex for the boost, outside lane before the next
 # turn for the pickup. Two consecutive pads are a commitment to that line.
 BOOSTS = [
-    ('r1.35 l2.4 r4.35 r6.33 l8.4 r10.4 r12.45 l14.42 r16.4 r17.28 b17.71 l19.46 r21.32 l23.4 r24.5',
-     [0.72, 3.45, 5.5, 7.49, 9.6, 11.6, 13.74, 15.34, 20.47, 22.52]),
+    ('r1.35 l2.4 r4.35 r6.33 l8.4 r10.4 r12.45 l14.42 r16.4 r17.28 b17.71 l19.46 r21.32 r22.32 l23.4 r24.5 l26.38',
+     [0.72, 3.45, 5.5, 7.49, 9.6, 11.6, 13.74, 15.34, 20.47, 22.52, 25.4, 27.41]),
     ('l1.45 r3.29 l4.37 r5.5 r6.45 l8.45 r10.3 l11.3 r13.54 l15.23 r16.38 r18.28 l20.4 r21.4',
      [.65, 2.7, 4.7, 7.6, 9.3, 12.5, 14.5, 15.8, 17.5, 19.5]),
     ('r1.4 l2.4 r4.28 l5.32 r7.38 l8.5 r9.42 l11.44 r13.32 l15.4 r16.19 l16.6 r17.35 r19.38 l20.45 r22.3',
@@ -154,7 +154,7 @@ def course(index):
     plan = [_routes.karman, _routes.theed, _routes.kobe, _routes.hekla, _routes.bespin][index]
     t = Track(name, ['karman', 'theed', 'kobe', 'hekla', 'tibanna'][index], speed, index, plan(), Light(*LIGHTS[index]))
     t.text = text
-    t.seconds = [(19, 20, 20), (21, 22, 20), (18, 18, 19), (18, 19, 18), (20, 20, 20)][index]
+    t.seconds = [(22, 24, 22), (21, 22, 20), (18, 18, 19), (18, 19, 18), (20, 20, 20)][index]
     t.menu_colours = (rgb(base), rgb(accent)*.75, rgb(white), (1, .92, .2))
     t.weather = int(index == 2)
     road_art(t)

@@ -1,6 +1,7 @@
 """Course plans in thousands of game units. A numbered bend also locates its art and racing line."""
 import numpy as np
-from kit import Road, corners, helix
+from kit import Road, corners, helix, unit
+from kit.layout import Line
 
 
 def circuit(scale, plan, **options):
@@ -9,29 +10,81 @@ def circuit(scale, plan, **options):
 
 
 def karman():
-    # Two opposing lobes. First skim underneath the transfer bridge heading east,
-    # then come back south over the same spot, looking down at Earth.
-    r = circuit(0.87, corners(
-        (0, 0, 0, 0, 'grid'), (0, 31, 0, 17), (16, 53, -3, 12), (14, 72, -5, 10),
+    # Eastbound under the transfer, westbound through the catch tower,
+    # then south over the transfer and back above the landing deck.
+    r = circuit(.84, corners(
+        (0, 0, 0, 0, 'grid'), (0, 31, 4.2, 17), (16, 53, -6, 12), (14, 72, -9, 10),
         (30, 88, -6, 13), (88, 88, -6, 12, 'under'), (120, 88, -4, 12),
-        (145, 109, 1, 10), (165, 102, 4, 7), (182, 112, 5, 9), (187, 150, 8, 16),
-        (166, 173, 10, 10), (148, 155, 8, 4.9), (127, 156, 7, 15),
-        (103, 184, 9, 8), (74, 178, 9, 12), (69, 150, 6, 11), (88, 132, 6, 12),
-        (88, 88, 5, 0, 'over'), (88, 60, 1, 14), (109, 39, -3, 10),
-        (100, 14, -4, 13), (64, 0, -1, 10), (61, -26, 0, 9), (40, -46, 0, 12),
-        (0, -46, 0, 14)), bank=1.15, max_bank=20)
+        (145, 109, 1, 10), (165, 102, 4, 7), (182, 112, 5, 9), (205, 173, 7, 15),
+        (171, 168, 8, 14), (150, 168, 8, 0), (125, 168, 8, 0),
+        (100, 168, 8, 0), (74, 168, 8, 14), (69, 150, 6, 11), (88, 132, 6, 12),
+        (88, 88, 5, 0, 'over'), (88, 60, 1, 14), (132, 42, -6, 12),
+        (132, 16, -2, 11), (109, 16, 4, 11), (109, 65, 12, 10),
+        (62, 65, 13, 14), (62, 19, 2, 15), (46, -33, -2, 13), (0, -37, 0, 14)),
+        bank=1.15, max_bank=20)
     r.pit_lane(4.18, 4.86)
+    # Roll down the deployed solar wing. The compression widens out
+    # before the right-hander that points back towards the pits.
+    r.width(1.26, 3220)
+    r.width(2.35, 4700)
     r.width(3, 3750)
+    r.banked(1, 19)
+    r.banked(2.06, -27)
+    r.banked(3, 25)
     r.width(10, 3370)
+    r.width(11, 3900)
+    r.width(12, 3500)
+    r.width(14, 3500)
+    r.width(15, 4000)
+    r.fork(11.37, 14.65, 5500)
     r.width(17, 3740)
-    r.width(19, 4280)
     # Roll off one wall of the bearing onto the other, then straighten
     # for the launch. Both ends of the transfer stay level in roll.
     for at, roll in [(16.6, 12), (17.03, 34), (17.45, -38), (17.8, 0)]:
         r.banked(at, roll)
     r.height(17.51, 9800)
     r.jump('over-2900', 8700, 2850, 295)
-    return r.build()
+    # Flare out onto the recovery deck, then peel away underneath the
+    # return span. Climb the inside of the turn in one continuous pull.
+    for at, width in [(17.84, 3250), (18.21, 6800), (18.46, 6800), (18.86, 3340),
+                      (20, 3780), (21.5, 4480), (22.8, 3130), (24, 3820), (26, 3500)]:
+        r.width(at, width)
+    for at, bank in [(20.8, 22), (21.18, 38), (21.55, 47), (21.9, 42), (22.24, 24),
+                     (22.66, 0), (23, -25)]:
+        r.banked(at, bank)
+    r.build()
+    _catch_arms(r)
+    return r
+
+
+def _catch_arms(r):
+    """Braid two traversable routes round the suspended stage. Keep XL's
+    actual junctions intact at both ends, including the shared edges."""
+    lane = r.lanes[-1]
+    branch = lane['sections']
+    start = r.index(lane['start']) + 1
+    main = r.sections[start:start+len(branch)]
+    for path, side in [(main, 1), (branch, -1)]:
+        lines = [s.back for s in path]+[path[-1].front]
+        mids = np.array([line.mid for line in lines])
+        # The first crossover crests on the main arm. The second crests
+        # on the branch. Both run level with the clamps at mid-span.
+        t = np.linspace(0, 1, len(lines))
+        blend = np.sin(np.pi*t)**4
+        rise = np.sin(2*np.pi*t)*np.sin(np.pi*t)**2
+        # Heading west, the left branch starts south of the centreline.
+        # Bring it across that initial offset before sending it north.
+        shift = -7250 if side == 1 else lane['offset']+7250
+        mids[:, 2] += shift*blend
+        mids[:, 1] += side*7300*rise
+        for i in range(2, len(lines)-2):
+            forward = unit(mids[i+1]-mids[i-1])
+            right = unit(np.cross([0, 1, 0], forward))
+            lean = np.radians(side*20*np.cos(4*np.pi*t[i])*np.sin(np.pi*t[i]))
+            out = right*np.cos(lean)-np.cross(forward, right)*np.sin(lean)
+            half = 1750 - (190 if side == -1 else 0)*blend[i]
+            line = Line(mids[i]-out*half, mids[i], mids[i]+out*half, np.cross(forward, out))
+            path[i-1].front = path[i].back = line
 
 
 def theed():

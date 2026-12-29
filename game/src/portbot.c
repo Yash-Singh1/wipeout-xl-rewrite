@@ -4,6 +4,7 @@
    touch a wall. Not part of the game. */
 #include "functions.h"
 #include "control.h"
+#include "track.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,10 @@ static void Begin(void)
 /* The next section along the road the ship is on. */
 static TrackSection *After(TrackSection *section)
 {
-    if (takesForks && section->junction.index != -1 && !(section->flags & 2)) {
+    /* Both ends carry a junction pointer. Taking it on the merge sends
+       the look-ahead back down the branch the pilot just left. */
+    if (takesForks && section->junction.ptr != (TrackSection *)-1 &&
+        (section->junction.ptr->flags & TRACK_JUNCTION_START)) {
         return section->junction.ptr;
     }
     return section->nextSection.ptr;
