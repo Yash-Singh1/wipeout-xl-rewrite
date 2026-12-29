@@ -21,7 +21,7 @@ COURSES = [
 # First section after an apex for the boost, outside lane before the next
 # turn for the pickup. Two consecutive pads are a commitment to that line.
 BOOSTS = [
-    ('r1.35 l2.4 b4.32 l5.25 r6.33 l8.4 r9.39 r12.25 l14.12 r16.4 r17.28 b17.71 l19.46 r21.32 r22.32 l23.4 r24.5 l25.33 b26.54',
+    ('r1.35 l2.4 r4.32 l5.25 r6.33 l8.4 r9.39 r12.25 l14.12 r16.4 r17.28 b17.71 l19.46 r21.32 r22.32 l23.4 r24.5 l25.33 b26.54',
      [0.72, 3.45, 5.5, 7.49, 9.6, 11.6, 13.74, 15.34, 20.47, 22.52, 25.4, 26.69]),
     ('l1.45 r3.29 l4.37 r5.5 r6.45 l8.45 r10.3 l11.3 r13.54 l15.23 r16.38 r18.28 l20.4 r21.4',
      [.65, 2.7, 4.7, 7.6, 9.3, 12.5, 14.5, 15.8, 17.5, 19.5]),
@@ -142,8 +142,9 @@ def road_art(t):
             for sec in lane['sections'][5:-4:7]:
                 sec.tiles[0] = 'speed'
                 sec.marks[0] = SPEED_UP
-    if n == 4:
-        for sec in r.span(.24, .75):
+    if n in (0, 4):
+        start, end = (4.21, 4.80) if n == 0 else (.24, .75)
+        for sec in r.span(start, end):
             sec.tiles[0] = 'pit'
             sec.marks[0] = PIT_LANE
     r.grid()

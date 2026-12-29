@@ -364,6 +364,16 @@ def sponsors(s):
 
     for side in (-1, 1):
         board(0, side*6330, 2310, space, side*15, 7560)
+    # A cantilever marks the repair side as the road opens out below it.
+    pit = screen('service', 'cc1033', [
+        ('ffffff', lambda p: (p.rect(7,16,35,24), p.rect(17,6,25,34))),
+        ('ffffff', lambda p: letters(p, 'PIT', 44, 8, 24, 1.45, .69, .32, .09))])
+    m = s.model(4.25, -4570)
+    m.box(-180,920,-740,-230,-300,300,black)
+    m.box(-180,180,-740,3850,-230,230,steel)
+    m.box(-260,3420,2680,3910,-250,260,black)
+    m.face([(-200,3850,-260),(3360,3850,-260),(3360,2740,-260),(-200,2740,-260)],
+           pit, lit=False)
     for at, distance, height, ad, angle in [
             (3.84, -6010, 2220, flux, -29), (5.74, 5810, 2440, soda, 40),
             (8.61, -5400, 3310, link, -56), (10.08, 6230, 3530, flux, 27),
@@ -582,7 +592,8 @@ def make():
     t.motion.spin(m, 'z', 2180)
     # Deep-space dishes on the dark outbound leg. The feed horns and
     # three legs cast a silhouette against each broad aluminium bowl.
-    for at, side, scale in [(10.41, 17000, .87), (24.1, 16000, .84)]:
+    # Keep the return dish outside the SpaceW board's silhouette from both rails.
+    for at, side, scale in [(10.41, 17000, .87), (24.02, 19000, .84)]:
         m = s.model(at, side, 2500, 7300*scale)
         if not m:
             continue

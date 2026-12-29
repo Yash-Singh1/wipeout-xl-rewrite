@@ -98,6 +98,8 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
 
 ## Karman Line scenery
 
+The first straight opens to the left under the PIT sign. Cross the seam
+anywhere along the red strip to repair, or stay right for the speed pad.
 The first flypast is tied to lap one. On lap two the welder lifts away
 when a ship controlled by the player approaches from either the main road
 or the pits. The tanker waits until lap three to ignite. The last lap

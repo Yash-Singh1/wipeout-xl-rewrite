@@ -22,7 +22,6 @@ def karman():
         (132, 16, -2, 11), (109, 16, 4, 11), (109, 65, 12, 10),
         (62, 65, 13, 14), (62, 19, 2, 15), (46, -55, -2, 21), (0, -61, 0, 14)),
         bank=1.15, max_bank=20)
-    r.pit_lane(4.18, 4.86)
     # Roll down the deployed solar wing. The compression widens out
     # before the right-hander that points back towards the pits.
     r.width(1.26, 3580)
@@ -54,6 +53,16 @@ def karman():
                      (22.66, 0), (23, -25)]:
         r.banked(at, bank)
     r.build()
+    # Flare the left shoulder into an open service apron. Keep the
+    # starboard rail fixed under the welding arm and split the width
+    # evenly so XL's left-side test follows the painted seam.
+    approach, full, taper, end = map(r.index, (4.0, 4.25, 4.76, 5.17))
+    for i in range(approach+1, end):
+        line = r.sections[i].back
+        u = min((i-approach)/(full-approach), (end-i)/(end-taper), 1)
+        shift = line.out * (1150 * (.5-.5*np.cos(np.pi*u)))
+        r.sections[i-1].front = r.sections[i].back = Line(
+            line.left-2*shift, line.mid-shift, line.right, line.up)
     _catch_arms(r)
     return r
 
