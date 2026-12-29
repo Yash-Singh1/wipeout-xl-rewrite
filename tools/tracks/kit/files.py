@@ -306,6 +306,8 @@ class Motion:
         self.items.append(dict(kind=5, name='', a=texture, b=frames, c=int(dark * 256), pattern=pattern, keys=[]))
 
     def bytes(self, road):
+        if len(self.items) > 128:  # MAX_MOVERS in portnew.c
+            raise ValueError('too many moving objects or palettes')
         out = struct.pack('<I', len(self.items))
         for m in self.items:
             keys = m['keys']
@@ -411,18 +413,18 @@ def write(path, track):
         if m.name in widen:
             struct.pack_into('>i', scene, at + 52, widen[m.name])
         at += 144
-    middles = np.array([m.middle * [1, -1, 1] for m in models]) if models else np.zeros((0, 3))
-    extents = np.array([m.extent for m in models], float)
+    middles = np.array([m.middle for m in models]) if models else np.zeros((0, 3))
     crowd = [0]
 
     def radius(centre, sec):
         """How far the game looks for a section's scenery: no further than its list of 128 has room for (the far view
         draws what is beyond)."""
-        d = np.abs(middles - centre)
-        far = np.linalg.norm(middles - centre, axis=1) - extents - 1024
+        # Both centres are already in game coordinates (positive Y down).
+        # Bound by the global box alone. The integer distance and local
+        # visibility tests in radscn.c can only discard entries from it.
+        distance = np.abs(middles - np.rint(centre)).max(1)
         for r in range(32000, 3000, -1000):
-            # (the console's test: within the radius on each axis; twice it at a jump)
-            n = int(((far < r) & (d.max(1) < r * (2 if sec.flags & 1 else 1))).sum())
+            n = int((distance < r * (2 if sec.flags & layout.JUMP else 1)).sum())
             if n <= 110:
                 crowd[0] = max(crowd[0], n)
                 return r

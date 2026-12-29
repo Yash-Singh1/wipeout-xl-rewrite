@@ -1,0 +1,98 @@
+"""Kobe Pier 7. Container terminal, open water, cable-stayed bridge and
+the service ramp beneath the waterfront offices."""
+from kit import place, strut
+from kit.paint import halo, mix, noise, rgb
+from ._race import Stage
+
+
+def make():
+    s = Stage(2)
+    t = s.t
+    glass, cargo, concrete, iron = [s.tex(i) for i in range(8, 12)]
+    blue = t.texture('sea', mix(rgb('090f18'), '38527c', noise(64, 64, 8, 7, stretch=(4, .5))**2))
+    light = t.texture('sodium', halo(32, 'ff8726', power=2.8), kind='glow')
+    beacon = t.texture('beacon', halo(32, 'ff2611', power=2.1), kind='glow', own=True)
+    t.motion.flash(beacon, 11, '1-0000')
+    place.ground(t, 'port', lambda x, z: -4200, blue, cell=12400, around=26000, light=False)
+    s.deck(0, 0, concrete, 1200)
+
+    def bulb(m, x, y, z, tex=light, r=1080):
+        m.face([(x-r, y+r, z), (x+r, y+r, z), (x+r, y-r, z), (x-r, y-r, z)],
+               tex, both=True, lit=False, glow=True)
+
+    # The computer models the light on the road when writing the file.
+    # Light the outside of the quay before the road takes its right angles.
+    for a, b, side in [(22, 1.4, 1), (1.5, 4, -1), (4.1, 6, 1), (8.8, 12, -1), (12, 14, 1), (17, 19, -1), (21.4, 22, 1)]:
+        for at in s.row(a, b, 9600):
+            m = s.model(at, side*2530, radius=320)
+            if m is None:
+                continue
+            m.box(-78, 78, -620, 3670, -78, 78, iron)
+            m.box(min(-side*1190, 0)-100, max(-side*1190, 0)+100, 3540, 3740, -178, 178, concrete)
+            bulb(m, -side*1080, 3480, -210)
+            t.light.lamp(m.to((-side*1080, 3380, 0)), (2.9, 1.55, .6), 9600)
+    # Warehouse roofs stop short of the bridge to open a sightline to the pylons.
+    for a, b, side in [(22.3, 2.3, -1), (2.3, 4, 1), (5.5, 7.7, -1), (12, 14, -1), (17.4, 19, 1), (20.5, 22.45, -1)]:
+        for i, at in enumerate(s.row(a, b, 8100)):
+            m = s.model(at, side*(10000+2400*(i % 3)), -2000, 4350)
+            if not m:
+                continue
+            h = s.rng.integers(2, 7)*3360
+            m.box(-3440, 3440, -9600, 2110, -3310, 3310, concrete)
+            m.box(-3180, 3180, 2100, h, -3080, 3080, glass, tile=(5200, 4660), lit=False, colour=(.67, .73, .84))
+            m.box(-2020, 2020, h, h+1460, -1900, 1900, concrete)
+            if i % 2 == 0:
+                m.box(-90, 90, h, h+4310, -90, 90, iron)
+                bulb(m, 0, h+4330, 0, beacon)
+    # Low container stacks open on the inside of a bend. Alternating paint
+    # lets the eye estimate closing speed even in the deep shade.
+    for a, b, side in [(1.15, 3.9, -1), (3.6, 6.4, 1), (5.3, 6.47, -1),
+                       (8.65, 10, 1), (9, 11.6, -1), (12.18, 14.2, 1), (18, 19.4, 1), (21.6, 23.2, 1)]:
+        for at in s.row(a, b, 5440):
+            # Leave the inside of the first quay corner clear.
+            m = s.model(at, 4670*side, -430, 3190 if 3.55 < at < 4.45 else 2260)
+            if m:
+                m.box(-1820, 1820, -5800, 0, -2900, 2900, concrete)
+                for k in range(s.rng.integers(1, 5)):
+                    colour = [(1.52, 1, .8), (.55, 1.27, 1.65), (1.8, 1.77, 1.39)][s.rng.integers(3)]
+                    m.box(-1340, 1340, k*1840, k*1840+1825, -2620, 2620, cargo, colour=colour)
+    # A loading gantry's trolley transfers a suspended box from ship to quay.
+    for i, at in enumerate([.41, 2.43, 8.96, 9.64, 10.45, 11.56, 13.42, 19.68, 22.78]):
+        m = s.model(at)
+        for x in (-8660 if at == 19.68 else -4300, 4300):
+            for z in (-1520, 1520):
+                strut(m, (x, -5440, z), (x*.85, 9330, z*.62), 655, iron, colour=(1.9, 1.25, 1.15))
+        m.box(-8750, 20400, 8650, 10040, -1170, 1170, iron, tile=3060, colour=1.55)
+        m.box(-7360, -2660, 7460, 9510, -2130, 2130, cargo)
+        m.box(-6700, -3000, 7830, 8590, -2170, -2140, glass, lit=False)
+        strut(m, (2620, 9880, 0), (-1870, 18500, 0), 640, iron, colour=1.65)
+        for x in (-8380, 19300, 13600):
+            strut(m, (x, 9840, 0), (-1870, 18400, 0), 125, concrete, colour=1.55)
+        bulb(m, -1870, 18580, 0, beacon, 1420)
+        bulb(m, 1300, 8520, -550, light, 1830)
+        if i in (0, 3, 5, 8):
+            box = s.model(at, 0, 5900, moving=True)
+            box.box(-2450, 2450, -970, 970, -890, 890, cargo, colour=1.7)
+            for x in (-2010, 2010):
+                box.box(x-54, x+54, 950, 3020, -54, 54, concrete)
+            t.motion.keys(box, [(0, box.to((-3600, 0, 0))), (135, box.to((14900, 0, 0))),
+                                (280, box.to((-3600, 0, 0)))], phase=i*25)
+        s.shade(at, .53)
+    # Paired A frames high over the bay. The stays land successively closer
+    # to the tower so that the spacing tightens visually towards the crest.
+    for at in (16.26, 16.72):
+        m = s.model(at)
+        for side in (-1, 1):
+            x = side*3980
+            strut(m, (x*1.42, -19300, 0), (x, 8100, 0), 1050, concrete, colour=1.5)
+            strut(m, (x, 8100, 0), (side*960, 18900, 0), 1050, concrete, colour=1.5)
+            for sign in (-1, 1):
+                for j in range(6):
+                    strut(m, (side*(890+265*j), 18300-926*j, 0),
+                          (side*2910, -1200, sign*(15500-2080*j)), 95, colour=(.79, .74, .62), lit=False)
+            bulb(m, side*940, 19000, 0, beacon)
+        m.box(-3800, 3800, 7460, 8310, -630, 630, concrete)
+        t.light.lamp(m.to((0, 3880, 0)), (.68, .85, 1.8), 10500)
+    for side in (-1, 1):
+        s.beacons(15.62, 17, 4800, 1140, side, 'eee2b2')
+    return t

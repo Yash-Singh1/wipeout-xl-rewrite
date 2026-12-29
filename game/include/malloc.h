@@ -18,6 +18,6 @@ typedef struct HeapBlock {
    scaled. Check peak usage with tools/recordtest/loadtest.c when record sizes change. */
 #define PORT_HEAP_SCALE   2
 #define MAIN_HEAP_SIZE    (0x18F04 * PORT_HEAP_SCALE)
-#define RESERVE_HEAP_SIZE (0xE1000 * PORT_HEAP_SCALE)
+#define RESERVE_HEAP_SIZE (0xE1000 * PORT_HEAP_SCALE * 3) /* (the new tracks' scenes are larger than the console's) */
 
 #endif

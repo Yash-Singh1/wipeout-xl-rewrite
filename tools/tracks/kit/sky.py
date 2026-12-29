@@ -63,3 +63,46 @@ def disc(azimuth, elevation, at, radius):
     """How far each point is from a point of the sky, 0 there and 1 at radius (degrees)."""
     da = (azimuth - at[0] + 180) % 360 - 180
     return np.hypot(da * np.cos(np.radians(elevation)), elevation - at[1]) / radius
+
+
+FACES = (((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, -1), (0, 1, 0)), ((0, 0, -1), (-1, 0, 0), (0, 1, 0)),
+         ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, 1, 0), (1, 0, 0), (0, 0, -1)), ((0, -1, 0), (1, 0, 0), (0, 0, 1)))
+
+
+def around(track, paint, empty=None, cells=4, size=64, fine=None):
+    """A sky on all sides, below too (space): the six faces of a cube, `cells` by `cells` pictures each. paint(d) gives the
+    colours, (h, w, 3), for an array of directions (x, up, z), each of length 1, or None where there is nothing: there one of
+    the pictures `empty` (64 x 64) is used, turned some way. fine(d): whether this piece gets 128 x 128."""
+    m = Model('sky')
+    side = RADIUS * .85
+    rng = np.random.default_rng(4)
+    blank = [track.sky_texture('empty%d' % k, p, dither=.3) for k, p in enumerate(empty or [])]
+    direction = lambda f, a, b: f[0] + f[1] * a + f[2] * b
+    faces = [tuple(np.array(v, float) for v in f) for f in FACES]
+    painted = 0
+    for n, f in enumerate(faces):
+        for r in range(cells):
+            for c in range(cells):
+                a0, a1 = -1 + 2 * c / cells, -1 + 2 * (c + 1) / cells
+                b0, b1 = 1 - 2 * r / cells, 1 - 2 * (r + 1) / cells
+
+                def look(s, border=0):
+                    k = (np.arange(-border, s + border) + .5) / s
+                    a, b = np.meshgrid(a0 + (a1 - a0) * k, b0 + (b1 - b0) * k)
+                    d = f[0] + f[1] * a[:, :, None] + f[2] * b[:, :, None]
+                    return d / np.linalg.norm(d, axis=2, keepdims=True)
+                quad = [direction(f, a0, b0) * side, direction(f, a1, b0) * side, direction(f, a1, b1) * side, direction(f, a0, b1) * side]
+                s = 128 if fine and fine(look(16)) else size
+                piece = paint(look(s))
+                if piece is None:
+                    if not blank:
+                        continue
+                    k, uv = rng.integers(4), [(0, 0), (1, 0), (1, 1), (0, 1)]
+                    m.face(quad, blank[rng.integers(len(blank))], uv[k:] + uv[:k], 1.0, lit=False)
+                    continue
+                t = track.sky_texture('sky%d.%d.%d' % (n, r, c), np.clip(piece, 0, 1), palette=kmeans(np.clip(paint(look(s, s // 16)), 0, 1), 16), dither=.8)
+                m.face(quad, t, None, 1.0, lit=False)
+                painted += 1
+    m.pivot = (0, 0, 0)
+    track.sky = [m]
+    return painted

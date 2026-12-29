@@ -43,7 +43,7 @@ def summary(rows):
     for r in rows:
         starts.setdefault(r['lap'], r['frame'])
     laps = [(starts[n + 1] - starts[n]) / 30 for n in sorted(starts) if n >= 1 and n + 1 in starts]
-    raced = [r for r in rows if r['lap'] >= 1 and (r['lap'] <= 3)]
+    raced = [r for r in rows if r['lap'] >= 1]
     knocks = {}
     for a, b in zip(raced, raced[1:]):
         if a['speed'] - b['speed'] > 45 and not b['attr'] & 0x400:
@@ -52,11 +52,13 @@ def summary(rows):
     end = raced[-1] if raced else rows[-1]
     top = max(r['speed'] for r in rows)
     mean = sum(r['speed'] for r in raced) / max(1, len(raced))
+    # NTSC control updates run at 30 Hz. The HUD clock counts 60 Hz fields.
+    clock = min((r['clock'] for r in raced), default=0) / 60
     return dict(laps=laps, knocks=knocks, rescues=rescues, place=end['place'], damage=end['damage'], top=top, mean=mean,
-                clock=min((r['clock'] for r in raced), default=0) / 30, sections=max(r['section'] for r in rows) + 1,
+                clock=clock, sections=max(r['section'] for r in rows) + 1,
                 text='laps %-20s place %2d  knocks %3d  shield %3d  rescues %d  clock at least %4.1f s  speed %d (top %d)' % (
-                    ' '.join('%.1f' % t for t in laps), end['place'], sum(len(v) for v in knocks.values()), 100 - end['damage'],
-                    len(rescues), min((r['clock'] for r in raced), default=0) / 30, mean, top))
+                    ' '.join('%.1f' % t for t in laps), end['place'], sum(len(v) for v in knocks.values()), max(0, 100 - end['damage']),
+                    len(rescues), clock, mean, top))
 
 
 def gates(track, ratio=1.5):

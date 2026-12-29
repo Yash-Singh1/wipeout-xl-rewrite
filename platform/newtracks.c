@@ -84,6 +84,11 @@ int NewTrackCount(void)
         return trackCount;
     }
     trackCount = 0;
+    /* Keep the same menu as the console in lockstep comparisons. Every
+       consumer (guest list, model loader and menu count) must agree. */
+    if (SDL_getenv("WIPEOUT_TRACE") && !(one && one[0])) {
+        return 0;
+    }
     if (one && one[0]) {
         /* (tools/tracks: a track being made, tried without building the program again) */
         size_t size;

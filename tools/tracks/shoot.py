@@ -19,7 +19,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def keys(path, menu_only=False, track=0, row=5):
+def keys(path, menu_only=False, track=0, row=5, bot_frames=0):
     events = ['100 pad attach ps5']
 
     def press(frame, button):
@@ -47,6 +47,10 @@ def keys(path, menu_only=False, track=0, row=5):
         for _ in range(4):
             press(frame, 'a')
             frame += 150
+    # The bot takes over after the game's idle check reads the pad.
+    # Keep the test from going into attract mode after two minutes.
+    for tick in range(7800, bot_frames, 4800):
+        press(tick, 'a')
     with open(path, 'w') as f:
         f.write('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
     return shown
@@ -59,7 +63,8 @@ def run(track, out, frames, every=60, first=0, last=None, scale=2, menu=False, s
         sys.exit('set WIPEOUT_XL_DISC to your disc image')
     os.makedirs(out, exist_ok=True)
     work = tempfile.mkdtemp()
-    shown = keys(os.path.join(work, 'keys'), menu, index, row)
+    bot_frames = frames if more and more.get('WIPEOUT_BOT') else 0
+    shown = keys(os.path.join(work, 'keys'), menu, index, row, bot_frames)
     if menu:
         first, last, frames, every = shown + 40, shown + 100, shown + 130, 30
     log = os.path.join(work, 'gates')

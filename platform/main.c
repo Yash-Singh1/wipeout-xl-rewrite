@@ -5,6 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #include "platform.h"
 #include "controls.h"
@@ -328,6 +332,27 @@ static void LogFolders(void)
 }
 #endif
 
+#ifndef SDL_PLATFORM_WINDOWS
+/* A hidden run (a test) that crashes says so and ends: the system's crash window would come up in front of
+   whoever is using the computer. */
+static void HiddenCrash(int signalNumber)
+{
+    static const char message[] = "Error: crash in a hidden run\n";
+    (void)(write)(STDERR_FILENO, message, sizeof(message) - 1); /* bypass the PsyQ write macro */
+    _exit(128 + signalNumber);
+}
+
+static void CatchHiddenCrashes(void)
+{
+    static const int signals[] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP };
+    int i;
+
+    for (i = 0; i < (int)SDL_arraysize(signals); i++) {
+        signal(signals[i], HiddenCrash);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const char *value;
@@ -373,6 +398,11 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+#ifndef SDL_PLATFORM_WINDOWS
+    if (portConfig.hidden && !SDL_getenv("WIPEOUT_CRASH_REPORT")) {
+        CatchHiddenCrashes();
+    }
+#endif
     PortSettingsLoad();
     if (portSettings.fullscreen) {
         portConfig.fullscreen = 1; /* full screen when the game was last left */

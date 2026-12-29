@@ -1,18 +1,48 @@
-# The port's own tracks
+# Concept circuits
 
-The class menu's CONCEPT line races five tracks made for this port. Each is a Python script in `designs/`, built by
-the kit in `kit/` into one file, `assets/tracks/NAME.trk`, that goes into the program. Nothing in them comes from a
-disc: every picture is painted and every model built by its script.
+Choose **Racing Class → CONCEPT**, then use left and right to select a course.
+Each course has a fixed class, a pit lane and three timed sectors.
 
+| Course | Class | Racing line | Seconds per gate |
+| --- | --- | --- | --- |
+| Karman Line | Venom | Pass under the transfer bridge on the way out. Line up with Earth for the jump on the return. | 20 / 21 / 20 |
+| Theed Falls | Venom | Take the raised aqueduct on the left for extra pads, then set up for the narrow bend below the falls. | 20 / 21 / 20 |
+| Kobe Pier 7 | Rapier | Brake before the container yard hook. Carry speed up the bridge and leave room for the square turns at the far end. | 18 / 18 / 19 |
+| Hekla | Rapier | Follow the pipes uphill and aim down the centre of the launch ramp. The landing fans out before the descent. | 18 / 19 / 18 |
+| Tibanna | Phantom | Hold a right turn through the descending spiral. Take the lower line on the left under the gas ducts for extra pads. | 19 / 20 / 19 |
+
+The scripts in `designs/` build the geometry and markings. The builder samples the
+[source atlases](art/README.md) for materials and four of the horizons. Karman Line uses
+a spherical Earth projected onto a cube around the camera. Gameplay still requires
+the player's own game data.
+
+## Build and test
+
+Install NumPy and Pillow for the builder. Rebuild the game after changing the
+packed files in `assets/tracks/`. To try a single file, set `WIPEOUT_TRACK_FILE`
+to its absolute path or use the test tools below. Set `WIPEOUT_GAME` to use an
+executable other than `build/mac/wipeoutxl`.
+
+```sh
+python3 tools/tracks/build.py --check
+python3 tools/tracks/build.py hekla --check --out DIR --textures DIR --plan DIR
+WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/shoot.py DIR/hekla.trk OUT --every 60 --first 3450 --frames 7500
+WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --driver good --where --frames 18000
+WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
 ```
-python3 tools/tracks/build.py NAME --out DIR --textures DIR --plan DIR    # DIR/NAME.trk, a sheet of its pictures, its map
-WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/shoot.py DIR/NAME.trk OUT --every 60 --first 3450 --frames 5700
-WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/NAME.trk [xl] --driver average|good --where
-```
 
-`shoot.py` races it hidden on the autopilot and keeps pictures (`OUT/sheet.png` is all of them together; `--menu`: the
-class menu; `--scale 2`, `--wide`). `drive.py` drives it with the pad as a person would, and says how it went; `xl` does the
-same on XL's own tracks, to compare. Neither needs the program built again (`WIPEOUT_TRACK_FILE`).
+* `--check` clips solid scenery at its rest position against the inside of the
+  banked road, including the forks and pits. This is an approximate clearance
+  test. Inspect moving parts and steep changes of slope in the game too.
+* `shoot.py` runs hidden on autopilot. Inspect `OUT/sheet.png` or pass `--menu`
+  for the selector. The checkpoint logger holds the clock open.
+* `drive.py` tests steering and airbrakes with the normal race clock. Use `average`
+  or `good` for two reaction times, or `--driver 1.3,2,1,450,900` to seek alternate
+  lanes. Add `xl` to the list of tracks for a comparison with the disc courses.
+  Lap times are measured between consecutive crossings in the control log.
+  The test tools assume NTSC timing.
+* `--gates` uses the slowest flying-lap sector on autopilot plus 50%, rounded
+  up to whole seconds. The initial countdown comes from the ship class.
 
 ## The way round
 
@@ -22,8 +52,9 @@ same on XL's own tracks, to compare. Neither needs the program built again (`WIP
   A *place* is `'name'`, `'name+5000'`, `'name-1200'` (units along the road) or a number (3.5: half way from corner 3 to 4).
 * `road.width/height/banked/jump/fork/pit_lane`, then `build()`, then `surface/walls/speed/weapon/grid`; `road.point(road.s(place),
   side, up)` is a point by it, `place.frame(road, place, side, up)` the same with axes for `Model.frame`.
-* The order of a design: `plan()`, the light, tiles and pictures, `sky.panorama`, the road's tiles and walls, models, motion.
-  `designs/starbase.py` is the one to learn from.
+* Start with `designs/_routes.py` for the plan and `designs/_race.py` for the
+  road surfaces, lights, tunnels, boost pads, pickups and checkpoint times.
+  Each venue has its own scenery script, such as `designs/kobe.py`.
 
 ## Tiles (the road and its walls)
 
