@@ -11,7 +11,7 @@ from . import _routes, _passages
 ART = Path(__file__).resolve().parents[1] / 'art'
 # Menu order also selects the corresponding road art and lighting.
 COURSES = [
-    ('KARMAN LINE', 'SPACEX  LOW EARTH ORBIT', 2, '666c7a', 'ff5826', 'e4e6dc'),
+    ('KARMAN LINE', 'SPACEW  LOW EARTH ORBIT', 2, '666c7a', 'ff5826', 'e4e6dc'),
     ('THEED FALLS', 'NABOO  PALACE DISTRICT', 1, '807970', '1f534c', 'ffe7ae'),
     ('KOBE PIER 7', 'JAPAN  PORT ISLAND', 2, '737786', 'ffb420', 'e1e7dc'),
     ('HEKLA', 'ICELAND  STEAM FIELD', 2, '665e59', 'da3920', 'dedbc7'),

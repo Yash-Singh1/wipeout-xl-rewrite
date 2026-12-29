@@ -124,27 +124,50 @@ static double Between(double a, double b, double c, double d, double ta, double 
            (u * u * u - u * u) * h * sc;
 }
 
+/* A keyed event can wait in its first pose, then run once on a given lap.
+   The upper bits are zero for the ordinary repeating section triggers. */
+enum { KEY_LOOP = 1, KEY_WAIT = 2, KEY_EARLIER = 4, KEY_RADIUS = 8, KEY_LAP_SHIFT = 8 };
+
+static int AtTrigger(const Mover *m, const ShipData *player)
+{
+    if (m->c & KEY_RADIUS) {
+        /* Distance to the first key also works from a parallel pit lane. */
+        MotionKey key = Key(m, 0);
+        double dx = player->ppivot.vx - key.x;
+        double dy = player->ppivot.vy - key.y;
+        double dz = player->ppivot.vz - key.z;
+        return dx * dx + dy * dy + dz * dz <= (double)m->b * m->b;
+    }
+    return player->nearTrkSect && player->nearTrkSect->secNo == m->trigger;
+}
+
 static void FollowKeys(Mover *m, int tick)
 {
     MotionKey k[4];
     int last = Key(m, m->keyCount - 1).frame, first = Key(m, 0).frame, at, i, smooth;
     double t;
 
-    if (m->trigger >= 0) {
-        int here = shipIndex[ownShip].nearTrkSect && shipIndex[ownShip].nearTrkSect->secNo == m->trigger;
+    if (m->trigger >= 0 || (m->c & KEY_RADIUS)) {
+        const ShipData *player = &shipIndex[ownShip];
+        int lap = m->c >> KEY_LAP_SHIFT;
+        int here = (!lap || player->lap == lap) && AtTrigger(m, player);
 
-        if (here && !m->passed && (m->started < 0 || tick - m->started > last)) {
+        if (here && !m->passed && (m->started < 0 || (!lap && tick - m->started > last))) {
             m->started = tick;
         }
         m->passed = here;
-        if (m->started < 0 || tick - m->started > last) {
+        if (m->started < 0 && (m->c & KEY_WAIT) &&
+            (player->lap == lap || (player->lap < lap && (m->c & KEY_EARLIER)))) {
+            t = first;
+        } else if (m->started < 0 || tick - m->started > last) {
             Show(m, 0);
             return;
+        } else {
+            t = tick - m->started;
         }
-        t = tick - m->started;
     } else {
         t = tick + m->b;
-        t = (m->c & 1) && last > 0 ? fmod(t, last) : t < last ? t : last;
+        t = (m->c & KEY_LOOP) && last > 0 ? fmod(t, last) : t < last ? t : last;
     }
     if (t < first) {
         Show(m, 0);

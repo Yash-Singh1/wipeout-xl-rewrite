@@ -277,10 +277,22 @@ class Motion:
         """Turns about its own middle (its pivot): a turn every `frames` (negative: the other way)."""
         self.items.append(dict(kind=1, name=model.name, a='xyz'.index(axis), b=frames, c=int(start * 4096), keys=[]))
 
-    def keys(self, model, keys, smooth=True, trigger=None, loop=True, phase=0):
+    def keys(self, model, keys, smooth=True, trigger=None, loop=True, phase=0, *, lap=0, wait=False, earlier=False, radius=0):
         """Goes through keys, each (frame, (x, h, z)) or (frame, (x, h, z), (heading, pitch, roll) in degrees) or with a
         fourth, False: not seen from there on. trigger: a place of the road: it goes once each time the player passes
-        it, and is not seen else. loop: starts again after the last; or it stays there."""
+        it. With lap set it only fires once, on that lap. wait shows the first pose until then, earlier also on
+        previous laps. radius uses distance to the first key instead of a road section (including from the pits)."""
+        if not 0 <= lap <= 255 or radius < 0:
+            raise ValueError('invalid lap or trigger radius')
+        if (wait or radius) and not lap:
+            raise ValueError('waiting and proximity require a lap')
+        if earlier and not wait:
+            raise ValueError('earlier needs a waiting pose')
+        if lap and (bool(radius) == (trigger is not None) or phase):
+            raise ValueError('a lap event needs either a section or a radius and no phase')
+        # MOVE_KEYS in portnew.c: retain the existing record size. A radius
+        # trigger uses the phase slot and needs no particular section.
+        flags = int(loop) | int(wait) << 1 | int(earlier) << 2 | int(bool(radius)) << 3 | lap << 8
         out = []
         for k in keys:
             at = k[1]
@@ -288,7 +300,7 @@ class Motion:
             seen = k[3] if len(k) > 3 else True
             out.append((int(k[0]), int(round(at[0])), -int(round(at[1])), int(round(at[2])),
                         *[int(round(t / 360 * 4096)) for t in turn], int(bool(seen))))
-        self.items.append(dict(kind=2, name=model.name, a=1 if smooth else 0, b=phase, c=(1 if loop else 0), keys=out,
+        self.items.append(dict(kind=2, name=model.name, a=1 if smooth else 0, b=radius or phase, c=flags, keys=out,
                                trigger=trigger))
 
     def blink(self, model, on, off, phase=0):

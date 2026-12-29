@@ -95,3 +95,15 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   inside out, stretched or flickering textures, things hanging in the air, the road lost against the ground, empty stretches.
 * From everywhere on the lap there is something worth seeing within a second or two, and the next corner can be read.
 * `drive.py`: at the same class XL's tracks give the average driver a lap of 47-61 s, places 7-9 of 12 and no rescues.
+
+## Karman Line scenery
+
+The first flypast is tied to lap one. On lap two the welder lifts away
+when a ship controlled by the player approaches from either the main road
+or the pits. The tanker waits until lap three to ignite. The last lap
+leaves that straight clear. The tug by the solar farm moves independently.
+
+For a one-shot scene use `t.motion.keys(..., lap=2, trigger=place)` or
+`lap=2, radius=11200`. A radius is measured from the player's ship to
+the first key in world units. Set `wait=True` to hold that pose before
+the event, and `earlier=True` to show it on earlier laps as well.

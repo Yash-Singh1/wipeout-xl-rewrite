@@ -3,7 +3,7 @@ the terminator it is a row of black silhouettes against the ocean."""
 import numpy as np
 from kit import sky, roads, V, unit, strut
 from kit.layout import JUMP
-from kit.paint import canvas, letters, mask, noise, mix, rgb
+from kit.paint import canvas, halo, letters, mask, noise, mix, rgb
 from ._race import Stage
 
 
@@ -159,22 +159,25 @@ def catch_tower(s):
     # the sill below each deck, readable as the roads go over one another.
     y, x = np.mgrid[:128, :128]
     base = roads.surface('363d48', 712, plates=2, seams=.35)
-    a, b = s.r.index(split['start']), s.r.index(split['end'])
-    approach = s.r.sections[a-8:a] + s.r.sections[b+2:b+7]
+    start = s.r.index(split['start'])
+    merge = s.r.index(split['end'])
+    # Keep paint off the diagonally mapped faces where the two lanes
+    # meet. End each stripe in a point before the shared graphite apron.
+    apron = t.tile('joint', roads.surface('414956', 99, plates=0, streaks=.08, seams=0))
     for arm, ink, path in [('A', 'ffab24', list(s.r.span(split['start'], split['end']))),
                            ('B', '50e8f5', lane)]:
         stripe = (x < 19) | ((x < 39) & ((y+2*x) % 64 < 28))
         floor = mix(base, ink, roads.worn(stripe, 13))
         floor[:, 113:118] = rgb('ebe8dc')
         tile = t.tile('arm'+arm, floor)
-        # Show lane colours a second ahead of the divider, then taper
-        # back to plain road after both arms have rejoined.
-        for sec in approach:
+        fade = (x < 19*y/128) | ((x >= 113) & (x < 118) & (y > 60))
+        end = t.tile('tip'+arm, mix(base, floor, fade))
+        for sec in s.r.sections[start-8:start]:
             sec.tiles[1 if arm == 'A' else 0] = tile
         for i, sec in enumerate(path):
             for h in (0, 1):
                 if not sec.marks[h]:
-                    sec.tiles[h] = tile
+                    sec.tiles[h] = end if i == len(path)-2 else tile
             if i % 6 == 0:
                 m = t.model('rail%s%d' % (arm,i))
             a, b = sec.back, sec.front
@@ -189,6 +192,8 @@ def catch_tower(s):
                 top, bottom = (a, b) if i % 2 else (b, a)
                 strut(m, edge(top,-230), edge(bottom,-1470), 245, steel)
             sec.light *= 1.18
+    for sec in [*s.r.sections[merge:merge+2], lane[-1]]:
+        sec.tiles = [apron, apron]
     # A strip of lights set above the two actual mouths of the junction.
     m = s.model(split['start']+.14)
     m.box(-3860, 3860, 3660, 4740, -470, 470, black, sides='lrftu')
@@ -316,9 +321,9 @@ def sponsors(s):
 
     space = screen('launch', '112645', [
         ('ffffff', lambda p: letters(p, 'SPACE', 5, 15, 14, 1.24, .74, .30, .15)),
-        ('ffffff', lambda p: p.poly([(85,14), (94,14), (112,30), (103,30)])),
-        ('69dffa', lambda p: p.poly([(82,30), (90,30), (103,18), (116,10), (127,5),
-                                     (114,7), (100,13), (91,20)]))])
+        ('ffffff', lambda p: p.poly([(85,14),(92,14),(94,24),(101,14),(106,14),(108,24),
+                                     (116,14),(123,14),(110,30),(103,30),(101,22),(95,30),(88,30)])),
+        ('69dffa', lambda p: p.poly([(80,11),(99,7),(127,4),(111,4),(93,6)]))])
     flux = screen('flux', 'ffcb0d', [
         ('161422', lambda p: letters(p, 'FLUX', 43, 9, 22, 1.65, .60, .30, .23)),
         ('161422', lambda p: p.poly([(0,0), (42,0), (27,40), (0,40)])),
@@ -333,8 +338,12 @@ def sponsors(s):
         ('ffdd65', lambda p: p.poly([(98,25),(126,25),(124,30),(96,30)]))])
     link = screen('link', '091626', [
         ('096cd9', lambda p: p.poly([(0,40),(0,32),(55,18),(128,4),(128,8),(61,25)])),
-        ('32e5fc', lambda p: p.poly([(1,37),(10,19),(4,11),(14,14),(26,2),(22,15),(31,20),(19,21)])),
-        ('ffffff', lambda p: letters(p, 'STARLINK', 31, 13, 14, 1.1, .56, .29, .14))])
+        ('32e5fc', lambda p: p.poly([(1,30),(5,19),(1,12),(10,12),(17,2),(20,12),(30,13),
+                                     (24,20),(25,32),(15,27),(5,35)])),
+        ('071936', lambda p: p.disc(11,17,2)),
+        ('071936', lambda p: p.line([(16,18),(19,16),(22,18)], 1.8)),
+        ('071936', lambda p: p.line([(10,21),(14,24),(19,21)], 1.6)),
+        ('ffffff', lambda p: letters(p, 'STARWINK', 31, 13, 14, 1.1, .56, .29, .14))])
 
     def board(at, distance, height, ad, angle, width=7800):
         m = s.model(at, distance, height)
@@ -364,6 +373,131 @@ def sponsors(s):
         board(at, distance, height, ad, angle)
 
 
+def welder(s):
+    """A yellow maintenance pod perched over the starboard sill.
+    The welding tip reaches inwards, flush with the last panel seam."""
+    t = s.t
+    steel, black = s.tex(2), s.tex(1)
+    yellow, white = rgb('ffb614'), rgb('e2efff')
+    joint = s.r.sections[s.r.index(4.62)].back
+    p = joint.right+V(0, 1360, -1160)
+    m = t.model('rivet', pivot=p).move(p, 90)
+    m.box(-675,675,-395,420,-490,575,black, taper=.82)
+    m.box(-725,725,165,545,-525,510,colour=yellow,lit=False,taper=.79)
+    m.box(-510,510,-455,-295,-495,485,steel)
+    # One blue glass eye under a protective brow, flanked by two jets.
+    m.tube([(0,-50,-490),(0,-50,-645)], 272, 8, steel)
+    m.tube([(0,-50,-650),(0,-50,-695)], 194, 8, colour=rgb('3bf6ff'), ends=True, lit=False)
+    for hand in (-1, 1):
+        x = hand*875
+        m.box(x-188,x+188,-250,252,-320,300,colour=yellow,lit=False)
+        m.tube([(x,-405,0),(x,-249,0)], [196,136], 6, steel, ends=True)
+        m.box(x-116,x+116,-54,32,-350,-315,colour=white,lit=False)
+    strut(m, (280,420,30), (420,958,30), 62, steel)
+    m.box(345,495,875,1025,-45,105,colour=rgb('ff3320'),lit=False)
+    tip = (-1230,-1334,0)
+    strut(m, (-325,-335,0), (-1070,-610,0), 196, colour=yellow, lit=False)
+    strut(m, (-1070,-610,0), tip, 130, steel)
+    m.tube([(-1070,-610,-122),(-1070,-610,122)], 180, 8, black, ends=True)
+    # Lift before crossing the track. Even a boosted approach should
+    # see daylight under the tool as the ship goes by.
+    t.motion.keys(m, [(0,p), (5,p+V(0,1180,0)), (12,p+V(800,3950,1610),(0,0,-21)),
+                      (24,p+V(5150,6660,8650),(32,0,-34)), (55,p+V(16000,16100,33500))],
+                  lap=2, wait=True, radius=11200)
+    # A pulsing arc and short, broken streaks, all additive like XL's exhaust.
+    spark = t.model('arc', pivot=p).move(p, 90)
+    flare = t.texture('spark', halo(32, '38bbff', 1.8, .24), kind='glow', own=True)
+    t.motion.flash(flare, 1, '11-10-1110', dark=.3)
+    x, y, z = tip
+    spark.face([(x-880,y+880,z-72),(x+880,y+880,z-72),(x+880,y-880,z-72),
+                (x-880,y-880,z-72)], flare, glow=True, both=True, lit=False)
+    rng = np.random.default_rng(901)
+    for j in range(15):
+        end = np.array(tip)+V(rng.uniform(-1550,600),rng.uniform(270,1450),rng.uniform(-560,0))
+        d = end-tip
+        base = end-d*rng.uniform(.25,.73)
+        w = unit(V(-d[1],d[0],0))*49
+        spark.face([base+w,base-w,end-w,end+w], flare, glow=True, both=True, lit=False,
+                   colour=(1.9,1.6,.35) if j%2 else 1.8)
+    t.motion.keys(spark, [(0,p),(1,p,None,False)], lap=2, wait=True, radius=11200)
+
+
+def ignition(s, ship):
+    """The tanker waits beside the transfer until its departure slot."""
+    p = ship.place
+    axis = ship.matrix[:,1]
+    flight = [(frame,p+axis*d) for frame,d in [(0,0),(7,0),(19,1430),(34,9850),
+                                                (52,34300),(77,96300),(107,204000)]]
+    s.t.motion.keys(ship, flight, lap=3, wait=True, earlier=True, radius=47900)
+    exhaust = s.t.model('burn', pivot=p).frame(p, *ship.matrix.T)
+    y, x = np.mgrid[:64,:32]
+    u, v = abs(x-15.5)/16, y/63
+    plume = np.clip(1-u/(1.01-.84*v),0,1)**1.4*(1-v)**.65
+    colour = mix(rgb('fff4bd'), '257cff', np.minimum(1, u+v*2))
+    fire = s.t.texture('jet', colour*plume[...,None]*1.8, kind='glow', own=True)
+    s.t.motion.flash(fire, 2, '11-1-11', dark=.65)
+    for k in range(6):
+        a = k*np.pi/3
+        r = 1030 if k%2 else 544
+        nozzle = V(r*np.cos(a),-9750,r*np.sin(a))
+        for w in (V(825,0,0), V(0,0,825)):
+            tail = nozzle-V(0,10900 if k%2 else 7600,0)
+            exhaust.face([nozzle-w,nozzle+w,tail+w*2,tail-w*2], fire, glow=True, lit=False, both=True)
+    s.t.motion.keys(exhaust, flight, lap=3, radius=47900)
+
+
+def freight(s):
+    """An orbital gantry crane with a detached, banked road cassette."""
+    t = s.t
+    black, metal = s.tex(1), s.tex(2)
+    enamel = rgb('ff9e12')
+    p = s.r.point(s.r.s(25.72), -12500, 7500)
+    m = t.model('haulage', pivot=p).move(p)
+    # Short chord of track across the frame. Expose the tops of the
+    # road tiles, the cut ends, and the load-bearing zigzag below.
+    floor = roads.surface('596479', 271, plates=3)
+    floor[:13] = rgb('faf6c5')
+    floor[14:24] = rgb('d63b18')
+    surface = t.texture('cargo', floor[::2,::2])
+    pad = t.texture('freightpad', roads.speed_pad(2)[::2,::2]*[.17,.55,1.8])
+    def corner(i, edge, h=0):
+        angle = (i-4)*.114
+        radius = 15900+edge*1880
+        return V(radius*np.sin(angle),edge*1160+h,radius*np.cos(angle)-15900)
+    for i in range(8):
+        for hand in (-1,1):
+            a,b = corner(i,hand),corner(i+1,hand)
+            m.face([a,b,corner(i+1,0),corner(i,0)], pad if i==3 else surface,
+                   uv=[(0,1),(0,0),(1,0),(1,1)], both=True, lit=False)
+            m.face([a,b,b-V(0,850,0),a-V(0,850,0)], black, both=True)
+            strut(m, a+V(0,230,0), b+V(0,230,0), (240,470), metal)
+            strut(m, a-V(0,1450,0), b-V(0,1450,0), 235, metal)
+            strut(m, a-V(0,730,0), b-V(0,1450,0), 170, metal)
+    for i in (0,8):
+        a,b = corner(i,-1),corner(i,1)
+        m.face([a,b,b-V(0,850,0),a-V(0,850,0)],metal,both=True)
+    m.box(-4220,4220,2760,3580,-540,540,colour=enamel,lit=False)
+    m.box(-1420,1420,3260,4790,-1040,1040,metal,taper=.68)
+    m.box(-990,990,3560,4280,-1100,1100,black)
+    m.box(-695,695,3660,4150,-1130,-1100,colour=rgb('70deff'),lit=False)
+    for i, hand in [(2,-1),(6,1)]:
+        x = hand*3700
+        for side in (-1,1):
+            grip = corner(i,side)
+            elbow = V(x,3150,side*2760)
+            strut(m, (x,3150,0), elbow, 510, metal)
+            strut(m, elbow, grip, 355, colour=enamel, lit=False)
+            m.box(x-1090,x+1090,2630,4150,side*1970-590,side*1970+590,black)
+            m.box(x-780,x+780,3040,3640,side*1970-634,side*1970+634,colour=enamel,lit=False)
+            m.box(x-1160,x-1080,3040,3720,side*1970-440,side*1970+440,
+                  colour=rgb('58f4ff'),lit=False)
+            m.tube([(x-1100,3360,side*1970),(x-2110,3360,side*1970)], [266,25], 6,
+                   colour=rgb('67dfff'),lit=False)
+    t.motion.keys(m, [(0,p,(172,17,4)),(425,p+V(-7400,3100,0),(198,15,-7)),
+                      (850,p+V(1930,1500,-6930),(183,18,2)),(1275,p+V(9800,-1050,-2300),(157,22,9)),
+                      (1700,p,(172,17,4))])
+
+
 def make():
     s = Stage(0)
     t = s.t
@@ -387,7 +521,7 @@ def make():
                 m.box(-4350, 4350, -2040, -1290, -490, 490, steel)
     # The two materials meet on shared meridians. Continue the skirt
     # across the engine bay to a solid thrust plate behind the nozzles.
-    for j, (at, x, h, angle) in enumerate([(.42, 11200, 3800, 63), (5.63, -15600, 2900, -72),
+    for j, (at, x, h, angle) in enumerate([(.42, 11200, 3800, 63), (5.42, -11900, 3950, -48),
                                            (15.5, 12400, 3900, 18), (4.74, 0, 5790, -84)]):
         m = s.model(at, x, h, moving=True)
         p = m.place
@@ -417,9 +551,11 @@ def make():
             # On the first straight the ship passes directly over the
             # pit lane. Keep it climbing as it clears the far bend.
             t.motion.keys(m, [(0, p+V(0, 3200, -33400)), (44, p), (103, p+V(0, 20400, 48900))],
-                          trigger=3.79)
+                          trigger=3.79, lap=1)
         if j == 1:
-            t.motion.keys(m, [(0, p), (240, p+V(0, 4800, 9500)), (480, p)])
+            ignition(s, m)
+    welder(s)
+    freight(s)
     # Look through the missing wall of the dock into the payload bay.
     for at, hand in [(7.21, -1), (7.67, 1)]:
         m = s.model(at, 9290, 1150)

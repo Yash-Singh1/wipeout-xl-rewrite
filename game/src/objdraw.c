@@ -810,6 +810,11 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
     unsigned char *drawnFlags = NULL;
     const unsigned char *skip = NULL;
 
+    /* Port: scene animation hides a model by setting its count to zero.
+       Skip it before the packet allocation and the do-while below. */
+    if (!object->primitiveCount) {
+        return;
+    }
     if (farView) {
         int complete;
 
