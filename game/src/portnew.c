@@ -1,0 +1,248 @@
+/* Port: the port's own tracks (tools/tracks makes them, platform/newtracks.c keeps them, platform/original.c gives them
+   to the game in Talon's Reach's slot, as the original Wipeout's: portorig.c). Here: how their scenery moves.
+
+   A track's file lists what moves (tools/tracks/kit/files.py, Motion): models that turn, go through keyed places
+   (again and again, or once when the player passes a section), or are seen by turns; and textures whose colours go
+   round or whose light flickers, by their palettes in video memory. The race moves them at 30 ticks a second. */
+#include "functions.h"
+#include "portnew.h"
+#include <math.h>
+
+extern int       ownShip;
+extern ShipData *shipIndex;
+
+enum { MOVE_SPIN = 1, MOVE_KEYS, MOVE_BLINK, MOVE_CYCLE, MOVE_FLASH };
+
+typedef struct MotionKey {
+    int frame, x, y, z, heading, pitch, roll, seen;
+} MotionKey;
+
+typedef struct Mover {
+    int     kind, a, b, c;
+    int     trigger;            /* the section that starts it, or -1 */
+    int     started;            /* the tick it started at, or -1 */
+    int     passed;             /* the player was in that section already at the last tick */
+    int     keyCount;
+    const unsigned char *keys, *palette;
+    Object *object;
+    short   primitives;         /* the model's own count (0 in it hides the model) */
+} Mover;
+
+#define MAX_MOVERS 128
+static Mover movers[MAX_MOVERS];
+static int   moverCount;
+
+static int Word(const unsigned char *p)
+{
+    return (int)((unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24);
+}
+
+static MotionKey Key(const Mover *m, int index)
+{
+    const unsigned char *p = m->keys + index * 32;
+    MotionKey key;
+
+    key.frame = Word(p), key.x = Word(p + 4), key.y = Word(p + 8), key.z = Word(p + 12);
+    key.heading = Word(p + 16), key.pitch = Word(p + 20), key.roll = Word(p + 24), key.seen = Word(p + 28);
+    return key;
+}
+
+static void Show(Mover *m, int seen)
+{
+    m->object->primitiveCount = seen ? m->primitives : 0;
+}
+
+/* Turns a model: heading clockwise from above, pitch its nose up, roll its right side down (4096 a turn). */
+static void Turn(Skeleton *skeleton, double heading, double pitch, double roll)
+{
+    double h = heading * (M_PI / 2048), p = pitch * (M_PI / 2048), r = roll * (M_PI / 2048);
+    double ch = cos(h), sh = sin(h), cp = cos(p), sp = sin(p), cr = cos(r), sr = sin(r);
+    /* heading after pitch after roll, y growing downward */
+    double m[3][3] = {
+        {ch * cr + sh * sp * sr, -(ch * sr - sh * sp * cr), sh * cp},
+        {-(-cp * sr), cp * cr, -sp},
+        {-sh * cr + ch * sp * sr, -(-sh * sr - ch * sp * cr), ch * cp},
+    };
+    int i, j;
+
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            skeleton->relative.m[i][j] = (short)lround(m[i][j] * 4096);
+        }
+    }
+    skeleton->update = 1;
+}
+
+void PortNewSceneInit(Object **prm, int prmCount)
+{
+    const unsigned char *p = PortNewTrackMotion();
+    int count, i, k;
+
+    moverCount = 0;
+    if (!p) {
+        return;
+    }
+    count = Word(p);
+    p += 4;
+    for (i = 0; i < count && moverCount < MAX_MOVERS; i++) {
+        Mover *m = &movers[moverCount++];
+        Object *object;
+
+        memset(m, 0, sizeof(*m));
+        m->kind = Word(p + 16), m->a = Word(p + 20), m->b = Word(p + 24), m->c = Word(p + 28);
+        m->trigger = Word(p + 32), m->keyCount = Word(p + 36);
+        m->keys = p + 40;
+        m->palette = m->keys + m->keyCount * 32;
+        m->started = -1;
+        for (k = 0; k < prmCount && p[0] && !m->object; k++) {
+            for (object = prm[k]; object; object = object->next) {
+                if (!strncmp(object->name, (const char *)p, 15)) {
+                    m->object = object;
+                    m->primitives = object->primitiveCount;
+                    break;
+                }
+            }
+        }
+        p = m->palette + 32;
+        if (!m->object && m->kind < MOVE_CYCLE) {
+            moverCount--;
+        }
+    }
+    PortNewSceneUpdate(0);
+}
+
+/* A value between keys b and c, the curve through a, b, c, d (Catmull-Rom over uneven times), or straight. */
+static double Between(double a, double b, double c, double d, double ta, double tb, double tc, double td, double t, int smooth)
+{
+    double u = tc > tb ? (t - tb) / (tc - tb) : 0, h = tc - tb;
+    double sb = tc > ta ? (c - a) / (tc - ta) : 0, sc = td > tb ? (d - b) / (td - tb) : 0;
+
+    if (!smooth) {
+        return b + (c - b) * u;
+    }
+    return (2 * u * u * u - 3 * u * u + 1) * b + (u * u * u - 2 * u * u + u) * h * sb + (-2 * u * u * u + 3 * u * u) * c +
+           (u * u * u - u * u) * h * sc;
+}
+
+static void FollowKeys(Mover *m, int tick)
+{
+    MotionKey k[4];
+    int last = Key(m, m->keyCount - 1).frame, first = Key(m, 0).frame, at, i, smooth;
+    double t;
+
+    if (m->trigger >= 0) {
+        int here = shipIndex[ownShip].nearTrkSect && shipIndex[ownShip].nearTrkSect->secNo == m->trigger;
+
+        if (here && !m->passed && (m->started < 0 || tick - m->started > last)) {
+            m->started = tick;
+        }
+        m->passed = here;
+        if (m->started < 0 || tick - m->started > last) {
+            Show(m, 0);
+            return;
+        }
+        t = tick - m->started;
+    } else {
+        t = tick + m->b;
+        t = (m->c & 1) && last > 0 ? fmod(t, last) : t < last ? t : last;
+    }
+    if (t < first) {
+        Show(m, 0);
+        return;
+    }
+    for (at = 0; at < m->keyCount - 2 && Key(m, at + 1).frame <= t; at++) {
+    }
+    for (i = 0; i < 4; i++) {
+        int n = at - 1 + i;
+
+        k[i] = Key(m, n < 0 ? 0 : n >= m->keyCount ? m->keyCount - 1 : n);
+    }
+    smooth = m->a;
+#define AT(field) Between(k[0].field, k[1].field, k[2].field, k[3].field, k[0].frame, k[1].frame, k[2].frame, k[3].frame, t, smooth)
+    SetSkeletonPosition(m->object->skeleton, (int)lround(AT(x)), (int)lround(AT(y)), (int)lround(AT(z)));
+    Turn(m->object->skeleton, AT(heading), AT(pitch), AT(roll));
+#undef AT
+    Show(m, k[1].seen);
+}
+
+static void LoadPalette(const Mover *m, const unsigned short *colours)
+{
+    static u_long words[8];
+    RECT rect;
+
+    memcpy(words, colours, 32);
+    rect.x = (short)(m->a & 0xFFFF);
+    rect.y = (short)(m->a >> 16 & 0xFFFF);
+    rect.w = 16;
+    rect.h = 1;
+    LoadImage(&rect, words);
+}
+
+static void CyclePalette(const Mover *m, int tick)
+{
+    unsigned short colours[16];
+    int first = m->c & 255, span = (m->c >> 8 & 255) - first + 1, i;
+
+    if (tick % m->b) {
+        return;
+    }
+    memcpy(colours, m->palette, 32);
+    for (i = 0; i < span; i++) {
+        memcpy(&colours[first + (i + tick / m->b) % span], m->palette + (first + i) * 2, 2);
+    }
+    LoadPalette(m, colours);
+}
+
+static void FlashPalette(const Mover *m, int tick)
+{
+    unsigned short colours[16];
+    int step, light, i;
+
+    if (tick % m->b) {
+        return;
+    }
+    step = Key(m, tick / m->b % m->keyCount).frame; /* 0 dark, 1 half, 2 lit */
+    light = step == 2 ? 256 : step == 1 ? (256 + m->c) / 2 : m->c;
+    memcpy(colours, m->palette, 32);
+    for (i = 0; i < 16; i++) {
+        int c = colours[i];
+
+        if (c & 0x7FFF) {
+            int r = (c & 31) * light >> 8, g = (c >> 5 & 31) * light >> 8, b = (c >> 10 & 31) * light >> 8;
+
+            c = (c & 0x8000) | r | g << 5 | b << 10;
+            colours[i] = (unsigned short)(c ? c : 0x0421);
+        }
+    }
+    LoadPalette(m, colours);
+}
+
+void PortNewSceneUpdate(int tick)
+{
+    int i;
+
+    for (i = 0; i < moverCount; i++) {
+        Mover *m = &movers[i];
+
+        switch (m->kind) {
+        case MOVE_SPIN: {
+            double turn = m->b ? fmod((double)tick / m->b, 1.0) * 4096 + m->c : m->c;
+
+            Turn(m->object->skeleton, m->a == 1 ? turn : 0, m->a == 0 ? turn : 0, m->a == 2 ? turn : 0);
+            break;
+        }
+        case MOVE_KEYS:
+            FollowKeys(m, tick);
+            break;
+        case MOVE_BLINK:
+            Show(m, (tick + m->c) % (m->a + m->b) < m->a);
+            break;
+        case MOVE_CYCLE:
+            CyclePalette(m, tick);
+            break;
+        case MOVE_FLASH:
+            FlashPalette(m, tick);
+            break;
+        }
+    }
+}

@@ -133,6 +133,14 @@ int PortOriginalTrackClass(int index);
 void PortOriginalTrackSelect(int index);
 int PortOriginalTrack(void);
 int PortOriginalTrackIs64(void); /* the chosen track is Wipeout 64's */
+/* The port's own tracks (platform/newtracks.c): the first of the guests, as many; whether the chosen one is one of
+   them; its second way's two ends, its weather (0 none, 1 rain, 2 snow) and its scenery's motion (portnew.c). */
+int PortNewTrackCount(void);
+int PortOriginalTrackIsNew(void);
+int PortNewTrackPit(int which);
+int PortNewTrackWeather(void);
+const char *PortNewTrackText(void); /* a line about it, for the class menu */
+const unsigned char *PortNewTrackMotion(void);
 int PortOriginalStartLine(void);
 int PortOriginalSkyY(void);
 /* The textures of the chosen track's surface (its library.cmp), once the race has opened its files; 0 for none. */

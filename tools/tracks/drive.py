@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Drives tracks with the test player (WIPEOUT_BOT, game/src/portbot.c), hidden, to see how hard they are.
+
+
+`xl` drives XL's own tracks (the classes a new player has), to compare. For each race it prints the laps' times, the
+place, the knocks (speed lost at once), the shield left, the rescues, and the least the clock had left."""
+import argparse
+import os
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shoot  # noqa: E402
+
+XL = [("Talon's Reach", 0, 0), ('Sagarmatha', 0, 1), ('Valparaiso', 1, 0), ('Phenitia Park', 1, 1),
+      ("Gare d'Europa", 2, 0), ('Odessa Keys', 2, 1)]
+DRIVERS = {'average': '1.3,6,0,450,900', 'good': '1.3,2,0,450,900'}
+FIELDS = 'frame lap section speed damage place clock count attr x y z angle buttons'.split()
+
+
+def race(track, row=5, index=0, bot=DRIVERS['average'], frames=9000, more=None):
+    """The frames of a race: a list of dicts."""
+    with tempfile.TemporaryDirectory() as work:
+        log = os.path.join(work, 'log')
+        env = {'WIPEOUT_BOT': bot, 'WIPEOUT_BOT_LOG': log, 'WIPEOUT_CHECKPOINT_LOG': '', 'WIPEOUT_RENDER_SCALE': '1'}
+        env.update(more or {})
+        shoot.run(track, os.path.join(work, 'out'), frames, every=0, size='320x240', autopilot='0', row=row, index=index, more=env)
+        rows = []
+        if os.path.exists(log):
+            for line in open(log):
+                w = line.split()
+                if len(w) == len(FIELDS):
+                    rows.append(dict(zip(FIELDS, [int(v) for v in w[:8]] + [int(w[8])] + [float(v) for v in w[9:13]] + [int(w[13], 16)])))
+        return rows
+
+
+def summary(rows):
+    if not rows:
+        return dict(laps=[], text='no race')
+    starts = {}
+    for r in rows:
+        starts.setdefault(r['lap'], r['frame'])
+    laps = [(starts[n + 1] - starts[n]) / 30 for n in sorted(starts) if n >= 1 and n + 1 in starts]
+    raced = [r for r in rows if r['lap'] >= 1 and (r['lap'] <= 3)]
+    knocks = {}
+    for a, b in zip(raced, raced[1:]):
+        if a['speed'] - b['speed'] > 45 and not b['attr'] & 0x400:
+            knocks.setdefault(b['section'] // 4 * 4, []).append(a['speed'] - b['speed'])
+    rescues = [b['section'] for a, b in zip(raced, raced[1:]) if b['attr'] & 0x400 and not a['attr'] & 0x400]
+    end = raced[-1] if raced else rows[-1]
+    top = max(r['speed'] for r in rows)
+    mean = sum(r['speed'] for r in raced) / max(1, len(raced))
+    return dict(laps=laps, knocks=knocks, rescues=rescues, place=end['place'], damage=end['damage'], top=top, mean=mean,
+                clock=min((r['clock'] for r in raced), default=0) / 30, sections=max(r['section'] for r in rows) + 1,
+                text='laps %-20s place %2d  knocks %3d  shield %3d  rescues %d  clock at least %4.1f s  speed %d (top %d)' % (
+                    ' '.join('%.1f' % t for t in laps), end['place'], sum(len(v) for v in knocks.values()), 100 - end['damage'],
+                    len(rescues), min((r['clock'] for r in raced), default=0) / 30, mean, top))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('tracks', nargs='+')
+    ap.add_argument('--driver', default='average', help='average, good or WIPEOUT_BOT\'s numbers')
+    ap.add_argument('--frames', type=int, default=10000)
+    ap.add_argument('--where', action='store_true', help='where the knocks were')
+    args = ap.parse_args()
+    bot = DRIVERS.get(args.driver, args.driver)
+    jobs = []
+    for t in args.tracks:
+        if t == 'xl':
+            jobs += [(name, None, row, index) for name, row, index in XL]
+        else:
+            jobs.append((os.path.basename(t), t, 5, 0))
+    with ThreadPoolExecutor(4) as pool:
+        made = pool.map(lambda j: summary(race(j[1], j[2], j[3], bot, args.frames)), jobs)
+        for job, s in zip(jobs, made):
+            print('%-14s %s' % (job[0], s['text']))
+            if args.where and s.get('knocks') is not None:
+                print('    knocks at', {k: len(v) for k, v in sorted(s['knocks'].items())}, 'rescues at', s['rescues'])
+            sys.stdout.flush()
+
+
+if __name__ == '__main__':
+    main()

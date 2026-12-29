@@ -6,8 +6,9 @@
 
 void  PortOriginalChoose(int index);
 void  PortOriginalRaceBegins(void);
-int   PortOriginalOffered(void);
 int   PortClassMove(int current, int step, int classCount);
+int   PortClassRow(int option);
+int   PortOriginalGuestOf(const MenuSelection *selection);
 int   PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw);
 void  PortOriginalMenuRestore(MenuSelection *selection);
 char *PortRaceTrackName(short actTrackNum);

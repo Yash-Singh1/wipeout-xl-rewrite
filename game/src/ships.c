@@ -450,7 +450,7 @@ void initShipData(TrackSection *section, ShipData *shipIndex, ConfigData *option
         goto find_section;
     found_section:;
     }
-    if (PortOriginalTrack() >= 0) {
+    if (PortOriginalTrack() >= 0 && !PortOriginalTrackIsNew()) {
         /* Port: a guest track has boxes painted on its grid, where its own game put its ships: the original
            Wipeout's eight from four sections behind the line, Wipeout 64's fifteen from three; then by turns two
            and one section further back, on the track's two faces by turns (the original's first on the second

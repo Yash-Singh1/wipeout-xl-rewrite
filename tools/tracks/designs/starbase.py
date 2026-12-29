@@ -1,0 +1,606 @@
+"""STARBASE ZERO: a rocket company's floating prototype: steel platforms held over the sea by engines, at sunrise.
+
+The lap: a fast start along the assembly bay and two easy sweeps up to the first gap between platforms; a second gap
+hidden by the brow before the launch tower, whose hairpin needs the airbrakes; then the slalom down among the tanks,
+through a booster lying on its side, up past the catch tower, and the long jump home."""
+import math
+
+import numpy as np
+
+from kit import *
+from kit import place, roads, sky
+from kit.paint import *
+
+K = 1000
+ORANGE, STEEL, BLACK, WHITE = '#e8641e', '#9aa0ac', '#15161b', '#f2efe6'
+SEA = 0
+
+
+def plan():
+    c = [(0, 0, 4, 0), (-2, 42, 4.5, 24), (20, 66, 7, 8), (12, 92, 10, 7), (38, 120, 9.5, 9), (72, 104, 9, 14), (98, 122, 9.5, 8),
+         (128, 140, 10.5, 7), (150, 122, 10, 5), (132, 106, 9.5, 4.6), (110, 92, 8, 5), (116, 70, 6, 6), (100, 54, 5, 6),
+         (108, 34, 5, 9), (90, 8, 8, 4.4), (112, -14, 11.5, 5), (88, -38, 11, 9), (62, -34, 8, 6), (50, -62, 6, 8), (14, -74, 4.5, 10),
+         (0, -44, 4, 16)]
+    r = Road([(x * K, z * K, h * K, q * K) for x, z, h, q in c], smoothing=950, max_bank=18)
+    r.jump(3.42, 7800, 1700)
+    r.jump(6.45, 7000, 1000)
+    r.jump(16.5, 9400, 3000)
+    for p, w in ((7.2, 3500), (7.8, 5000), (9.4, 5000), (10, 3500), (13.6, 3500), (14, 4600), (14.5, 3500)):
+        r.width(p, w)
+    r.pit_lane(19.4, 20.35)
+    return r.build()
+
+
+# ---- pictures ----
+
+def brushed(w, h, base, seed, rings=0, shine=.25):
+    p = canvas(w, h, base)
+    p = p * (1 + (noise(w, h, 6, seed, 2, (10, .4)) - .5)[:, :, None] * .16)
+    p = p * (1 + (noise(w, h, w / 2, seed + 1, 2) - .5)[:, :, None] * shine)
+    if rings:
+        y = np.arange(h) % rings
+        p[y == 0] *= .62
+        p[y == 1] *= 1.18
+    return grain(p, .025, seed)
+
+
+def hexes(w, h, size, seed, a='#1b1c22', b='#2b2d36', seam='#08080a'):
+    """Six-sided heat tiles."""
+    y, x = np.mgrid[0:h, 0:w].astype(float)
+    row = h / max(1, round(h / (size * .866 * 2)))      # two rows
+    col = w / max(1, round(w / size))
+    best, second, which = np.full((h, w), 1e9), np.full((h, w), 1e9), np.zeros((h, w), int)
+    n = 0
+    for j in range(-1, int(h / (row / 2)) + 2):
+        for i in range(-1, int(w / col) + 2):
+            cx, cy = (i + (j % 2) * .5) * col, j * row / 2
+            d = np.hypot(x - cx, (y - cy))
+            closer = d < best
+            second = np.where(closer, best, np.minimum(second, d))
+            which = np.where(closer, (i % int(round(w / col))) * 31 + (j % int(round(h / (row / 2)))) * 7, which)
+            best = np.where(closer, d, best)
+    rng = np.random.default_rng(seed)
+    tone = rng.random(997)[which % 997]
+    p = mix(canvas(w, h, a), b, tone)
+    return mix(p, seam, np.clip(1.4 - (second - best), 0, 1))
+
+
+def lattice(w, h, bar, colour, seed, cross=True, frame=True):
+    """A truss, as (picture, alpha)."""
+    def draw(d):
+        if frame:
+            d.rect(0, 0, bar * 1.3, h), d.rect(w - bar * 1.3, 0, w, h), d.rect(0, 0, w, bar), d.rect(0, h - bar, w, h)
+        if cross:
+            d.line([(0, 0), (w, h)], bar), d.line([(w, 0), (0, h)], bar)
+    a = mask(w, h, draw)
+    p = canvas(w, h, colour) * (.75 + .5 * noise(w, h, 10, seed))[:, :, None]
+    y, x = np.mgrid[0:h, 0:w]
+    p = p * (1 - .25 * ((x + y) % 5 == 0))[:, :, None]
+    return p, a
+
+
+def sign(w, h, text, back, ink, height=None, seed=1, stripe=None, slant=.12):
+    p = canvas(w, h, back) * (.86 + .28 * noise(w, h, 18, seed))[:, :, None]
+    if stripe:
+        p = mix(p, stripe, mask(w, h, lambda d: (d.rect(0, 0, w, 3), d.rect(0, h - 3, w, h))))
+    return grain(mix(p, ink, written(w, h, text, height, slant=slant)), .03, seed)
+
+
+def flame(w, h, a, b, seed):
+    y, x = np.mgrid[0:h, 0:w]
+    v = (y + .5) / h
+    r = np.abs((x + .5) / w - .5) * 2 / np.clip(.25 + v * .9 - v * v * .5, .1, 1)
+    f = np.clip(1 - r, 0, 1) ** 1.2 * np.clip(1.15 - v, 0, 1) ** .9
+    f = f * (.7 + .5 * noise(w, h, 9, seed, 2, (.7, 2)))
+    return np.clip(mix(canvas(w, h, b), a, np.clip(f * 1.6 - .35, 0, 1)) * f[:, :, None] * 1.5, 0, 1)
+
+
+def pictures(t):
+    base = roads.surface(STEEL, 1, 3, .10, .10, '#3a3e48', .6)
+    dark = hexes(128, 128, 18, 5)
+    accent, line = ORANGE, WHITE
+
+    def ground(k):
+        p = roads.surface(STEEL, 10 + k, 3, .10, .10, '#3a3e48', .7, .16)
+        # welds across every third
+        for y in (42, 85):
+            p[y] *= .72
+            p[y + 1] = np.clip(p[y + 1] * 1.14, 0, 1)
+        return p
+
+    def with_hexes(p, shape):
+        return p * (1 - shape[:, :, None]) + dark * shape[:, :, None]
+    t.tile('road', roads.slanted(ground(0), 0, .24, accent, 1))
+    p = with_hexes(ground(1), mask(128, 128, lambda d: d.rect(100, 0, 128, 128)))
+    t.tile('road2', roads.edge(roads.slanted(p, 0, .24, line, 2), line, .025, .76, 3))
+    t.tile('road3', with_hexes(roads.slanted(ground(2), 0, .24, accent, 4), mask(128, 128, lambda d: d.poly([(0, 128), (128, 86), (128, 128)]))))
+    t.tile('road4', with_hexes(ground(3), mask(128, 128, lambda d: d.poly([(0, 0), (128, 0), (128, 14), (0, 58)]))))
+    t.tile('road5', ground(4))
+    # the sections before a gap: the platform's edge is painted
+    p = mix(ground(5), '#e8b41e', mask(128, 128, lambda d: [d.poly([(k * 32 - 128, 128), (k * 32 - 112, 128), (k * 32 + 16, 0), (k * 32, 0)])
+                                                            for k in range(0, 9)]) * .95)
+    t.tile('lip', p)
+    t.tile('start', roads.start('#f4f2ea', BLACK, 6))
+    t.tile('grid', roads.grid(ground(6), WHITE, ORANGE, 7))
+    t.tile('speed', roads.speed_pad(8))
+    t.tile('weapon', roads.weapon_pad(9))
+    t.tile('pit', roads.pit(10))
+
+    def low(k, block, text=None, right=False, ink=WHITE):
+        p = brushed(128, 128, '#b4b9c4', 30 + k, 0, .2)
+        p[:14] = rgb(BLACK) * 1.2
+        p = mix(p, block, mask(128, 128, lambda d: d.poly([(0, 34), (52, 34), (78, 112), (26, 112)]) if block else None) if not text
+                else np.zeros((128, 128)))
+        if text:
+            p = mix(p, ORANGE, mask(128, 128, lambda d: d.rect(0, 30, 128, 112)))
+            p = mix(p, ink, written(128, 128, text, 44, 1.0, .06))
+        p[116:] *= .55
+        for x in range(8, 128, 16):
+            p[6:9, x:x + 3] = rgb('#ffd890') if (x // 16) % 2 == 0 else p[6:9, x:x + 3]
+        return on_wall(p, right)
+    t.tile('wall', low(0, ORANGE))
+    t.tile('wall2', low(1, BLACK))
+    t.tile('wallL', low(2, None, 'S-ZERO'))
+    t.tile('wallR', low(2, None, 'S-ZERO', True))
+    # inside the booster: ring frames and stringers
+    p = brushed(128, 128, '#8d8f98', 40, 0, .3)
+    for x in range(0, 128, 32):
+        p[:, x:x + 5] *= .5
+        p[:, x + 5:x + 7] = np.clip(p[:, x + 5:x + 7] * 1.5, 0, 1)
+    for y in range(0, 128, 16):
+        p[y:y + 2] *= .7
+    q = p.copy()
+    q[52:76] = rgb('#ffc070')
+    q[56:72] = rgb('#fff2d0')
+    q[50:52] = q[76:78] = .06
+    t.tile('barrel', on_wall(p))
+    t.tile('barrel2', on_wall(q))
+
+    s = {}
+    s['steel'] = t.texture('steel', brushed(64, 128, '#a9aebb', 50, 32, .35))
+    p = hexes(64, 128, 12, 51)
+    s['hex'] = t.texture('hex', p)
+    hull = panels(64, 64, 52, 8, 1, 4, .16)
+    p = canvas(64, 64, '#5d626e') * hull[0][:, :, None]
+    p = mix(bevel(p, hull[1], .3), '#1c1e24', (1 - hull[1]) * .7)
+    s['hull'] = t.texture('hull', grain(p, .05, 5))
+    p = mix(canvas(64, 32, '#d8b020'), BLACK, mask(64, 32, lambda d: [d.poly([(k * 32 - 32, 32), (k * 32 - 16, 32), (k * 32 + 16, 0), (k * 32, 0)])
+                                                                    for k in range(4)]))
+    s['hazard'] = t.texture('hazard', grain(p, .08, 6))
+    p, a = lattice(64, 64, 6, '#8a8f9c', 53)
+    s['truss'] = t.texture('truss', p, kind='cut', alpha=a)
+    p, a = lattice(64, 64, 6, '#c8501c', 54)
+    s['trussred'] = t.texture('trussred', p, kind='cut', alpha=a)
+    a = mask(64, 64, lambda d: [d.line([(k * 16 - 64, 0), (k * 16, 64)], 3) for k in range(9)] + [d.line([(k * 16, 0), (k * 16 - 64, 64)], 3) for k in range(9)]
+             + [d.rect(0, 0, 64, 5), d.rect(0, 59, 64, 64), d.rect(0, 0, 5, 64), d.rect(59, 0, 64, 64)])
+    s['fin'] = t.texture('fin', canvas(64, 64, '#777c88') * (.7 + .6 * noise(64, 64, 12, 7))[:, :, None], kind='cut', alpha=a)
+    p = canvas(64, 64, '#6b4a34') * (.6 + .8 * noise(64, 64, 14, 8, 2, (4, .5)))[:, :, None]
+    p *= np.linspace(1.35, .5, 64)[:, None, None]
+    s['bell'] = t.texture('bell', p)
+    s['flameblue'] = t.texture('flameblue', flame(32, 64, '#ffffff', '#4a78ff', 9), kind='glow')
+    s['flame'] = t.texture('flame', flame(64, 128, '#fff6d8', '#ff7a1e', 10), kind='glow')
+    s['halo'] = t.texture('halo', halo(64, '#ffb060', 2.2), kind='glow')
+    s['haloblue'] = t.texture('haloblue', halo(32, '#6a90ff', 2.0), kind='glow')
+    s['red'] = t.texture('red', halo(32, '#ff2010', 1.6, .3), kind='glow', own=True)
+    y, x = np.mgrid[0:64, 0:64]
+    n = noise(64, 64, 16, 11, 4, (2.2, .7))
+    p = mix(canvas(64, 64, '#12384a'), '#3c7a86', np.clip(n * 1.6 - .5, 0, 1))
+    p = mix(p, '#f8c890', np.clip((noise(64, 64, 7, 12, 3, (3, .6)) - .74) * 7, 0, 1) * .85)
+    s['sea'] = t.texture('sea', p, dither=.9)
+    p = canvas(64, 64, '#c9ccd4') * (.85 + .3 * noise(64, 64, 24, 13))[:, :, None]
+    p[::16] *= .6
+    m = mask(64, 64, lambda d: [d.rect(6 + i * 15, 8 + j * 16, 15 + i * 15, 13 + j * 16) for i in range(4) for j in range(4)])
+    lit = np.random.default_rng(3).random((4, 4))
+    p = mix(p, '#202a3a', m)
+    for i in range(4):
+        for j in range(4):
+            if lit[j, i] > .45:
+                p[8 + j * 16:13 + j * 16, 6 + i * 15:15 + i * 15] = rgb('#ffdc90')
+    s['block'] = t.texture('block', p)
+    s['white'] = t.texture('white', brushed(64, 64, '#d8d8d4', 14, 0, .3))
+    s['board1'] = t.texture('board1', sign(128, 32, 'STARBASE ZERO', BLACK, WHITE, 15, 1, ORANGE))
+    s['board2'] = t.texture('board2', sign(128, 32, 'MAX-Q ENERGY', ORANGE, WHITE, 15, 2, BLACK))
+    s['board3'] = t.texture('board3', sign(128, 32, 'HOT STAGE >>', '#1f3f8c', '#ffe9b0', 15, 3, WHITE))
+    s['board4'] = t.texture('board4', sign(128, 32, 'FULL STACK', WHITE, BLACK, 17, 4, ORANGE))
+    s['number'] = t.texture('number', sign(64, 64, '07', WHITE, BLACK, 40, 5))
+    p = canvas(64, 32, BLACK)
+    for y0 in range(3, 32, 7):
+        for x0 in range(3, 64, 7):
+            p[y0:y0 + 4, x0:x0 + 4] = rgb('#fff2cc')
+    s['lamps'] = t.texture('lamps', p)
+    p = canvas(64, 32, '#23262e') * (.7 + .6 * noise(64, 32, 8, 15))[:, :, None]
+    rng = np.random.default_rng(5)
+    for _ in range(170):
+        x0, y0 = rng.integers(0, 62), rng.integers(0, 30)
+        p[y0:y0 + 2, x0:x0 + 2] = rgb(rng.choice(['#e8641e', '#f2efe6', '#4a78c8', '#c8b090', '#802818']))
+    s['crowd'] = t.texture('crowd', p)
+    s['gull'] = t.texture('gull', canvas(16, 16, '#f4f0e8'), kind='cut', alpha=mask(16, 16, lambda d: d.poly([(0, 2), (8, 7), (16, 2), (9, 13), (7, 13)])))
+    return s
+
+
+def paint_sky(t):
+    sun = (118, 5)
+
+    def paint(az, el, u, v):
+        p = sky.gradient(el, [(-8, '#c98a78'), (-1.2, '#ffb684'), (.8, '#ffc98e'), (5, '#f7a987'), (11, '#cf8a9c'), (20, '#8a78ac'), (31, '#4f5f9e'), (42, '#2e4486')])
+        d = sky.disc(az, el, sun, 60)
+        p = p + np.clip(1 - d, 0, 1)[:, :, None] ** 2 * rgb('#ff9a40') * .55
+        w, h = az.shape[1], az.shape[0]
+        # long flat clouds, lit from below where the sun is
+        n = noise(w, h, 150, 3, 6, (1.7, .23), .56)
+        band = np.exp(-((el - 12) / 9) ** 2) + .5 * np.exp(-((el - 28) / 7) ** 2)
+        c = np.clip((n - .56 + band * .14) * 5, 0, 1) * np.clip(band * 1.3, 0, 1)
+        under = np.clip((np.roll(n, 5, 0) - n) * 9 + .5, 0, 1)
+        lit = mix(mix(canvas(w, h, '#6a5a86'), '#c06a78', np.clip(1 - el / 24, 0, 1)), '#ffd0a0', under * np.clip(1.25 - d * .5, .2, 1))
+        p = mix(p, lit, c * .9)
+        p = mix(p, '#fff4d8', np.clip((1 - sky.disc(az, el, sun, 2.6)) * 5, 0, 1))
+        p = p + (np.clip(1 - sky.disc(az, el, sun, 9), 0, 1)[:, :, None] ** 2) * rgb('#ffe0a0') * .7
+        # the sea to the horizon, the sun's road on it
+        n2 = noise(w, h, 30, 9, 4, (3, .25))
+        sea = mix(sky.gradient(el, [(-8, '#255064'), (-1.4, '#7c8088'), (-.7, '#c89a88')]), '#ffd8a0',
+                  np.clip(n2 * 2 - .9, 0, 1) * np.clip(1.1 - np.abs((az - sun[0] + 180) % 360 - 180) / 16, 0, 1))
+        return mix(p, sea, np.clip((-.6 - el) * 6, 0, 1))
+    sky.panorama(t, paint, -9, 42, zenith='#22346e', below='#255064')
+
+
+# ---- models ----
+
+def rocket(m, s, at, r=900, booster=True, ship=True, heading=0.0, flaps=True):
+    """A whole stack, or a part of it, standing at a point; returns its height."""
+    m.move(at, heading)
+    y = 0
+    if booster:
+        m.lathe([(r, 0), (r, 3600), (r, 7200), (r, 10800)], 12, s['steel'], 1.0, around=2)
+        for k in range(4):
+            a = math.radians(45 + 90 * k)
+            c, d = math.cos(a), math.sin(a)
+            p, q = V(c, 0, d) * r, V(c, 0, d) * (r + 1300)
+            w = V(-d, 0, c) * 650
+            m.face([p + w + V(0, 10300, 0), q + w + V(0, 10300, 0), q - w + V(0, 10300, 0), p - w + V(0, 10300, 0)], s['fin'], both=True)
+        m.lathe([(r * 1.02, 10800), (r * 1.02, 11300)], 12, s['hull'], .6, around=4)
+        y = 11300
+    if ship:
+        for start, tex in ((0, 'steel'), (180, 'hex')):
+            m.move(V(*at) + V(0, y, 0), heading)
+            m.lathe([(r, 0), (r, 3000), (r, 6000)], 6, s[tex], 1.0 if tex == 'steel' else 1.3, around=1, start=start, sweep=180)
+            m.lathe([(r, 6000), (r * .92, 7100), (r * .68, 8200), (r * .34, 9000), (0, 9300)], 6, s[tex], 1.0 if tex == 'steel' else 1.3, around=1,
+                    start=start, sweep=180)
+        if flaps:
+            for side in (-1, 1):
+                for foot, top, out in ((100, 2100, 1200), (6300, 7500, 780)):
+                    p = [(side * r * .1 * 0, 0, 0)]
+                    a, b, c, d = V(0, foot, side * r * .97), V(0, foot, side * (r + out)), V(0, top * .6 + foot * .4, side * (r + out)), V(0, top, side * r * .9)
+                    m.face([d, c, b, a], s['hex'], both=True, colour=1.3)
+        y += 9300
+    return y
+
+
+def tower(m, s, at, heading, height=24000, w=1900):
+    """A launch tower: four truss sides, floors, a mast, and its two arms at 2/3 of the way up."""
+    m.move(at, heading)
+    n = int(height / (w * 1.25))
+    for k in range(n):
+        y0, y1 = height * k / n, height * (k + 1) / n
+        for a, b in (((-w, -w), (w, -w)), ((w, -w), (w, w)), ((w, w), (-w, w)), ((-w, w), (-w, -w))):
+            m.face([(a[0], y1, a[1]), (b[0], y1, b[1]), (b[0], y0, b[1]), (a[0], y0, a[1])], s['truss'], both=True, colour=1.0)
+        if k % 2:
+            m.box(-w * 1.02, w * 1.02, y0 - 120, y0 + 120, -w * 1.02, w * 1.02, s['hull'], sides='lrfbtu')
+    m.box(-w * .45, w * .45, 0, height, -w * .45, w * .45, s['steel'], tile=(1900, 3800), sides='lrfb', colour=.8)
+    m.box(-w * 1.1, w * 1.1, height, height + 700, -w * 1.1, w * 1.1, s['hazard'], sides='lrfbt')
+    m.box(-90, 90, height + 700, height + 5200, -90, 90, s['hull'], sides='lrfb')
+
+
+def arms(m, s, at, heading, y, length=8200, spread=13, w=1900):
+    for side in (-1, 1):
+        m.move(V(*at) + V(0, y, 0), heading + side * spread)
+        for k in range(4):
+            z0, z1 = w + length * k / 4, w + length * (k + 1) / 4
+            for x in (side * 1350 - 260, side * 1350 + 260):
+                m.face([(x, 900, z0), (x, 900, z1), (x, -300 + 180 * k, z1), (x, -300 + 180 * (k - 1), z0)], s['trussred'], both=True)
+            m.face([(side * 1350 - 260, 900, z1), (side * 1350 + 260, 900, z1), (side * 1350 + 260, 900, z0), (side * 1350 - 260, 900, z0)], s['hull'], both=True)
+        m.face([(side * 1350 - 260, 900, w + length), (side * 1350 + 260, 900, w + length), (side * 1350 + 260, 240, w + length),
+                (side * 1350 - 260, 240, w + length)], s['hazard'], both=True)
+
+
+def flood(m, s, at, heading, height=5200):
+    """A lamp mast looking the way of its heading."""
+    m.move(at, heading)
+    m.box(-90, 90, 0, height, -90, 90, s['hull'], sides='lrfb', taper=.7)
+    m.move(V(*at) + V(0, height, 0), heading, pitch=-22)
+    m.box(-900, 900, 0, 900, -90, 90, s['hull'], sides='lrbtu')
+    m.face([(900, 900, 95), (-900, 900, 95), (-900, 0, 95), (900, 0, 95)], s['lamps'], lit=False, colour=1.6)
+
+
+def tank(m, s, at, r, h, tex='white', colour=1.0):
+    m.move(at)
+    m.lathe([(r, 0), (r, h * .5), (r, h)], 10, s[tex], colour, around=2)
+    m.lathe([(r, h), (r * .72, h + r * .38), (0, h + r * .55)], 10, s[tex], colour, around=1)
+
+
+def pod(m, s, line, side, reach, glow):
+    """An engine that holds the platform up, on a strut from its side: a bell, its flame, and a steering fin above."""
+    x = V(line.out[0], 0, line.out[2]) * side
+    x = unit(x)
+    z = np.cross(x, V(0, 1, 0))
+    root = line.mid + x * (np.linalg.norm(line.right - line.left) / 2 + 700) - V(0, 500, 0)
+    hub = root + x * reach - V(0, 300, 0)
+    m.move((0, 0, 0))
+    strut(m, root, hub, (420, 700), s['hull'], 1.0, 900)
+    m.move(hub)
+    m.lathe([(520, 900), (560, 200), (480, -200)][::-1], 8, s['steel'], 1.0, around=1)
+    m.lathe([(0, 1250), (520, 900)][::-1], 8, s['hex'], 1.4)
+    m.lathe([(760, -1500), (640, -1000), (300, -200)], 8, s['bell'], 1.2, around=1, both=True)
+    m.frame(hub, x, V(0, 1, 0), z)
+    m.face([(560, 1050, 750), (2000, 1050, 750), (2000, 1050, -750), (560, 1050, -750)], s['fin'], both=True)
+    glow.append((hub - V(0, 1500, 0), x, z))
+
+
+def make():
+    road = plan()
+    light = Light(sun=(.80, .30, -.42), sun_colour=(1.15, .80, .52), sky=(.46, .47, .68), ground=(.40, .33, .32))
+    t = Track('STARBASE ZERO', 'starbase', 1, 0, road, light)
+    t.text = 'A FLOATING ROCKET BASE: PROTOTYPE'
+    t.menu_colours = ((.95, .45, .12), (.45, .48, .56), (.86, .88, .95), (1, .8, .1))
+    s = pictures(t)
+    paint_sky(t)
+
+    # ---- the road's look ----
+    roads.lay(road)
+    for lane in road.lanes:
+        for sec in lane['sections'][:2] + lane['sections'][-2:]:
+            sec.tiles = ['road5'] * 2
+    walls = [Profile([(0, 0), (420, 520)], ['wall']), Profile([(0, 0), (420, 520)], ['wall2'])]
+    named = Profile([(0, 0), (420, 520)], ['wallL'], right=['wallR'])
+    for i, sec in enumerate(road.sections):
+        sec.profile = named if i % 9 == 4 else walls[i // 2 % 2]
+    # through the booster
+    barrel = [Profile([(0, 0), (900, 1100), (700, 2500), (-250, 3500)], ['barrel', 'barrel2', 'barrel', 'barrel'], roof=True)]
+    inside = [road.index(12.25), road.index(12.95)]
+    for i in range(inside[0], inside[1] + 1):
+        road.sections[i].profile = barrel[0]
+        road.sections[i].light = .62
+    for i, sec in enumerate(road.sections[:road.main]):
+        if sec.flags & 1:
+            for k in (0, 1):
+                road.sections[i - k].tiles = ['lip'] * 2
+    road.grid()
+    for p, side in ((.55, 'r'), (1.5, 'l'), (3.25, 'b'), (4.5, 'r'), (5.6, 'l'), (6.3, 'b'), (10.5, 'r'), (12.5, 'l'), (13.5, 'r'), (15.5, 'l'), (16.35, 'b'),
+                    (18.5, 'r')):
+        road.speed(p, side)
+    for p, side in ((1.05, 'l'), (2.5, 'r'), (5.2, 'r'), (8.55, 'l'), (11.5, 'l'), (14.5, 'r'), (17.6, 'l'), (19.2, 'r')):
+        road.weapon(p, side)
+
+    # ---- the platforms: a hull under the road ----
+    jumps = [i for i in range(road.main) if road.sections[i].flags & 1]
+    ends = []
+    for a, b in zip(jumps[-1:] + jumps[:-1], jumps):
+        first = (a + 1) % road.main
+        ends.append((first, b))
+    glows = []
+    for n, (a, b) in enumerate(ends):
+        count = (b - a) % road.main + 1
+        ids = [(a + k) % road.main for k in range(count)]
+        # sides and belly, a model each eight sections
+        for g in range(0, count, 6):
+            m = t.model('hull%d.%d' % (n, g // 6))
+            chunk = ids[g:g + 6]
+            for i0 in range(0, len(chunk), 2):
+                back, front = road.sections[chunk[i0]].back, road.sections[chunk[min(i0 + 1, len(chunk) - 1)]].front
+                near_end = min(g + i0, count - 1 - g - i0)
+                deep = 1500 if near_end > 5 else 700 + near_end * 130
+                for side in (-1, 1):
+                    q = lambda l, o, u: l.at(side, o, u)
+                    lane = any(sec.left_open for sec in (road.sections[c] for c in chunk)) and side < 0
+                    strips = [((420, 520), (900, 470), 'hazard', .9), ((900, 470), (820, -300), 'hull', 1), ((820, -300), (-500, -deep), 'hull', .8)]
+                    for (o0, u0), (o1, u1), tex, c in strips:
+                        if lane and tex == 'hazard':
+                            continue
+                        quad = [q(front, o1, u1), q(back, o1, u1), q(back, o0, u0), q(front, o0, u0)]
+                        quad = quad if side < 0 else [quad[1], quad[0], quad[3], quad[2]]
+                        if tex == 'hazard':
+                            quad = [quad[3], quad[2], quad[1], quad[0]] if False else quad
+                        m.tiled(quad, s[tex], 3560, 900, (1780, 900), c, both=tex == 'hazard')
+                f0, f1 = front.at(-1, -500, -deep), front.at(1, -500, -deep)
+                b0, b1 = back.at(-1, -500, -deep), back.at(1, -500, -deep)
+                m.tiled([f0, f1, b1, b0], s['hull'], 2500, 3560, 1780, .55, both=True)
+            if g == 0 or g + 6 >= count:
+                l, z = (road.sections[ids[0]].back, 1) if g == 0 else (road.sections[ids[-1]].front, -1)
+                for quad in ([l.at(-1, 820, -40), l.at(1, 820, -40), l.at(1, -500, -700), l.at(-1, -500, -700)],):
+                    m.tiled(quad, s['hazard'], 4000, 600, (1000, 600), 1.0, both=True)
+        # its engines
+        every = 11
+        for k in range(4, count - 3, every):
+            i = ids[k]
+            line = road.sections[i].back
+            m = t.model('pod%d.%d' % (n, k // every))
+            for side in (-1, 1):
+                edge = np.linalg.norm(line.right - line.left) / 2
+                far = place.Clear(road).reach(road.sections[i].s, side, edge, edge + 6000, 1500, 5000)
+                if (side < 0 and any(lane['sections'][0].s - 6000 < road.sections[i].s < lane['sections'][-1].s + 6000 for lane in road.lanes)) or \
+                        far < edge + 3000:
+                    continue
+                pod(m, s, line, side, 1900, glows)
+    for k in range(0, len(glows), 6):
+        m = t.model('fire%d' % (k // 6), light=False)
+        for at, x, z in glows[k:k + 6]:
+            for a in (x, z):
+                m.face([at - a * 620, at + a * 620, at + a * 700 - V(0, 3600, 0), at - a * 700 - V(0, 3600, 0)], s['flameblue'], both=True, glow=True)
+
+    # ---- the sea ----
+    pts = np.array([sec.centre for sec in road.sections])
+    mid = (pts.min(0) + pts.max(0)) / 2
+
+    def far(p):
+        return np.clip((math.hypot(p[0] - mid[0], p[2] - mid[2]) - 90 * K) / (110 * K), 0, 1)
+    cell, size = 24 * K, 11
+    haze = V(1.7, 1.5, 1.45)
+    for gi in range(-size, size, 2):
+        for gj in range(-size, size, 2):
+            m = t.model('sea%d.%d' % (gi, gj), light=False)
+            for i in range(gi, gi + 2):
+                for j in range(gj, gj + 2):
+                    x, z = mid[0] + i * cell, mid[2] + j * cell
+                    q = [V(x, SEA, z + cell), V(x + cell, SEA, z + cell), V(x + cell, SEA, z), V(x, SEA, z)]
+                    if min(far(p) for p in q) >= 1:
+                        continue
+                    cs = np.array([V(.95, .95, 1.0) * (1 - far(p)) + haze * far(p) for p in q])
+                    m.tiled(q, s['sea'], cell, cell, 12 * K if min(far(p) for p in q) < .5 else None, cs)
+
+    # ---- the assembly bay by the start: high bays, a rocket half out of one, stands, masts ----
+    f = lambda p, side, up=0: place.frame(road, p, side, up)
+    head = place.heading(road, 0)
+
+    def barge(name, x, z, w, d, h=1500, heading=0.0):
+        m = t.model(name)
+        m.move((x, SEA - 300, z), heading)
+        m.box(-w, w, 0, h, -d, d, s['hull'], tile=3000, top=s['white'], sides='lrfbt', colour=.9)
+        for sx in (-1, 1):
+            m.box(sx * w - 60, sx * w + 60, h, h + 300, -d, d, s['hazard'], tile=(1500, 300), sides='lrt')
+        return m, V(x, SEA - 300 + h, z)
+    m, deck = barge('bay', 16 * K, 2 * K, 6.5 * K, 15 * K, 3600)
+    for k, (z, h) in enumerate(((-10, 13), (-1.5, 16), (7.5, 11))):
+        b = t.model('bay%d' % k)
+        b.move(deck + V(1500, 0, z * K))
+        b.box(-3800, 3800, 0, h * K, -3900, 3900, s['block'], tile=2600, top=s['hull'], sides='lrfbt')
+        # its doors: an opening to the road, lit, with a hull inside
+        b.face([(-3820, h * 800, 2300), (-3820, h * 800, -2300), (-3820, 0, -2300), (-3820, 0, 2300)], None, None, (.16, .12, .12), lit=False)
+        b.box(-3990, -3810, h * 800, h * 880, -2500, 2500, s['hazard'], tile=(1250, 800), sides='lfbtu')
+        rocket(b, s, deck + V(-1500 - (k == 1) * 2600, 0, z * K), 950, k == 2, k != 2, 90)
+        b.move(deck + V(1500, h * K, z * K))
+        b.face([(-3830, -300, 3000), (-3830, -300, -3000), (-3830, -1700, -3000), (-3830, -1700, 3000)], s[('board1', 'board2', 'board4')[k]], lit=False, colour=1.2)
+    # the stand on the left of the start
+    m = t.model('stand')
+    for k in range(5):
+        at, x, y, z = f(.05 + .0 * k, -5200, 0)
+        m.frame(at + z * (k * 3200 - 9000), x, y, z)
+        for j in range(4):
+            y0 = 400 + j * 750
+            m.face([(-1100 * (j + 1), y0 + 750, -1500), (-1100 * (j + 1), y0 + 750, 1500), (-1100 * j, y0, 1500), (-1100 * j, y0, -1500)], s['crowd'], colour=1.25)
+        m.box(-4600, -4400, -4200, 5200, -1500, 1500, s['hull'], tile=3000, sides='lrfb')
+        m.face([(-4500, 5300, 1500), (400, 4500, 1500), (400, 4500, -1500), (-4500, 5300, -1500)], s['white'], both=True)
+        m.box(-4400, 0, -900, 380, -1500, 1500, s['hull'], tile=2000, sides='lrfbu')
+        m.face([(300, 4900, 1500), (300, 4900, -1500), (300, 4200, -1500), (300, 4200, 1500)][::-1], s[('board4', 'board1', 'board3', 'board2', 'board1')[k]], lit=False, colour=1.2, both=True)
+    # gantries over the road
+    for n, (p, board) in enumerate(((.02, 'board1'), (2.55, 'board3'), (10.62, 'board2'), (15.55, 'board4'), (18.1, 'board3'))):
+        m = t.model('gantry%d' % n)
+        at, x, y, z = f(p, 0)
+        half = np.linalg.norm(road.line_at(road.s(p)).right - road.line_at(road.s(p)).left) / 2 + 700
+        m.frame(at, x, y, z)
+        for sx in (-1, 1):
+            m.box(sx * half - 200, sx * half + 200, -900, 4300, -260, 260, s['steel'], sides='lrfb')
+        for k in range(4):
+            x0, x1 = -half + half * k / 2, -half + half * (k + 1) / 2
+            m.face([(x0, 4600, 200), (x1, 4600, 200), (x1, 3300, 200), (x0, 3300, 200)], s['trussred'], both=True)
+        m.face([(-half * .8, 4500, -220), (half * .8, 4500, -220), (half * .8, 3300, -220), (-half * .8, 3300, -220)], s[board], lit=False, colour=1.25)
+        m.face([(half * .8, 4500, 260), (-half * .8, 4500, 260), (-half * .8, 3300, 260), (half * .8, 3300, 260)], s['hull'])
+        m.box(-half, half, 4600, 4800, -260, 260, s['hazard'], tile=(1000, 400), sides='fbtu')
+
+    # ---- the launch tower, inside the hairpin ----
+    a, b = road.point(road.s(8.0)), road.point(road.s(9.35))
+    before, after = road.point(road.s(7.3)), road.point(road.s(9.7))
+    pad = (road.point(road.s(8.0), 9200) + road.point(road.s(7.55), 9000)) / 2
+    m, deck = barge('pad', pad[0], pad[2], 6200, 6200, 5200, 20)
+    look = math.degrees(math.atan2(before[0] - pad[0], before[2] - pad[2]))
+    base = deck + V(-1700, 0, -2300)
+    stand = base + V(*[math.sin(math.radians(20)) * 5200, 0, math.cos(math.radians(20)) * 5200])
+    m = t.model('tower')
+    tower(m, s, base, 20)
+    m = t.model('arms')
+    arms(m, s, base, 20, 15200)
+    m = t.model('stack')
+    m.move(stand)
+    m.lathe([(1500, 0), (1250, 1600)], 8, s['hazard'], 1.0, around=4)
+    rocket(m, s, stand + V(0, 1600, 0), 1000, True, True, 200)
+    for k, (x, z) in enumerate(((4300, 4300), (-4600, 4400), (4600, -4200))):
+        m = t.model('mast%d' % k)
+        flood(m, s, deck + V(x, 0, z), math.degrees(math.atan2(stand[0] - deck[0] - x, stand[2] - deck[2] - z)), 7600)
+
+    # ---- the tank farm down the slalom ----
+    n = 0
+    for p, side in ((10.4, 1), (11.1, 1), (11.5, -1), (12.05, -1), (13.4, 1), (13.8, -1)):
+        at, x, y, z = f(p, side * 9400)
+        c = place.Clear(road)
+        if c.edge(at[0], at[2]) < 5200:
+            at, x, y, z = f(p, side * 12500)
+        if c.edge(at[0], at[2]) < 4500:
+            continue
+        m, deck = barge('farm%d' % n, at[0], at[2], 4200, 4200, 2200, place.heading(road, p))
+        m = t.model('tanks%d' % n)
+        for k, (dx, dz) in enumerate(((-1900, -1900), (1900, -1700), (-1800, 1900), (1900, 1900))):
+            tank(m, s, deck + V(dx, 0, dz), 1300, (5200, 3400, 4200, 6400)[(k + n) % 4], ('white', 'steel')[(k + n) % 2])
+        m.move(deck)
+        strut(m, (-1900, 900, -1900), (1900, 900, 1900), 260, s['trussred'], 1, 900)
+        n += 1
+
+    # ---- the booster lying across the road: its skin, its fins and its engines' end ----
+    skin = []
+    for i in range(inside[0], inside[1] + 1, 2):
+        skin.append(road.sections[i].back)
+    skin.append(road.sections[inside[1]].front)
+    mids = [l.mid + l.up * 1350 for l in skin]
+    m = t.model('booster')
+    m.tube(mids, 3750, 14, s['steel'], None, 1.0, around=4)
+    for end, turn in ((0, -1), (-1, 1)):
+        l = skin[end]
+        ahead = unit(np.cross(l.out, l.up)) * turn
+        ring = lambda r, k, out=0: mids[end] + (l.out * math.sin(2 * math.pi * k / 14) + l.up * math.cos(2 * math.pi * k / 14)) * r + ahead * out
+        for k in range(14):
+            quad = [ring(3950, k, 260), ring(3950, k + 1, 260), ring(3950, k + 1, -500), ring(3950, k, -500)]
+            m.face(quad, s['hazard'], both=True)
+            quad = [ring(3950, k, 260), ring(3950, k + 1, 260), ring(3000, k + 1, 260), ring(3000, k, 260)]
+            m.face(quad, s['hull'], both=True, colour=.8)
+        for k in (2, 5, 9, 12):
+            d = unit(ring(1, k) - mids[end])
+            w = unit(np.cross(ahead, d)) * 1500
+            at = mids[end] + d * 3900 - ahead * 1800
+            m.face([at + d * 3000 + w, at + d * 3000 - w, at - w, at + w], s['fin'], both=True)
+
+    # ---- far away: another tower at sea whose rocket goes up, a booster coming down, ships ----
+    away = V(mid[0] + 128 * K, SEA, mid[2] - 40 * K)
+    m, deck = barge('farpad', away[0], away[2], 9000, 9000, 6000)
+    m = t.model('fartower')
+    tower(m, s, deck + V(-5200, 0, 0), 90, 26000, 2300)
+    m = t.model('launch', pivot=deck + V(1500, 1500, 0))
+    rocket(m, s, deck + V(1500, 1500, 0), 1500, True, True, 200)
+    fire = t.model('launchfire', light=False, pivot=deck + V(1500, 1500, 0))
+    fire.move(deck + V(1500, 1500, 0))
+    for a in ((1, 0, 0), (0, 0, 1)):
+        a = V(*a)
+        fire.face([a * -2300, a * 2300, a * 3400 - V(0, 15000, 0), a * -3400 - V(0, 15000, 0)], s['flame'], both=True, glow=True, colour=1.6)
+        fire.face([a * -6500 + V(0, 5200, 0), a * 6500 + V(0, 5200, 0), a * 6500 - V(0, 7800, 0), a * -6500 - V(0, 7800, 0)], s['halo'], both=True, glow=True, colour=1.2)
+    top = deck + V(1500, 1500, 0)
+    path = [(0, 0), (150, 0), (210, 1500), (270, 6500), (330, 15500), (400, 32000), (480, 60000), (560, 98000), (640, 150000)]
+    lean = lambda y: V(y * .10, y, -y * .22) + top
+    t.motion.keys(m, [(a, lean(y), (0, 0, -y / 150000 * 14), True) for a, y in path] + [(641, lean(150000), None, False), (1500, lean(150000), None, False), (1501, top, None, True),
+                                                                           (1800, top, None, True)])
+    t.motion.keys(fire, [(0, top, None, False), (149, top, None, False)] + [(a, lean(y), (0, 0, -y / 150000 * 14), True) for a, y in path[1:]] +
+                  [(641, lean(150000), None, False), (1800, top, None, False)])
+
+    # a booster comes back to its ship, by the long jump
+    j = road.point(road.s(16.62), 16000)
+    m, deck = barge('catch', j[0], j[2], 5600, 7600, 1900, 30)
+    m = t.model('lander', pivot=deck)
+    rocket(m, s, deck, 1050, True, False)
+    fire = t.model('landerfire', light=False, pivot=deck)
+    fire.move(deck)
+    for a in ((1, 0, 0), (0, 0, 1)):
+        a = V(*a)
+        fire.face([a * -1000, a * 1000, a * 1500 - V(0, 6500, 0), a * -1500 - V(0, 6500, 0)], s['flame'], both=True, glow=True, colour=1.5)
+    fall = [(0, 90000), (120, 58000), (240, 33000), (360, 15000), (450, 6200), (540, 1500), (600, 0)]
+    t.motion.keys(m, [(a, deck + V(y * .3, y, y * .1), (0, 0, y / 90000 * 20)) for a, y in fall] + [(1500, deck, None, True), (1501, deck, None, False), (1560, deck + V(27000, 90000, 9000), None, False)])
+    t.motion.keys(fire, [(0, deck + V(27000, 90000, 9000), None, False), (240, deck + V(9900, 33000, 3300), (0, 0, 7), True)] +
+                  [(a, deck + V(y * .3, y, y * .1), (0, 0, y / 90000 * 20)) for a, y in fall[3:]] + [(601, deck, None, False), (1560, deck, None, False)])
+
+    # ---- a flock, and lamps on the masts ----
+    for k in range(3):
+        m = t.model('gulls%d' % k, light=False, pivot=(0, 0, 0))
+        rng = np.random.default_rng(k)
+        m.move((0, 0, 0))
+        for _ in range(7):
+            x, y, z = rng.normal(0, 1500), rng.normal(0, 500), rng.normal(0, 1500)
+            m.face([(x - 260, y + 60, z + 160), (x + 260, y + 60, z + 160), (x + 260, y + 60, z - 160), (x - 260, y + 60, z - 160)], s['gull'], both=True)
+        c = road.point(road.s((2.0, 9.0, 17.6)[k]), 5000 - 9000 * (k % 2), 5200)
+        turns = 24
+        t.motion.keys(m, [(i * 45, c + V(math.sin(i / turns * 2 * math.pi) * 14000, 900 * math.sin(i / 4 * math.pi), math.cos(i / turns * 2 * math.pi) * 14000),
+                           (90 + i / turns * 360, 0, 12)) for i in range(turns + 1)])
+    return t

@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "discimage.h"
+#include "newtracks.h"
 #include "original.h"
 #include "platform.h"
 #include "saturn.h"
@@ -87,17 +88,19 @@ static const char *const n64Models[] = {"klies", "qoron", "sokana", "dyroness", 
 static const GateSeconds n64Gates[] = {{{12, 12, 13}}, {{18, 19, 18}}, {{18, 21, 20}}, {{12, 15, 15}},
                                        {{18, 18, 20}}, {{16, 15, 17}}, {{17, 19, 19}}}; /* (raced at Rapier) */
 
-/* The guests the class menu offers: the original's tracks the source has, then Wipeout 64's. */
-enum { FROM_ORIGINAL, FROM_64 };
+/* The guests the class menu offers: the port's own tracks (newtracks.c), the original's the source has, then
+   Wipeout 64's. */
+enum { FROM_ORIGINAL, FROM_64, FROM_NEW };
 typedef struct Guest {
     int from;
-    int track;                  /* an index of originals[], or of wads[] */
+    int track;                  /* an index of originals[], or of wads[], or NewTrackOf's */
     const char *name;
     int shipClass;              /* XL's: 1 Venom, 2 Rapier */
     int startLine;              /* in XL's section numbers */
     int skyY;
 } Guest;
-static Guest guests[ORIGINALS + MAX_WADS];
+#define MAX_NEW 16
+static Guest guests[MAX_NEW + ORIGINALS + MAX_WADS];
 static int guestCount;
 static int chosen = -1;         /* the track raced, an index of guests[], or -1 */
 
@@ -257,23 +260,32 @@ static uint8_t *Wipeout64Models(size_t *size)
     return out ? models : (SDL_free(models), NULL);
 }
 
-/* The menus' guest track models (MODELS_NAME): the original's, then Wipeout 64's. */
+/* The menus' guest track models (MODELS_NAME): the port's own tracks', the original's, then Wipeout 64's. */
 static uint8_t *MenuModels(size_t *size)
 {
-    size_t originalSize = 0, n64Size = 0;
-    uint8_t *original = presentCount ? OriginalModels(&originalSize) : NULL, *n64 = Wipeout64Models(&n64Size), *both;
+    size_t sizes[2] = {0, 0}, total = 0, at = 0;
+    uint8_t *others[2], *all;
+    int i;
 
-    if (!original || !n64) {
-        *size = original ? originalSize : n64Size;
-        return original ? original : n64;
+    others[0] = presentCount ? OriginalModels(&sizes[0]) : NULL;
+    others[1] = Wipeout64Models(&sizes[1]);
+    for (i = 0; i < NewTrackCount(); i++) {
+        total += NewTrackOf(i)->sizes[TRACK_MENU_MODEL];
     }
-    both = SDL_malloc(originalSize + n64Size);
-    memcpy(both, original, originalSize);
-    memcpy(both + originalSize, n64, n64Size);
-    SDL_free(original);
-    SDL_free(n64);
-    *size = originalSize + n64Size;
-    return both;
+    all = SDL_malloc(total + sizes[0] + sizes[1] + 1);
+    for (i = 0; i < NewTrackCount(); i++) {
+        memcpy(all + at, NewTrackOf(i)->parts[TRACK_MENU_MODEL], NewTrackOf(i)->sizes[TRACK_MENU_MODEL]);
+        at += NewTrackOf(i)->sizes[TRACK_MENU_MODEL];
+    }
+    for (i = 0; i < 2; i++) {
+        if (others[i]) {
+            memcpy(all + at, others[i], sizes[i]);
+            at += sizes[i];
+        }
+        SDL_free(others[i]);
+    }
+    *size = at;
+    return at ? all : (SDL_free(all), NULL);
 }
 
 static uint8_t *ReadOriginal(int folderNumber, const char *name, size_t *size)
@@ -418,7 +430,7 @@ const char *PortOriginalSource(void)
 
 static void Wipeout64Guests(void);
 
-/* The guests: the original's tracks the source has, in the original's order, then Wipeout 64's. */
+/* The guests: the port's own, the original's tracks the source has, in the original's order, then Wipeout 64's. */
 static void ListGuests(void)
 {
     int i;
@@ -430,6 +442,11 @@ static void ListGuests(void)
     modelsFile = NULL;
     SDL_free(picturesFile);
     picturesFile = NULL;
+    for (i = 0; i < NewTrackCount() && i < MAX_NEW; i++) {
+        const NewTrack *t = NewTrackOf(i);
+
+        guests[guestCount++] = (Guest){FROM_NEW, i, t->name, t->shipClass, t->startLine, t->skyY};
+    }
     for (i = 0; i < ORIGINALS; i++) {
         if (present[i]) {
             Guest *g = &guests[guestCount++];
@@ -457,6 +474,7 @@ static void OpenSettings(void)
         return;
     }
     tried = 1;
+    ListGuests(); /* (the port's own, with neither copy) */
     path = SDL_getenv("WIPEOUT_ORIGINAL");
     if (!path && !portConfig.hidden) {
         path = portSettings.originalPath;
@@ -479,6 +497,40 @@ int PortOriginalTrackCount(void)
     return guestCount;
 }
 
+/* The port's own tracks: the first of the guests. */
+int PortNewTrackCount(void)
+{
+    OpenSettings();
+    return SDL_min(NewTrackCount(), MAX_NEW);
+}
+
+int PortOriginalTrackIsNew(void)
+{
+    return chosen >= 0 && guests[chosen].from == FROM_NEW;
+}
+
+/* Of the track chosen, one of the port's own: the two sections its pit lane leaves the road from (which: 0, 1), its
+   weather, and how its scenery moves (portnew.c). */
+int PortNewTrackPit(int which)
+{
+    return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->pit[which] : 0;
+}
+
+int PortNewTrackWeather(void)
+{
+    return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->weather : 0;
+}
+
+const char *PortNewTrackText(void)
+{
+    return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->text : "";
+}
+
+const unsigned char *PortNewTrackMotion(void)
+{
+    return PortOriginalTrackIsNew() ? NewTrackOf(guests[chosen].track)->parts[TRACK_MOTION] : NULL;
+}
+
 int PortOriginalFoundCount(void)
 {
     OpenSettings();
@@ -493,7 +545,7 @@ const char *PortOriginalTrackName(int index)
 int PortOriginalHasModels(void)
 {
     OpenSettings();
-    if (!modelsFile && (presentCount || frontEnd)) {
+    if (!modelsFile && guestCount) {
         modelsFile = MenuModels(&modelsSize);
     }
     return modelsFile != NULL;
@@ -520,6 +572,9 @@ const char *PortOriginalTrackModel(int index)
 {
     if (index < 0 || index >= guestCount) {
         return NULL;
+    }
+    if (guests[index].from == FROM_NEW) {
+        return NewTrackOf(guests[index].track)->model;
     }
     if (guests[index].from == FROM_64) {
         return guests[index].track < (int)SDL_arraysize(n64Models) ? n64Models[guests[index].track] : NULL;
@@ -876,6 +931,27 @@ static uint8_t *Relocate(const uint8_t *cmp, size_t length, int *paletteSlot, si
 static int Wipeout64Parts(int index, uint8_t **parts, size_t *sizes);
 int PortPrmShiftTextures(char *file, int length, int shift); /* (game/src/port_widen.c) */
 
+static uint8_t *PackPictures(const uint8_t *in, size_t *size);
+
+/* The parts of one of the port's own tracks, already XL's: its texture sequences only to be packed. */
+static int NewParts(const NewTrack *t, uint8_t **parts, size_t *sizes)
+{
+    static const int from[] = {TRACK_TRV, TRACK_TRF, TRACK_TRS, TRACK_VEW, TRACK_LIBRARY, TRACK_TTF,
+                               TRACK_SCENE_TEXTURES, TRACK_SKY_TEXTURES, TRACK_SCENE, TRACK_SKY};
+    int i;
+
+    for (i = 0; i < (int)SDL_arraysize(from); i++) {
+        if (i == 4 || i == 6 || i == 7) {
+            parts[i] = PackPictures(t->parts[from[i]], &sizes[i]);
+        } else {
+            sizes[i] = t->sizes[from[i]];
+            parts[i] = SDL_malloc(sizes[i] + 1);
+            memcpy(parts[i], t->parts[from[i]], sizes[i]);
+        }
+    }
+    return 1;
+}
+
 static int Build(void)
 {
     static const char *const wadParts[] = {"track.trv", "track.trf", "track.trs", "track.vew", "library.cmp",
@@ -885,14 +961,17 @@ static int Build(void)
     size_t sizes[PARTS] = {0}, total;
     const Guest *guest = &guests[chosen];
     int from64 = guest->from == FROM_64;
-    int folderNumber = from64 ? 0 : originals[guest->track].folder, i, sectionCount, ok = 1;
+    const NewTrack *own = guest->from == FROM_NEW ? NewTrackOf(guest->track) : NULL;
+    int folderNumber = from64 || own ? 0 : originals[guest->track].folder, i, sectionCount, ok = 1;
     uint8_t *wad, *at;
 
     if (builtFor == chosen) {
         return 1;
     }
     FreeFiles();
-    if (from64) {
+    if (own) {
+        ok = NewParts(own, parts, sizes);
+    } else if (from64) {
         ok = Wipeout64Parts(guest->track, parts, sizes);
     } else {
         for (i = 0; i < PARTS; i++) {
@@ -904,7 +983,7 @@ static int Build(void)
         }
     }
     sectionCount = ok ? (int)(sizes[2] / SECTION_BYTES) : 0;
-    if (ok && !NumberSections(parts[2], sectionCount)) {
+    if (ok && !own && !NumberSections(parts[2], sectionCount)) {
         fprintf(stderr, "guest track %s: its sections make no loop\n", guest->name);
         ok = 0;
     }
@@ -912,7 +991,7 @@ static int Build(void)
     if (ok && !parts[3]) {
         parts[3] = MakeViewLists(parts[2], sectionCount, &sizes[3]);
     }
-    if (ok && !from64) {
+    if (ok && !from64 && !own) {
         int paletteSlot = 0;
 
         for (i = 6; i <= 7; i++) {
@@ -931,7 +1010,7 @@ static int Build(void)
     if (ok) {
         /* XL's two bytes after the original's section record (bump, snow): none (Wipeout 64's records are
            XL's) */
-        for (i = 0; i < sectionCount && !from64; i++) {
+        for (i = 0; i < sectionCount && !from64 && !own; i++) {
             parts[2][(size_t)i * SECTION_BYTES + 154] = 0;
             parts[2][(size_t)i * SECTION_BYTES + 155] = 0;
         }
@@ -955,8 +1034,17 @@ static int Build(void)
         }
         files[FILE_WAD] = wad;
         fileSizes[FILE_WAD] = total;
+        if (own) {
+            for (i = FILE_TEX; i < FILES; i++) {
+                int part = i == FILE_TEX ? TRACK_TEX : TRACK_CHECKPOINTS; /* (the same for every class: raced at its own) */
+
+                fileSizes[i] = own->sizes[part];
+                files[i] = SDL_malloc(fileSizes[i]);
+                memcpy(files[i], own->parts[part], fileSizes[i]);
+            }
+        }
         /* track.tex: each face's texture and flags, section by section */
-        {
+        if (!own) {
             uint8_t *tex = SDL_malloc(sizes[1] / FACE_BYTES * 2 + 1);
             size_t n = 0;
 
@@ -984,7 +1072,7 @@ static int Build(void)
             files[FILE_TEX] = tex;
             fileSizes[FILE_TEX] = n;
         }
-        for (i = 0; i < 4; i++) {
+        for (i = 0; i < 4 && !own; i++) {
             files[FILE_CHK0 + i] = MakeCheckpoints(&fileSizes[FILE_CHK0 + i]);
         }
         /* (a .cmp's count of TIMs: its first four bytes, little-endian) */
@@ -1616,6 +1704,28 @@ static uint8_t *Pack(const TimList *list, size_t *size)
     SDL_free(packed);
     SDL_free(all);
     *size = header + packedSize;
+    return out;
+}
+
+/* A texture sequence of the port's own tracks (a count, the sizes, the TIMs) as the game's. */
+static uint8_t *PackPictures(const uint8_t *in, size_t *size)
+{
+    TimList list = {0};
+    uint8_t *out;
+    int count = (int)Le32(in), i;
+    size_t at = 4 + (size_t)count * 4;
+
+    list.count = count;
+    list.tims = SDL_malloc(sizeof(uint8_t *) * (size_t)(count + 1));
+    list.sizes = SDL_malloc(sizeof(size_t) * (size_t)(count + 1));
+    for (i = 0; i < count; i++) {
+        list.tims[i] = (uint8_t *)in + at; /* (only read) */
+        list.sizes[i] = Le32(in + 4 + i * 4);
+        at += list.sizes[i];
+    }
+    out = Pack(&list, size);
+    SDL_free(list.tims);
+    SDL_free(list.sizes);
     return out;
 }
 

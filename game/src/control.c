@@ -361,6 +361,9 @@ void UpdatePlayerShip(ShipData *ships, Object **shapes, int shipNo, WeaponData *
     }
     destroyed = 0;
     ship = &ships[shipNo];
+    if (shipNo == ownShip) {
+        control = PortBotControl(ship, control); /* Port: the track tests' player (portbot.c) */
+    }
     if (shipTargetIndex[shipNo] != -1) {
         ShipTrkReaction(ship, shapes);
         return;

@@ -519,7 +519,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                     }
                 }
                 /* rain and lightning on tracks 2 and 7 (and with the rain cheat), snow on track 8 */
-                if(gameData->actTrackNum==2 || gameData->actTrackNum==7 || cheatRain) {
+                if(gameData->actTrackNum==2 || gameData->actTrackNum==7 || cheatRain || PortNewTrackWeather()==1) { /* Port: ... and one of its own (portnew.c) */
                     AddRain(particleSlots,1,(VECTOR *)cameraPtr->camPos->relative.t); /* Port: the camera position is the first three ints of the skeleton's relative translation */
                     advance=locals.rainTimer+1;locals.rainTimer=advance&255;
                     if(!undercover && !(newRand()&3) && locals.rainTimer<32 && !(advance&3)) {
@@ -532,13 +532,13 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                     if(locals.rainTimer==advance) PlayNote(35,380,15,15,128);
                     if(advance<locals.rainTimer && locals.rainTimer<64 && !(newRand()&3) && !(locals.rainTimer&3)) PlayNote(35,(short)(412-locals.rainTimer),15,15,320-locals.rainTimer);
                 }
-                if(gameData->actTrackNum==8) AddSnow(particleSlots,20,(VECTOR *)cameraPtr->camPos->relative.t);
+                if(gameData->actTrackNum==8 || PortNewTrackWeather()==2) AddSnow(particleSlots,20,(VECTOR *)cameraPtr->camPos->relative.t);
             } else {
                 if(locals.updateTrails) UpdateShipTrails(shipIndex,attractDelayFrames);
                 locals.updateTrails=0;
             }
             resetMiscFx();DrawShipTrails(cameraPtr);
-            if(!linkDropped && PortOriginalTrackIs64()) PortOriginalSceneUpdate(pauseState.selection!=-1); /* Port: the N64 scenery and texture animation */
+            if(!linkDropped && (PortOriginalTrackIs64() || PortOriginalTrackIsNew())) PortOriginalSceneUpdate(pauseState.selection!=-1); /* Port: the N64 scenery and texture animation */
             if(!linkDropped && PortOriginalLooks()) PortOriginalSceneUpdate(pauseState.selection!=-1); /* Port: ... its own scenery, not XL's droids */
             else if(!linkDropped) {
                 UpdateStartDroid(startDroidObjects,shipIndex,(DroidData *)CHECKPOINTS,startTextureBase,gameData,pauseState.selection);

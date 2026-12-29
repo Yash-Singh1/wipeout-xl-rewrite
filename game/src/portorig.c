@@ -1,4 +1,4 @@
-/* Port: the original Wipeout's tracks and Wipeout 64's, raced as guests in Talon's Reach's slot (see
+/* Port: the original Wipeout's tracks, Wipeout 64's and the port's own (portnew.c), raced as guests in Talon's Reach's slot (see
    platform/original.c).
 
    The RACING CLASS menu has a fifth line, WIPEOUT, when the player's copy of the original or of Wipeout 64
@@ -15,6 +15,7 @@
 #include "ttf.h"
 #include "portfar.h"
 #include "portorig.h"
+#include "portnew.h"
 #include <math.h>
 
 extern s32       raceType;
@@ -27,10 +28,29 @@ extern Texture  *textureTable[];
 
 #define HOST_TRACK  0 /* trackNum: Talon's Reach */
 #define HOST_FOLDER 1 /* actTrackNum: its folder, track01 */
-#define WIPEOUT_OPTION 4
+#define WIPEOUT_OPTION 4 /* the originals' and Wipeout 64's */
+#define CONCEPT_OPTION 5 /* the port's own (portnew.c) */
+
+extern short     pitLaneSection1[], pitLaneSection2[];
+
+/* A line's tracks: its first guest and how many. */
+static int LineFirst(int option)
+{
+    return option == WIPEOUT_OPTION ? PortNewTrackCount() : 0;
+}
+
+static int LineCount(int option)
+{
+    return option == WIPEOUT_OPTION ? PortOriginalTrackCount() - PortNewTrackCount() : PortNewTrackCount();
+}
+
+static int LineOffered(int option)
+{
+    return LineCount(option) > 0 && (raceType == 0 || raceType == 1);
+}
 
 static int   saved;
-static short savedStartLine, savedPick;
+static short savedStartLine, savedPick, savedPit[2];
 static int   savedSky;
 
 /* Chooses an original track (index in PortOriginalTrack's list) or none (-1) for the next race. */
@@ -42,15 +62,31 @@ void PortOriginalChoose(int index)
             savedStartLine = startLinePos[HOST_FOLDER];
             savedSky = skyPos[HOST_TRACK];
             savedPick = droidPickTable.value[HOST_TRACK];
+            savedPit[0] = pitLaneSection1[HOST_TRACK];
+            savedPit[1] = pitLaneSection2[HOST_TRACK];
             saved = 1;
         }
         startLinePos[HOST_FOLDER] = (short)PortOriginalStartLine();
         skyPos[HOST_TRACK] = PortOriginalSkyY();
         droidPickTable.value[HOST_TRACK] = (short)PortOriginalStartLine();
+        pitLaneSection1[HOST_TRACK] = savedPit[0];
+        pitLaneSection2[HOST_TRACK] = savedPit[1];
+        if (PortOriginalTrackIsNew()) {
+            /* its pit lane: the two sections of the road it leaves from, and the droid's arrow before them */
+            int pit = PortNewTrackPit(0);
+
+            pitLaneSection1[HOST_TRACK] = (short)(pit ? pit : -1);
+            pitLaneSection2[HOST_TRACK] = (short)(pit ? PortNewTrackPit(1) : -1);
+            if (pit) {
+                droidPickTable.value[HOST_TRACK] = (short)(pit - 2);
+            }
+        }
     } else if (saved) {
         startLinePos[HOST_FOLDER] = savedStartLine;
         skyPos[HOST_TRACK] = savedSky;
         droidPickTable.value[HOST_TRACK] = savedPick;
+        pitLaneSection1[HOST_TRACK] = savedPit[0];
+        pitLaneSection2[HOST_TRACK] = savedPit[1];
         saved = 0;
     }
 }
@@ -64,22 +100,19 @@ void PortOriginalRaceBegins(void)
     }
 }
 
-/* Whether the class menu offers the original's tracks: there are some, in an arcade race or a time trial. */
-int PortOriginalOffered(void)
-{
-    return PortOriginalTrackCount() > 0 && (raceType == 0 || raceType == 1);
-}
-
 /* The class menu's line moved up (step -1) or down (+1) from current over the lines shown: the classes
-   (the fourth only when unlocked) and WIPEOUT. */
+   (the fourth only when unlocked), CONCEPT (the port's own tracks) and WIPEOUT. */
 int PortClassMove(int current, int step, int classCount)
 {
-    int lines[5], count = 0, i, at = 0;
+    int lines[6], count = 0, i, at = 0;
 
     for (i = 0; i < classCount; i++) {
         lines[count++] = i;
     }
-    if (PortOriginalOffered()) {
+    if (LineOffered(CONCEPT_OPTION)) {
+        lines[count++] = CONCEPT_OPTION;
+    }
+    if (LineOffered(WIPEOUT_OPTION)) {
         lines[count++] = WIPEOUT_OPTION;
     }
     for (i = 0; i < count; i++) {
@@ -97,22 +130,40 @@ int PortClassMove(int current, int step, int classCount)
     return lines[at];
 }
 
-/* The class menu on the WIPEOUT line: how many tracks LEFT and RIGHT go through, and (draw) the track
-   chosen, its name and class. Returns 1 when that line is the current one (the menu shows the guest
+/* The row of a line of the class menu: CONCEPT and WIPEOUT below the classes shown. */
+int PortClassRow(int option)
+{
+    int row = menu[2].options[3].enabled ? 4 : 3;
+
+    return option < WIPEOUT_OPTION ? option : option == CONCEPT_OPTION ? row : row + LineOffered(CONCEPT_OPTION);
+}
+
+/* The guest the class menu's line and track stand for. */
+int PortOriginalGuestOf(const MenuSelection *selection)
+{
+    return LineFirst(selection->current) + selection->trackSelection;
+}
+
+/* The class menu on the CONCEPT and WIPEOUT lines: how many tracks LEFT and RIGHT go through, and (draw) the track
+   chosen, its name and class. Returns 1 when one of them is the current line (the menu shows the guest
    instead of an XL track). */
 int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
 {
+    static const char *const classes[] = {"VECTOR", "VENOM", "RAPIER", "PHANTOM"};
     char text[40];
+    int option;
 
-    menu[2].options[WIPEOUT_OPTION].enabled = (short)PortOriginalOffered();
-    if (selection->current != WIPEOUT_OPTION || !PortOriginalOffered()) {
-        if (selection->current == WIPEOUT_OPTION) {
+    for (option = WIPEOUT_OPTION; option <= CONCEPT_OPTION; option++) {
+        menu[2].options[option].enabled = (short)LineOffered(option);
+        if (selection->current == option && !LineOffered(option)) {
             selection->current = 0; /* (no longer offered) */
         }
+    }
+    if (selection->current < WIPEOUT_OPTION) {
         PortOriginalChoose(-1);
         return 0;
     }
-    *trackCount = (short)PortOriginalTrackCount();
+    *trackCount = (short)LineCount(selection->current);
     if (selection->trackSelection >= *trackCount) {
         selection->trackSelection = *trackCount - 1;
     }
@@ -122,22 +173,26 @@ int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
     if (!draw) {
         return 1;
     }
-    PortOriginalChoose(selection->trackSelection);
+    PortOriginalChoose(PortOriginalGuestOf(selection));
     selection->trackNum = HOST_TRACK;
     selection->actTrackNum = HOST_FOLDER;
-    selection->shipClass = (char)PortOriginalTrackClass(selection->trackSelection);
-    PrintCX((u_char *)"ORIGINAL", 68, 186);
-    sprintf(text, "FROM %s", PortOriginalTrackGame(selection->trackSelection));
-    Print((u_char *)text, 120, 182, 8);
-    sprintf(text, "%s CLASS  TRACK %d OF %d", selection->shipClass == 2 ? "RAPIER" : "VENOM",
-            selection->trackSelection + 1, *trackCount);
+    selection->shipClass = (char)PortOriginalTrackClass(PortOriginalGuestOf(selection));
+    if (selection->current == CONCEPT_OPTION) {
+        PrintCX((u_char *)"CONCEPT", 68, 186);
+        Print((u_char *)PortNewTrackText(), 120, 182, 8);
+    } else {
+        PrintCX((u_char *)"ORIGINAL", 68, 186);
+        sprintf(text, "FROM %s", PortOriginalTrackGame(PortOriginalGuestOf(selection)));
+        Print((u_char *)text, 120, 182, 8);
+    }
+    sprintf(text, "%s CLASS  TRACK %d OF %d", classes[selection->shipClass & 3], selection->trackSelection + 1, *trackCount);
     Print((u_char *)text, 120, 189, 8);
     return 1;
 }
 
 /* The guests' track menu models (the original's common/track.prm and Wipeout 64's, served as origtrk.prm:
    platform/original.c), loaded with the menus' own models when the player's copies are in use. */
-#define GUEST_MODELS 32 /* (LoadModel fills as many as the file has: the original's and Wipeout 64's seven) */
+#define GUEST_MODELS 48 /* (LoadModel fills as many as the file has: the original's and Wipeout 64's seven) */
 static Object *originalModels[GUEST_MODELS];
 static int originalModelCount;
 void LoadModel(Object **modelShapes, char *fileName);
@@ -210,9 +265,11 @@ Object *PortOriginalModel(int index)
 /* Back in the class menu after a race on an original track: its line and track again. */
 void PortOriginalMenuRestore(MenuSelection *selection)
 {
-    if (PortOriginalTrack() >= 0 && PortOriginalOffered()) {
-        selection->current = WIPEOUT_OPTION;
-        selection->trackSelection = (short)PortOriginalTrack();
+    int option = PortOriginalTrackIsNew() ? CONCEPT_OPTION : WIPEOUT_OPTION;
+
+    if (PortOriginalTrack() >= 0 && LineOffered(option)) {
+        selection->current = (short)option;
+        selection->trackSelection = (short)(PortOriginalTrack() - LineFirst(option));
     }
 }
 
@@ -421,7 +478,7 @@ static int boardHeights[8], boardTops[8], boardBottoms[8], boardScales[8], board
 
 int PortOriginalLooks(void)
 {
-    return PortOriginalTrack() >= 0 && !PortOriginalTrackIs64();
+    return PortOriginalTrack() >= 0 && !PortOriginalTrackIs64() && !PortOriginalTrackIsNew();
 }
 
 int PortOriginalEightShips(void)
@@ -467,6 +524,7 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
 {
     int looks = PortOriginalLooks();
 
+    PortNewSceneInit(prm, prmCount);
     guestScene = prmCount ? prm[0] : NULL;
     boardCount = 0;
     InitStartBoom(prm, looks ? prmCount : 0);
@@ -527,7 +585,9 @@ void PortOriginalSceneUpdate(int paused)
         int previous = sceneryFrame * 30 / (portPal ? 25 : 30), tick;
         sceneryFrame++;
         for (tick = previous + 1; tick <= sceneryFrame * 30 / (portPal ? 25 : 30); tick++) {
-            if (PortOriginalTrackIs64()) {
+            if (PortOriginalTrackIsNew()) {
+                PortNewSceneUpdate(tick);
+            } else if (PortOriginalTrackIs64()) {
                 MoveGuestScenery(tick);
                 PortOriginalAnimate(tick);
             } else if (PortOriginalLooks()) {

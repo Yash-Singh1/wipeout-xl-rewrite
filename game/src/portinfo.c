@@ -52,7 +52,7 @@ int PortGameInfo(char *out, int size)
         n += snprintf(out + n, (size_t)(size - n),
                       "  \"track\": \"%s\",\n  \"track number\": %d,\n  \"from\": \"%s\",\n  \"class\": \"%s\",\n",
                       name ? name : "?", gameData->actTrackNum,
-                      guest < 0 ? "Wipeout XL" : PortOriginalTrackIs64() ? "Wipeout 64" : "Wipeout",
+                      guest < 0 ? "Wipeout XL" : PortOriginalTrackIsNew() ? "the port" : PortOriginalTrackIs64() ? "Wipeout 64" : "Wipeout",
                       gameData->shipClass >= 0 && gameData->shipClass < 4 ? classes[gameData->shipClass] : "?");
     }
     if (racing && shipIndex && ownShip >= 0 && ownShip < 15 && track && n < size) {

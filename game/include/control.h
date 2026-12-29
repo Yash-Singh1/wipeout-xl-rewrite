@@ -41,4 +41,8 @@ typedef struct CheckCell {
     char  done;
 } CheckCell;
 
+/* Port: the track tests' player (portbot.c): the pad it holds this frame; the real one unless WIPEOUT_BOT is set */
+struct ShipData;
+ControlInput *PortBotControl(struct ShipData *ship, ControlInput *pad);
+
 #endif

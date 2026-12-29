@@ -157,6 +157,15 @@ set(PLATFORM_SOURCES ${PLATFORM_TOP_SOURCES} ${PLATFORM_PSX_SOURCES} ${DEBUG_UI_
 # domain).
 file(GLOB LZMA_SOURCES ${CMAKE_SOURCE_DIR}/platform/third_party/lzma/*.c)
 add_library(lzma7z STATIC ${LZMA_SOURCES})
+# The port's own tracks (assets/tracks, made by tools/tracks), in the program.
+file(GLOB TRACK_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/tracks/*.trk)
+set(TRACK_DATA ${CMAKE_BINARY_DIR}/generated/trackdata.c)
+add_custom_command(OUTPUT ${TRACK_DATA}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+    COMMAND ${CMAKE_COMMAND} -DOUT=${TRACK_DATA} -DDIR=${CMAKE_SOURCE_DIR}/assets/tracks -P ${CMAKE_SOURCE_DIR}/cmake/embed_tracks.cmake
+    DEPENDS ${TRACK_FILES} cmake/embed_tracks.cmake VERBATIM)
+add_library(trackdata STATIC ${TRACK_DATA})
+target_include_directories(trackdata PRIVATE ${CMAKE_SOURCE_DIR}/platform)
 # The other archives (zip, rar, tar, gzip, bzip2, xz, zstd): libarchive (BSD), the system's when CMake finds it
 # (Homebrew's is keg-only: looked for there too), otherwise (or with WIPEOUT_BUILD_LIBARCHIVE=ON) downloaded and
 # built into the program with the compression libraries the system has. The web has no archives.
@@ -236,7 +245,7 @@ function(port_platform_target name)
     set_source_files_properties(${DEBUG_UI_SOURCES} PROPERTIES COMPILE_OPTIONS "-std=c++17")
     target_compile_options(${name} PRIVATE -fsigned-char -fno-strict-aliasing)
     target_compile_definitions(${name} PRIVATE "PORT_VERSION=\"${PORT_VERSION}\"")
-    target_link_libraries(${name} PRIVATE game psxio lzma7z m)
+    target_link_libraries(${name} PRIVATE game psxio lzma7z trackdata m)
     if(GAME_DATA_SOURCES)
         target_link_libraries(${name} PRIVATE gamedata)
     endif()

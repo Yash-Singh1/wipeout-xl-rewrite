@@ -359,10 +359,11 @@ static char *DrawTexturedQuad(DrawKind kind, char *out, u_long *ordering, int fi
     return out + sizeof(POLY_FT4);
 }
 
-/* The original Wipeout's sky renderer emits GT3/GT4 packets, unlike XL's flat sky. */
+/* The original Wipeout's sky renderer emits GT3/GT4 packets, unlike XL's flat sky; the port's own tracks have their
+   light in their scenery's corners. */
 static int GouraudColours(DrawKind kind)
 {
-    return kind == DRAW_LIT || (kind == DRAW_FIXED && PortOriginalLooks());
+    return kind == DRAW_LIT || (kind == DRAW_FIXED && PortOriginalLooks()) || PortOriginalTrackIsNew();
 }
 
 static char *DrawGouraudTexturedTriangle(DrawKind kind, char *out, u_long *ordering, int fixedSlot, const GT3 *prim)

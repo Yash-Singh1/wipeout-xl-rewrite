@@ -4452,9 +4452,9 @@ afterTrackDescription:
     if (original) {
         /* Port: a guest's track: its picture or its model from its own game's track menu, its name; no medals (its
            races keep no records) */
-        Object *model = PortOriginalModel(selection->trackSelection);
+        Object *model = PortOriginalModel(PortOriginalGuestOf(selection));
 
-        if (PortOriginalDrawPicture(selection->trackSelection, 146, 99)) {
+        if (PortOriginalDrawPicture(PortOriginalGuestOf(selection), 146, 99)) {
         } else if (model) {
             PortTwoSided(1);
             PortExactDepth(1);
@@ -4739,7 +4739,7 @@ void ShowMenu(ConfigData *gameData, MenuBars *polys, MenuSelection *selection)
             } else if(menu[currMenu].options[i].enabled) {
                 if(currMenu==MENU_RACING_CLASS) {
                     MenuOption *options=menu[MENU_RACING_CLASS].options;
-                    int row=(i==4 && !options[3].enabled)?3:i; /* Port: WIPEOUT in the fourth class's row when that is locked */
+                    int row=PortClassRow(i); /* Port: the guests' lines below the classes shown (portorig.c) */
                     if(i==selection->current) CentreText2(options[i].text[j].text,68,menu[MENU_RACING_CLASS].options[0].y+row*10,8,0);
                     else CentreText2(options[i].text[j].text,68,menu[MENU_RACING_CLASS].options[0].y+row*10,8,1);
                 } else if(currMenu==MENU_OPTIONS) {
@@ -5134,12 +5134,24 @@ void InitMenus(void)
     menu[MENU_RACING_CLASS].options[4].selection = 0;
     menu[MENU_RACING_CLASS].options[4].enabled = 0;
     menu[MENU_RACING_CLASS].options[4].flags = 0;
+    /* Port: the port's own tracks (portnew.c) */
+    __builtin_memcpy(menu[MENU_RACING_CLASS].options[5].text[0].text, "CONCEPT", 8);
+    menu[MENU_RACING_CLASS].options[5].text[0].size = 8;
+    menu[MENU_RACING_CLASS].options[5].text[0].colour = 1;
+    menu[MENU_RACING_CLASS].options[5].x = menu[MENU_RACING_CLASS].options[3].x;
+    menu[MENU_RACING_CLASS].options[5].y = 64;
+    menu[MENU_RACING_CLASS].options[5].numText = 1;
+    menu[MENU_RACING_CLASS].options[5].font = 9;
+    menu[MENU_RACING_CLASS].options[5].nextMenu = MENU_MAIN;
+    menu[MENU_RACING_CLASS].options[5].selection = 0;
+    menu[MENU_RACING_CLASS].options[5].enabled = 0;
+    menu[MENU_RACING_CLASS].options[5].flags = 0;
     __builtin_memcpy(menu[MENU_RACING_CLASS].title.text, &msgRacingClass, 13);
     menu[MENU_RACING_CLASS].title.size = 40;
     menu[MENU_RACING_CLASS].title.colour = 50;
     menu[MENU_RACING_CLASS].id = 0;
     menu[MENU_RACING_CLASS].flags = 0;
-    menu[MENU_RACING_CLASS].numOptions = 5; /* Port: and WIPEOUT */
+    menu[MENU_RACING_CLASS].numOptions = 6; /* Port: and WIPEOUT, CONCEPT */
     menu[MENU_RACING_CLASS].prevMenu = MENU_MAIN;
     menu[MENU_RACING_CLASS].selection = 0;
     menu[MENU_RACING_CLASS].mode = 0;
