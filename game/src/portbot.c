@@ -22,6 +22,9 @@ static int   delay = 5;      /* frames from seeing to steering */
 static int   takesForks;     /* takes the second ways */
 static float brakeAt = 190.0f; /* the angle past which it holds an airbrake */
 static float easeAt = 640.0f; /* and lets the thrust go */
+static int   branch = -1;    /* first section of one requested branch, or -1 for all */
+static int   reviewLine;
+static int   stripStart = -1, stripEnd = -1;
 static FILE *record;
 
 static void Begin(void)
@@ -33,6 +36,13 @@ static void Begin(void)
         return;
     }
     sscanf(value, "%f,%d,%d,%f,%f", &skill, &delay, &takesForks, &brakeAt, &easeAt);
+    if (getenv("WIPEOUT_BOT_BRANCH")) {
+        reviewLine = 1;
+        branch = atoi(getenv("WIPEOUT_BOT_BRANCH"));
+    }
+    if (getenv("WIPEOUT_BOT_STRIP")) {
+        sscanf(getenv("WIPEOUT_BOT_STRIP"), "%d,%d", &stripStart, &stripEnd);
+    }
     if (delay < 0) delay = 0;
     if (delay >= DELAY_MAX) delay = DELAY_MAX - 1;
     record = path && *path ? fopen(path, "w") : NULL;
@@ -44,10 +54,28 @@ static TrackSection *After(TrackSection *section)
     /* Both ends carry a junction pointer. Taking it on the merge sends
        the look-ahead back down the branch the pilot just left. */
     if (takesForks && section->junction.ptr != (TrackSection *)-1 &&
-        (section->junction.ptr->flags & TRACK_JUNCTION_START)) {
+        (section->junction.ptr->flags & TRACK_JUNCTION_START) &&
+        (branch < 0 || section->junction.ptr->secNo == branch)) {
         return section->junction.ptr;
     }
     return section->nextSection.ptr;
+}
+
+/* Line up on the correct side before the opening. The kit puts the
+   auxiliary lane to the left. This changes only the pad's aiming point. */
+static float AimOffset(TrackSection *section)
+{
+    int i;
+
+    if (section->secNo >= stripStart && section->secNo <= stripEnd) return -950.0f;
+    for (i = 0; i < 5; i++) {
+        TrackSection *way = section->junction.ptr;
+        if (way != (TrackSection *)-1 && (way->flags & TRACK_JUNCTION_START)) {
+            return way->secNo == branch ? -1000.0f : 1000.0f;
+        }
+        section = section->nextSection.ptr;
+    }
+    return 0.0f;
 }
 
 /* The pad for this frame. */
@@ -92,6 +120,11 @@ ControlInput *PortBotControl(ShipData *ship, ControlInput *pad)
         section = next;
     }
     part = left / piece;
+    if (reviewLine) {
+        float offset = AimOffset(section);
+        x -= offset * dz / piece;
+        z += offset * dx / piece;
+    }
     dx = section->centre.vx + dx * part - x;
     dz = section->centre.vz + dz * part - z;
     noseX = (float)ship->unitVecNose.vx;

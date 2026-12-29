@@ -2100,6 +2100,15 @@ static void Console(void)
                 TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", PortSettingsProblem());
             }
             ImGui::Separator();
+            if (*PortTracksFolder()) {
+                ImGui::TextUnformatted("Concept tracks");
+                ImGui::TextWrapped("%s", PortTracksFolder());
+                if (ImGui::Button("Show tracks folder") && SDL_CreateDirectory(PortTracksFolder())) {
+                    OpenFolder(PortTracksFolder());
+                }
+                DisabledWrapped("Add trusted .trk files here and restart the game to race them.");
+                ImGui::Separator();
+            }
             ImGui::TextUnformatted("Memory cards (saves) in use");
             ImGui::TextWrapped("%s", portConfig.savePath ? portConfig.savePath : "");
             if (ImGui::Button("Show saves folder") && portConfig.savePath) {

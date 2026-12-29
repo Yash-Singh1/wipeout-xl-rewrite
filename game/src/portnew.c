@@ -7,6 +7,8 @@
 #include "functions.h"
 #include "portnew.h"
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 extern int       ownShip;
 extern ShipData *shipIndex;
@@ -30,7 +32,7 @@ typedef struct Mover {
 
 #define MAX_MOVERS 128
 static Mover movers[MAX_MOVERS];
-static int   moverCount;
+static int   moverCount, logEvents;
 
 static int Word(const unsigned char *p)
 {
@@ -79,6 +81,7 @@ void PortNewSceneInit(Object **prm, int prmCount)
     int count, i, k;
 
     moverCount = 0;
+    logEvents = getenv("WIPEOUT_TRACK_EVENTS") != NULL;
     if (!p) {
         return;
     }
@@ -126,7 +129,7 @@ static double Between(double a, double b, double c, double d, double ta, double 
 
 /* A keyed event can wait in its first pose, then run once on a given lap.
    The upper bits are zero for the ordinary repeating section triggers. */
-enum { KEY_LOOP = 1, KEY_WAIT = 2, KEY_EARLIER = 4, KEY_RADIUS = 8, KEY_LAP_SHIFT = 8 };
+enum { KEY_LOOP = 1, KEY_WAIT = 2, KEY_EARLIER = 4, KEY_RADIUS = 8, KEY_BOTH_ROUTES = 16, KEY_LAP_SHIFT = 8 };
 
 static int AtTrigger(const Mover *m, const ShipData *player)
 {
@@ -138,7 +141,10 @@ static int AtTrigger(const Mover *m, const ShipData *player)
         double dz = player->ppivot.vz - key.z;
         return dx * dx + dy * dy + dz * dz <= (double)m->b * m->b;
     }
-    return player->nearTrkSect && player->nearTrkSect->secNo == m->trigger;
+    /* Section triggers do not use the phase field. The builder can put
+       the corresponding section on a parallel route there. */
+    return player->nearTrkSect && (player->nearTrkSect->secNo == m->trigger ||
+           ((m->c & KEY_BOTH_ROUTES) && player->nearTrkSect->secNo == m->b));
 }
 
 static void FollowKeys(Mover *m, int tick)
@@ -154,6 +160,10 @@ static void FollowKeys(Mover *m, int tick)
 
         if (here && !m->passed && (m->started < 0 || (!lap && tick - m->started > last))) {
             m->started = tick;
+            if (logEvents) {
+                fprintf(stderr, "track-event %d %d %d %.15s\n", player->lap, tick,
+                        player->nearTrkSect ? player->nearTrkSect->secNo : -1, (const char *)m->object->name);
+            }
         }
         m->passed = here;
         if (m->started < 0 && (m->c & KEY_WAIT) &&

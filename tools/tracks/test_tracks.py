@@ -1,0 +1,125 @@
+"""Run with python3 -B tools/tracks/test_tracks.py. Set WIPEOUT_XL_DISC for game tests."""
+import os
+from pathlib import Path
+import runpy
+import struct
+import tempfile
+import unittest
+
+import build
+import drive
+from kit import Motion, write
+from kit.files import validate
+import review
+import shoot
+import starter
+
+
+class TrackTests(unittest.TestCase):
+    def test_standalone_design(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / 'cold_bay.py'
+            build.starter(source)
+            track = runpy.run_path(str(source))['make']()
+            self.assertEqual((track.name, track.model_name), ('COLD BAY', 'cold_bay'))
+            with self.assertRaises(SystemExit):
+                build.starter(source)
+            with self.assertRaises(SystemExit):
+                build.starter(source.with_name('a-name-that-will-truncate.py'))
+            out = source.with_suffix('.trk')
+            write(out, track)
+            self.assertEqual(out.read_bytes()[:4], b'XLT1')
+
+    def test_limits(self):
+        track = starter.make()
+        for field, value in [('model_name', 'x'*16), ('name', 'x'*32), ('text', 'x'*48),
+                             ('seconds', (20, 0, 20)), ('weather', 9), ('ship_class', -1)]:
+            old = getattr(track, field)
+            setattr(track, field, value)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate(track)
+            setattr(track, field, old)
+        for i in range(33):
+            track.road.weapon(i/40, 'b')
+        with self.assertRaisesRegex(ValueError, 'weapon pads'):
+            validate(track)
+
+    def test_motion(self):
+        motion = Motion()
+        with self.assertRaises(ValueError):
+            motion.keys(starter.make().models[0], [(4, (0, 0, 0)), (4, (1, 1, 1))])
+        with self.assertRaises(ValueError):
+            motion.flash(None, 0, '01')
+        with self.assertRaises(ValueError):
+            motion.cycle(None, 3, 16, 4)
+
+    def test_parallel_trigger(self):
+        track = starter.make()
+        road = track.road
+        motion = Motion()
+        motion.keys(track.models[0], [(0, (0, 0, 0)), (3, (1, 1, 1))], trigger=4.5, both_routes=True, lap=2)
+        alternate, flags, primary = struct.unpack_from('<iii', motion.bytes(road), 4 + 24)
+        self.assertTrue(flags & 16)
+        self.assertEqual(flags >> 8, 2)
+        self.assertEqual(primary, road.numbers[road.index(4.5)])
+        self.assertIn(alternate, next(iter(review.branches(road).values())))
+        self.assertEqual(road.numbered(primary).place, road.numbered(alternate).place)
+        motion.items[0]['trigger'] = 'grid'
+        with self.assertRaisesRegex(ValueError, 'inside one fork'):
+            motion.bytes(road)
+
+    def test_repair_strip(self):
+        road = starter.make().road
+        road.repair_strip(.1, .25)
+        name, path = next(iter(review.strips(road).items()))
+        rows = [dict.fromkeys(drive.FIELDS, 0) for _ in range(2)]
+        rows[0].update(lap=1, section=path[0])
+        rows[1].update(lap=2, frame=1)
+        lanes = review.branches(road)
+        self.assertFalse(review.describe(road, lanes, name, rows)['passed'])
+        rows[0]['attr'] = 0x20
+        self.assertTrue(review.describe(road, lanes, name, rows)['passed'])
+
+    def test_route_must_be_observed(self):
+        road = starter.make().road
+        lanes = review.branches(road)
+        name, path = next(iter(lanes.items()))
+        rows = [dict.fromkeys(drive.FIELDS, 0) for _ in range(4)]
+        for i, row in enumerate(rows):
+            row.update(lap=1 if i < 3 else 2, frame=i, section=road.numbers[road.start])
+        rows[1]['section'] = path[0]
+        self.assertFalse(review.describe(road, lanes, name, rows)['passed'])
+        rows[1]['section'] = path[len(path)//2]
+        self.assertTrue(review.describe(road, lanes, name, rows)['passed'])
+        self.assertFalse(review.describe(road, lanes, 'main', rows)['passed'])
+        rows[1]['attr'] = 0x400
+        self.assertFalse(review.describe(road, lanes, name, rows)['passed'])
+        self.assertFalse(review.describe(road, lanes, name, rows[:-1])['completed'])
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_installed_course(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            track = starter.make()
+            source = root / '01 course.TRK'
+            write(source, track)
+            (root / '00 damaged.trk').write_bytes(source.read_bytes()[:200])
+            (root / '02 duplicate.trk').write_bytes(source.read_bytes())
+            (root / 'ignored.py').write_text("raise AssertionError('never run Python when scanning')")
+            env = {'WIPEOUT_TRACK_DIR': work, 'WIPEOUT_TRACK_FILE': ''}
+            _, _, log = shoot.run(None, work, 0, menu=True, index=5, more=env)
+            self.assertIn('00 damaged.trk: invalid XLT1', log)
+            self.assertIn('01 course.TRK: loaded BREAKWATER', log)
+            self.assertIn('02 duplicate.trk: duplicate model id breakwater', log)
+            rows = drive.race(None, index=5, bot=drive.DRIVERS['good'], more=env)
+            self.assertTrue(drive.summary(rows)['laps'])
+            # Verify the sixth selection against its geometry, including the
+            # grid behind section zero. A fallback to a bundled race fails.
+            self.assertEqual(max(r['section'] for r in rows) + 1, len(track.road.sections))
+            _, _, log = shoot.run(str(source), work, 0, menu=True, more={'WIPEOUT_TRACK_DIR': work})
+            self.assertIn('01 course.TRK: loaded BREAKWATER', log)
+            self.assertNotIn('02 duplicate.trk', log)
+
+
+if __name__ == '__main__':
+    unittest.main()

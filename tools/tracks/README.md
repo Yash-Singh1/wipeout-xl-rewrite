@@ -16,6 +16,85 @@ The scripts in `designs/` build the geometry and markings. The builder samples t
 a spherical Earth projected onto a cube around the camera. Gameplay still requires
 the player's own game data.
 
+## Make a track
+
+Start with Python 3, NumPy and Pillow. Run these commands from the repository root.
+The example creates an editable course outside the game source tree.
+
+```sh
+python3 tools/tracks/build.py --new ~/courses/tideway.py
+python3 tools/tracks/build.py ~/courses/tideway.py --check --plan ~/courses/build
+```
+
+Edit the returned file's `make()` function. Its starting design has a relay
+tower, an animated beacon, a grid, pads and a separate repair lane. Replace
+the course plan and scenery to suit your own design. The filename seeds the
+title and unique model ID. Keep the ID stable when changing the title.
+The starter accepts 1–15 lowercase ASCII letters, digits or underscores, beginning
+with a letter. Avoid the bundled IDs `karman`, `theed`, `kobe`, `hekla` and `tibanna`.
+
+For a driving review, use this build of the port and your own NTSC game data.
+The executable defaults to `build/mac/wipeoutxl`. Use absolute paths because
+the test runner launches the game from a temporary directory.
+
+```sh
+export WIPEOUT_XL_DISC="/path/to/Wipeout XL.cue"
+export WIPEOUT_GAME="/path/to/wipeoutxl"
+python3 tools/tracks/build.py ~/courses/tideway.py --review
+```
+
+External designs write to `build/` next to the script. Pass `--out DIR` to
+choose another folder. The game reads only the compiled `.trk`. The builder
+executes the Python design, so use trusted scripts and packages.
+
+### Install and play
+
+Open the game's debug console and choose **Files → Show tracks folder**.
+Copy `~/courses/build/tideway.trk` there and restart the game. On macOS the
+usual location is `~/Library/Application Support/Psygnosis/WipeoutXL/tracks/`.
+Remove a file and restart to uninstall it. The same folder works in portable
+mode beside the settings file.
+
+The five built-in tracks come first. The game adds up to eleven more in
+filename order. It skips duplicate Concept model IDs, including case variants.
+The loader checks the container, parts and selector model, with limits of
+16 MiB packed and 32 MiB unpacked. It does not validate every game asset.
+Read the log for files skipped during startup.
+
+For isolated testing, `WIPEOUT_TRACK_DIR` overrides the folder. An empty
+value disables scanning. Hidden tests ignore the personal folder unless
+you set the override. `WIPEOUT_TRACK_FILE` takes precedence and shows just
+that package under Concept. This makes it possible to test a new revision
+of a bundled track without installing it.
+
+### What to check before sharing
+
+`--review` checks clearance, draws the plan, then races the main route and
+each fork, pit or painted repair strip separately. The test driver steers
+using the normal pad controls and race clock. Runs are hidden and muted
+with temporary saves. The default budget is 9000 fields including the menus.
+Increase it with `--frames` for longer courses.
+
+* Read the JSON report next to the package. A passing run completes lap one
+  without rescue and crosses the requested branch midpoint. Pit and strip
+  checks also require time on a marked repair face. A miss returns a nonzero
+  exit status. Review the approach before changing a lane the driver missed.
+* Check `largest_drops` for the game section and the corresponding design
+  `place`. A speed loss can come from traffic, weapons or a wall. Check the
+  contact sheet and use `shoot.py` for a closer look.
+* `events` lists triggered models that actually started during lap one. Verify
+  the intended cues on each route. Continuous motion and later laps need
+  separate inspection. The tests measure reachability with one driver.
+  Play the course to judge sightlines, timing and whether the choices feel worthwhile.
+* Keep the source and any art needed to rebuild it. Share the package, plan,
+  and a representative race view. The disc data stays with the player.
+
+To repeat the checks on the bundled designs, run
+`python3 tools/tracks/build.py theed kobe hekla tibanna --review`.
+Reports go in `build/track-review/`. Run `python3 -B tools/tracks/test_tracks.py`
+for builder and report tests. Setting `WIPEOUT_XL_DISC` enables the additional
+in-game folder and selection test.
+
 ## Build and test
 
 Install NumPy and Pillow for the builder. Rebuild the game after changing the
@@ -58,6 +137,11 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   `designs/_passages.py` builds the tunnels and open galleries from the
   banked cross sections of the road. The collision rails remain continuous.
   Each venue has its own scenery script, such as `designs/kobe.py`.
+* Use `road.pit_lane(start, end)` before `build()` for a repair detour. For
+  a left shoulder like Tibanna's, use `road.repair_strip(start, end)` after
+  laying the surface. The right side can still carry a speed pad.
+* Gate times are three positive integers in seconds. Allow up to 64 weapon
+  pads, counting both sides of a double pad separately.
 
 ## Tiles (the road and its walls)
 
@@ -111,3 +195,10 @@ For a one-shot scene use `t.motion.keys(..., lap=2, trigger=place)` or
 `lap=2, radius=11200`. A radius is measured from the player's ship to
 the first key in world units. Set `wait=True` to hold that pose before
 the event, and `earlier=True` to show it on earlier laps as well.
+
+For a cue that should fire on either path through a split, use
+`t.motion.keys(model, keys, trigger=5.23, both_routes=True)`. The builder
+pairs the main section with its counterpart on the branch and keeps one
+animation clock. Theed uses this for its flock. A plain section trigger
+still fires only on the main road. For later laps, set `WIPEOUT_TRACK_EVENTS=1`
+to log the lap, tick, section and model each time a cue starts.

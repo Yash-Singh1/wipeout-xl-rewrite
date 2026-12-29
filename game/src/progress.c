@@ -381,7 +381,8 @@ printShipName:
             Print((u_char *)"A CIRCUIT OF THE", 0x50, 0x7F, 8);
             Print((u_char *)"ORIGINAL WIPEOUT", 0x50, 0x86, 8);
         }
-        Print((u_char *)(tempGameData->shipClass == 3 ? "PHANTOM CLASS" : tempGameData->shipClass == 2 ? "RAPIER CLASS" : "VENOM CLASS"), 0x50, 0x8D, 8);
+        Print((u_char *)(tempGameData->shipClass == 3 ? "PHANTOM CLASS" : tempGameData->shipClass == 2 ? "RAPIER CLASS" :
+                          tempGameData->shipClass == 1 ? "VENOM CLASS" : "VECTOR CLASS"), 0x50, 0x8D, 8);
         tintR = 0xFF;
         tintG = 0;
         tintB = 0;

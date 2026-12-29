@@ -7,6 +7,7 @@ place, the knocks (speed lost at once), the shield left, the rescues, and the le
 import argparse
 import math
 import os
+from pathlib import Path
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -20,16 +21,29 @@ DRIVERS = {'average': '1.3,6,0,450,900', 'good': '1.3,2,0,450,900'}
 FIELDS = 'frame lap section speed damage place clock count attr x y z angle buttons'.split()
 
 
-def race(track, row=5, index=0, bot=DRIVERS['average'], frames=9000, more=None):
+def race(track, row=5, index=0, bot=DRIVERS['average'], frames=9000, more=None, sheet=None, events=None):
     """The frames of a race: a list of dicts."""
     with tempfile.TemporaryDirectory() as work:
         log = os.path.join(work, 'log')
         env = {'WIPEOUT_BOT': bot, 'WIPEOUT_BOT_LOG': log, 'WIPEOUT_CHECKPOINT_LOG': '', 'WIPEOUT_RENDER_SCALE': '1'}
+        if events is not None:
+            env['WIPEOUT_TRACK_EVENTS'] = '1'
         env.update(more or {})
-        shoot.run(track, os.path.join(work, 'out'), frames, every=0, size='320x240', autopilot='0', row=row, index=index, more=env)
+        _, pictures, output = shoot.run(track, os.path.join(work, 'out'), frames, every=120 if sheet else 0,
+                                        first=3700, size='320x240', autopilot='0', row=row, index=index, more=env)
+        if sheet:
+            if track and 'track %s: loaded ' % os.path.abspath(track) not in output:
+                raise RuntimeError('Game did not load %s. Check WIPEOUT_GAME and rebuild the port.' % track)
+            if not shoot.sheet(pictures, sheet, width=240):
+                raise RuntimeError('No frames captured for %s' % track)
+        if events is not None:
+            for line in output.splitlines():
+                if line.startswith('track-event '):
+                    _, lap, tick, section, model = line.split(maxsplit=4)
+                    events.append(dict(lap=int(lap), tick=int(tick), section=int(section), model=model))
         rows = []
         if os.path.exists(log):
-            for line in open(log):
+            for line in Path(log).read_text().splitlines():
                 w = line.split()
                 if len(w) == len(FIELDS):
                     rows.append(dict(zip(FIELDS, [int(v) for v in w[:8]] + [int(w[8])] + [float(v) for v in w[9:13]] + [int(w[13], 16)])))

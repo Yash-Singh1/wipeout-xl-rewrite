@@ -275,13 +275,18 @@ class Motion:
 
     def spin(self, model, axis, frames, start=0.0):
         """Turns about its own middle (its pivot): a turn every `frames` (negative: the other way)."""
+        if not frames:
+            raise ValueError('spin needs a nonzero period')
         self.items.append(dict(kind=1, name=model.name, a='xyz'.index(axis), b=frames, c=int(start * 4096), keys=[]))
 
-    def keys(self, model, keys, smooth=True, trigger=None, loop=True, phase=0, *, lap=0, wait=False, earlier=False, radius=0):
+    def keys(self, model, keys, smooth=True, trigger=None, loop=True, phase=0, *, lap=0, wait=False, earlier=False, radius=0,
+             both_routes=False):
         """Goes through keys, each (frame, (x, h, z)) or (frame, (x, h, z), (heading, pitch, roll) in degrees) or with a
         fourth, False: not seen from there on. trigger: a place of the road: it goes once each time the player passes
-        it. With lap set it only fires once, on that lap. wait shows the first pose until then, earlier also on
+        it. both_routes also accepts the matching section of a parallel lane. With lap set it only fires once, on that lap. wait shows the first pose until then, earlier also on
         previous laps. radius uses distance to the first key instead of a road section (including from the pits)."""
+        if both_routes and (trigger is None or radius or phase):
+            raise ValueError('both_routes needs a section trigger and no radius or phase')
         if not 0 <= lap <= 255 or radius < 0:
             raise ValueError('invalid lap or trigger radius')
         if (wait or radius) and not lap:
@@ -300,21 +305,29 @@ class Motion:
             seen = k[3] if len(k) > 3 else True
             out.append((int(k[0]), int(round(at[0])), -int(round(at[1])), int(round(at[2])),
                         *[int(round(t / 360 * 4096)) for t in turn], int(bool(seen))))
+        if len(out) < 2 or any(a[0] >= b[0] for a, b in zip(out, out[1:])):
+            raise ValueError('%s needs at least two keys with increasing frames' % model.name)
         self.items.append(dict(kind=2, name=model.name, a=1 if smooth else 0, b=radius or phase, c=flags, keys=out,
-                               trigger=trigger))
+                               trigger=trigger, both_routes=both_routes))
 
     def blink(self, model, on, off, phase=0):
         """Seen for `on` frames, then not for `off`."""
+        if on <= 0 or off <= 0 or on + off > 2147483647:
+            raise ValueError('blink needs positive on and off durations')
         self.items.append(dict(kind=3, name=model.name, a=on, b=off, c=phase, keys=[]))
 
     def cycle(self, texture, first, last, frames, where='scene'):
         """A texture's colours first..last (of its palette) go round one step every `frames` (its texture is made with
         own=True)."""
+        if frames <= 0 or not 0 <= first <= last < 16:
+            raise ValueError('cycle needs a positive frame count and palette indices 0..15 in order')
         self.items.append(dict(kind=4, name='', a=texture, b=frames, c=first | last << 8, keys=[]))
 
     def flash(self, texture, frames, pattern, dark=.15):
         """A texture's light goes on and off: pattern a string of 1 (on), - (half) and 0, a step every `frames` (its
         texture is made with own=True)."""
+        if frames <= 0 or not pattern or set(pattern) - set('01-'):
+            raise ValueError('flash needs a positive frame count and a nonempty pattern of 0, 1 and -')
         self.items.append(dict(kind=5, name='', a=texture, b=frames, c=int(dark * 256), pattern=pattern, keys=[]))
 
     def bytes(self, road):
@@ -325,6 +338,13 @@ class Motion:
             keys = m['keys']
             a, b, c = m['a'], m['b'], m['c']
             trigger = -1 if m.get('trigger') is None else road.numbers[road.index(m['trigger'])]
+            if m.get('both_routes'):
+                # _lane assigns each auxiliary section its main road place.
+                here = road.numbered(trigger).place
+                others = [n for n, sec in zip(road.numbers, road.sections) if sec.flags & layout.BRANCH and sec.place == here]
+                if len(others) != 1:
+                    raise ValueError('%s needs a trigger inside one fork or pit lane' % m['name'])
+                b, c = others[0], c | 16
             palette = b''
             if m['kind'] in (4, 5):
                 t = a
@@ -385,8 +405,34 @@ def menu_model(road, colours, name):
     return m
 
 
+def validate(track):
+    """Reject mistakes before truncating strings or exceeding game arrays."""
+    road = track.road
+    for field, value, limit in [('title', track.name, 31), ('model id', track.model_name, 15), ('text', track.text, 47)]:
+        if not value.isascii() or not value.isprintable() or len(value) > limit or (field != 'text' and not value.strip()):
+            raise ValueError('%s must fit %d printable ASCII characters' % (field, limit))
+    if track.ship_class not in range(4) or track.weather not in range(3):
+        raise ValueError('ship class must be 0..3 and weather 0..2')
+    if len(track.seconds) != 3 or not all(isinstance(v, int) and v > 0 for v in track.seconds):
+        raise ValueError('supply three positive whole checkpoint times in seconds')
+    if len(set(t.name for t in track.tiles)) != len(track.tiles):
+        raise ValueError('duplicate tile name')
+    if not road.sections:
+        raise ValueError('call road.build() before writing the track')
+    if sum(lane['red'] for lane in road.lanes) > 1:
+        raise ValueError('the game has one pit entrance per course')
+    weapons = 0
+    for i, sec in enumerate(road.sections):
+        if sec.profile is None:
+            raise ValueError('missing wall profile on section %d at %.2f' % (i, sec.place))
+        weapons += sum(bool(m & (layout.WEAPON_LEFT | layout.WEAPON_RIGHT)) for m in sec.marks)
+    if weapons > 64:
+        raise ValueError('%d weapon pads, maximum 64' % weapons)
+
+
 def write(path, track):
     """track: a kit.Track. Writes its file and returns a report."""
+    validate(track)
     road, light = track.road, track.light
     report, issues = road.report()
     memory = Memory()
@@ -400,7 +446,7 @@ def write(path, track):
     lost = {p.texture.name for m in track.models for p in m.polygons if p.texture and id(p.texture) not in known}
     if lost:
         raise ValueError('textures not in the track: %s' % ', '.join(sorted(lost)))
-    names = [m.name for m in track.models]
+    names = [m.name for m in track.models if m.polygons]
     moved = {m['name'] for m in track.motion.items if m['name']}
     for n in moved:
         if names.count(n) != 1:
@@ -446,9 +492,15 @@ def write(path, track):
     gates = [road.start, int(road.start + third) % road.main, int(road.start + 2 * third) % road.main]
     # (a gate is not put in a jump, on a pad or where the road splits)
     for g in (1, 2):
-        while (road.sections[gates[g]].flags or road.sections[gates[g]].junction >= 0 or any(road.sections[gates[g]].marks) or
-               road.sections[(gates[g] - 1) % road.main].flags):
-            gates[g] = (gates[g] + 1) % road.main
+        for _ in range(road.main):
+            i = gates[g]
+            sec = road.sections[i]
+            if (i not in gates[:g] and not sec.flags and sec.junction < 0 and not any(sec.marks)
+                    and not road.sections[(i - 1) % road.main].flags):
+                break
+            gates[g] = (i + 1) % road.main
+        else:
+            raise ValueError('no free road section for checkpoint %d' % (g + 1))
     trv, trf, trs, vew, tex, records, unused = road_files(road, track.tiles, light, gates, radius)
     check = b''.join(struct.pack('<hi', road.numbers[gates[i]], track.seconds[i]) if i < 3 else struct.pack('<hi', -1, 0) for i in range(6))
     pit = (0, 0)
@@ -456,11 +508,13 @@ def write(path, track):
         pit = road.numbers[road.pits[0]], road.numbers[road.pits[0] + 1]     # the two sections it leaves the road from
     menu, _ = mesh.write([menu_model(road, track.menu_colours, track.model_name)], [])
     info = struct.pack('<32s16s8i48s', track.name.encode(), track.model_name.encode(), track.ship_class, road.numbers[road.start], -track.sky_height,
-                       pit[0], pit[1], track.weather, track.order, 0, track.text.upper().encode()[:47])
+                       pit[0], pit[1], track.weather, track.order, 0, track.text.upper().encode())
     parts = [info, trv, trf, trs, vew, sequence(library), ttf, sequence(scene_tims), sequence(sky_tims), scene, sky, tex, check,
              track.motion.bytes(road), menu]
     body = struct.pack('<%dI' % len(parts), *[len(p) for p in parts]) + b''.join(p + bytes(-len(p) % 4) for p in parts)
     packed = zlib.compress(body, 9)
+    if len(body) > 32 * 1024**2 or len(packed) + 12 > 16 * 1024**2:
+        raise ValueError('XLT1 exceeds the port limit of 16 MiB packed or 32 MiB unpacked')
     with open(path, 'wb') as out:
         out.write(b'XLT1' + struct.pack('<II', len(body), len(packed)) + packed)
     polygons = sum(r[2] for r in made)

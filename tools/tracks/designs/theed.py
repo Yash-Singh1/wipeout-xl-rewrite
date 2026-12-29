@@ -158,5 +158,5 @@ def make():
         z = j*780
         mpath = [(0, (x,0,z)), (28+j, (x-1140,1470+j*80,z+1240)),
                  (57+j, (x-4420,4280+j*330,z+6740)), (154, (x-19300,18300,z+27400))]
-        t.motion.keys(m, [(f, m.to(p)) for f,p in mpath], trigger=5.23)
+        t.motion.keys(m, [(f, m.to(p)) for f,p in mpath], trigger=5.23, both_routes=True)
     return t

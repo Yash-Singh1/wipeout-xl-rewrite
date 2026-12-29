@@ -11,6 +11,8 @@ enum {
     TRACK_SKY_TEXTURES, TRACK_SCENE, TRACK_SKY, TRACK_TEX, TRACK_CHECKPOINTS, TRACK_MOTION, TRACK_MENU_MODEL, TRACK_PARTS
 };
 
+#define NEW_TRACK_LIMIT 16
+
 typedef struct NewTrack {
     char name[32];
     char model[16];         /* its menu model's name */

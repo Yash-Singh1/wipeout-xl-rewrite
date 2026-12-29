@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from kit import Profile, Track, Light, place, roads, sky
-from kit.layout import PIT_LANE, SPEED_UP
+from kit.layout import SPEED_UP
 from kit.paint import canvas, grain, mix, noise, on_wall, rgb, written
 from . import _routes, _passages
 
@@ -143,9 +143,7 @@ def road_art(t):
                 sec.tiles[0] = 'speed'
                 sec.marks[0] = SPEED_UP
     if n == 4:
-        for sec in r.span(.24, .75):
-            sec.tiles[0] = 'pit'
-            sec.marks[0] = PIT_LANE
+        r.repair_strip(.24, .75)
     r.grid()
 
 

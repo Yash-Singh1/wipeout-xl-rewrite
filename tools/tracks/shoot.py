@@ -9,6 +9,7 @@ of the class menu instead. The race goes as fast as the computer can draw it."""
 import argparse
 import glob
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -82,11 +83,14 @@ def run(track, out, frames, every=60, first=0, last=None, scale=2, menu=False, s
     p = subprocess.run([game or os.environ.get('WIPEOUT_GAME') or os.path.join(ROOT, 'build', 'mac', 'wipeoutxl'), '--window', size], env=env, capture_output=True,
                        timeout=900, cwd=work)
     text = (p.stdout + p.stderr).decode(errors='replace')
-    if p.returncode or 'rror' in text:
+    if p.returncode:
+        shutil.rmtree(work)
+        raise RuntimeError('the game exited with %s\n%s' % (p.returncode, text[-1000:]))
+    if 'rror' in text:
         sys.stderr.write('the game ended with %s\n%s\n' % (p.returncode, text[-400:]))
     passes = []
     if os.path.exists(log):
-        for line in open(log):
+        for line in Path(log).read_text().splitlines():
             w = line.split()
             if w[0] == 'gate':
                 passes.append((int(w[1]), int(w[3]), int(w[5])))

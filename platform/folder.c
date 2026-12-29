@@ -239,6 +239,17 @@ const char *PortSavesFolderNote(void)
     return savesNote;
 }
 
+const char *PortTracksFolder(void)
+{
+    static char path[sizeof(folder) + sizeof("tracks")];
+    const char *chosen = SDL_getenv("WIPEOUT_TRACK_DIR");
+
+    if (chosen) return chosen;
+    if (SDL_getenv("WIPEOUT_HIDDEN") || PortDataFolderLost()) return "";
+    SDL_snprintf(path, sizeof(path), "%stracks", PortDataFolder());
+    return path;
+}
+
 void PortDiscsFolder(char *out, size_t size)
 {
     const char *chosen = portSettings.discDir;

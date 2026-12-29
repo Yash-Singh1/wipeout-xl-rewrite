@@ -478,6 +478,14 @@ class Road:
             sec.marks[1] |= WEAPON_RIGHT
             sec.tiles[1] = 'weapon'
 
+    def repair_strip(self, start, end, tile='pit'):
+        """A left-hand recharge strip on the main road. The right half stays open to racing."""
+        for sec in self.span(start, end):
+            if sec.marks[0]:
+                raise ValueError('repair strip overlaps a pad at %.2f' % sec.place)
+            sec.tiles[0] = tile
+            sec.marks[0] = PIT_LANE
+
     def grid(self, tile='grid', line='start', ships=12):
         """Paints the start line and the boxes XL puts its ships in: every second section behind it, by turns left and
         right."""

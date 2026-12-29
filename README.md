@@ -9,7 +9,7 @@ The goal of this project is to keep the original behavior as much as possible wh
 - Widescreen support
 - Split-screen for one on one mode
 - Loading in Wipeout and Wipeout 64 tracks (this won't be perfect but it works pretty well right now)
-- Five [new circuits](tools/tracks/README.md) under **Racing Class → CONCEPT**. Use left and right to switch tracks.
+- Five [Concept circuits](tools/tracks/README.md) and support for [custom tracks](tools/tracks/README.md#make-a-track). Open **Files → Show tracks folder** in the debug console, add a trusted `.trk` file and restart. Choose **Racing Class → CONCEPT** and use left and right to switch tracks.
 - Higher render distance (configurable if you prefer older style)
 - Custom music
 - Touch controls for mobile and web (WIP)

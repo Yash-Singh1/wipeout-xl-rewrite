@@ -99,8 +99,7 @@ typedef struct Guest {
     int startLine;              /* in XL's section numbers */
     int skyY;
 } Guest;
-#define MAX_NEW 16
-static Guest guests[MAX_NEW + ORIGINALS + MAX_WADS];
+static Guest guests[NEW_TRACK_LIMIT + ORIGINALS + MAX_WADS];
 static int guestCount;
 static int chosen = -1;         /* the track raced, an index of guests[], or -1 */
 
@@ -442,7 +441,7 @@ static void ListGuests(void)
     modelsFile = NULL;
     SDL_free(picturesFile);
     picturesFile = NULL;
-    for (i = 0; i < NewTrackCount() && i < MAX_NEW; i++) {
+    for (i = 0; i < NewTrackCount(); i++) {
         const NewTrack *t = NewTrackOf(i);
 
         guests[guestCount++] = (Guest){FROM_NEW, i, t->name, t->shipClass, t->startLine, t->skyY};
@@ -501,7 +500,7 @@ int PortOriginalTrackCount(void)
 int PortNewTrackCount(void)
 {
     OpenSettings();
-    return SDL_min(NewTrackCount(), MAX_NEW);
+    return NewTrackCount();
 }
 
 int PortOriginalTrackIsNew(void)

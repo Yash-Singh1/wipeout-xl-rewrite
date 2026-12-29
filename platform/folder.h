@@ -30,6 +30,9 @@ const char *PortSavesFolderNote(void);
    folder. */
 void PortDiscsFolder(char *out, size_t size);
 
+/* The optional Concept tracks folder. An empty override disables discovery. */
+const char *PortTracksFolder(void);
+
 /* Whether files can be written in a folder (made when it is not there). */
 int PortFolderWritable(const char *path);
 

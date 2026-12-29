@@ -252,9 +252,15 @@ int PortOriginalDrawPicture(int index, int x, int y)
 Object *PortOriginalModel(int index)
 {
     const char *name = PortOriginalTrackModel(index);
-    int i;
+    int i, concepts;
 
-    for (i = 0; name && i < originalModelCount; i++) {
+    /* MenuModels puts one model per Concept track first. Keep their names
+       separate from the disc models, which can share a name across classes. */
+    concepts = PortNewTrackCount();
+    if (index >= 0 && index < concepts) {
+        return index < originalModelCount ? originalModels[index] : NULL;
+    }
+    for (i = concepts; name && i < originalModelCount; i++) {
         if (!strncmp(originalModels[i]->name, name, 15)) {
             return originalModels[i];
         }
