@@ -364,11 +364,26 @@ def sponsors(s):
 
     for side in (-1, 1):
         board(0, side*6330, 2310, space, side*15, 7560)
-    # A cantilever marks the repair side as the road opens out below it.
+    # Follow the red shoulder to the pit gantry. Set it back from the
+    # junction so the game's direction arrow can pass in front first.
+    entry, merge = s.r.pits
+    lane = s.r.lanes[0]['sections']
+    y, x = np.mgrid[:128, :128]
+    lead = roads.surface('414956', 99, plates=2, seams=.28)
+    lead[:, :14] = rgb('e31836')
+    lead[(x > 17) & (x < 29) & ((y+x*2) % 64 < 36)] = rgb('fff4e0')
+    paint = s.t.tile('service', lead)
+    for sec in s.r.sections[entry-6:entry]:
+        sec.tiles[0] = paint
+    # Keep the stretched junction faces clear of directional arrows.
+    for sec in (lane[0], lane[-1]):
+        sec.tiles = ['joint', 'joint']
+    for i in (entry, entry+1, merge, merge+1):
+        s.r.sections[i].tiles[0] = 'joint'
     pit = screen('service', 'cc1033', [
         ('ffffff', lambda p: (p.rect(7,16,35,24), p.rect(17,6,25,34))),
         ('ffffff', lambda p: letters(p, 'PIT', 44, 8, 24, 1.45, .69, .32, .09))])
-    m = s.model(4.25, -4570)
+    m = s.t.model('pitgate').move(lane[2].back.at(-1, 450, 0), 90)
     m.box(-180,920,-740,-230,-300,300,black)
     m.box(-180,180,-740,3850,-230,230,steel)
     m.box(-260,3420,2680,3910,-250,260,black)

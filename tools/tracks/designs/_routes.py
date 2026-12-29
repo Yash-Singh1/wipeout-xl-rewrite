@@ -22,6 +22,7 @@ def karman():
         (132, 16, -2, 11), (109, 16, 4, 11), (109, 65, 12, 10),
         (62, 65, 13, 14), (62, 19, 2, 15), (46, -55, -2, 21), (0, -61, 0, 14)),
         bank=1.15, max_bank=20)
+    r.pit_lane(4.28, 4.91, offset=6600)
     # Roll down the deployed solar wing. The compression widens out
     # before the right-hander that points back towards the pits.
     r.width(1.26, 3580)
@@ -53,18 +54,54 @@ def karman():
                      (22.66, 0), (23, -25)]:
         r.banked(at, bank)
     r.build()
-    # Flare the left shoulder into an open service apron. Keep the
-    # starboard rail fixed under the welding arm and split the width
-    # evenly so XL's left-side test follows the painted seam.
-    approach, full, taper, end = map(r.index, (4.0, 4.25, 4.76, 5.17))
-    for i in range(approach+1, end):
-        line = r.sections[i].back
-        u = min((i-approach)/(full-approach), (end-i)/(end-taper), 1)
-        shift = line.out * (1150 * (.5-.5*np.cos(np.pi*u)))
-        r.sections[i-1].front = r.sections[i].back = Line(
-            line.left-2*shift, line.mid-shift, line.right, line.up)
+    _service_loop(r)
     _catch_arms(r)
     return r
+
+
+def _service_loop(r):
+    """Let the ship line up for the pits before the divider, then
+    give it a full-width exit lane that tapers back into the straight."""
+    a, b = r.pits
+    pit = r.lanes[0]
+    path = pit['sections']
+    road = r.sections
+    width = 3600
+
+    # Leave room for the outward drift from the preceding right-hander.
+    # Set the nose a little farther left, fading back to the racing
+    # width before the welder's station.
+    for k in range(-1, 5):
+        i = a+2+k
+        line = road[i].back
+        extra = 480 * (.5 if k < 0 else .5+.5*np.cos(np.pi*k/5))
+        left = line.left - line.out*extra
+        road[i-1].front = road[i].back = Line(left, (left+line.right)/2, line.right, line.up)
+
+    # Widen only the port shoulder. The two diagonal edges at each
+    # junction are shared by the main road and the end of the pit lane.
+    for i, step, run in [(a, 1, 8), (b+2, -1, 9)]:
+        for k in range(1-run, 2):
+            j = i+step*k
+            line = road[j].back
+            f = .5+.5*np.cos(np.pi*k/run) if k < 0 else 1-k/2
+            left = line.left - line.out * (width*f)
+            road[j-1].front = road[j].back = Line(left, (left+line.right)/2, line.right, line.up)
+        edge = Line(*(road[i+step*k].back.left for k in range(3)), road[i].back.up)
+        if step == 1:
+            path[0].back = edge
+        else:
+            path[-1].front = edge
+
+    # Bow out into space between the two noses. The lane runs parallel
+    # to the straight at both ends so the pilot can merge on thrust.
+    start, end = road[a+2].back, road[b].back
+    spread = pit['offset'] - np.linalg.norm(start.mid-start.left) - width/2
+    across = start.out * (width/2)
+    for k in range(1, len(path)):
+        u = k/len(path)
+        inner = (1-u)*start.left + u*end.left - start.out*spread*np.sin(np.pi*u)**2
+        path[k-1].front = path[k].back = Line(inner-2*across, inner-across, inner, start.up)
 
 
 def _catch_arms(r):
