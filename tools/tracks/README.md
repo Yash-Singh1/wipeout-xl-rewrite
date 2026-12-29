@@ -16,6 +16,34 @@ The scripts in `designs/` build the geometry and markings. The builder samples t
 a spherical Earth projected onto a cube around the camera. Gameplay still requires
 the player's own game data.
 
+## Explore a course in 3D
+
+Open [viewer.html](viewer.html) locally in a current desktop browser. Drop an
+XLT1 `.trk` onto the page or use **Open .trk**. The viewer runs offline
+and reads the packed course directly. No game data or server is needed.
+
+* **Ride** follows the course. Switch routes to approach a fork or a pit.
+  Drag the slider, press the arrow keys or click the map to jump ahead.
+* Drag the road view to look around. Fly with **WASD**, rise with **E**,
+  descend with **Q** and hold **Shift** for speed. **Start** returns to the grid.
+* **Overview** shows height from blue to lime, with repair lanes in red.
+  Drag to orbit, scroll to zoom and click a point to return to the road.
+  Toggle **Scenery** in either view to inspect the road and its surroundings.
+
+This is a geometry preview. It shows authored models at rest, without race
+physics, weather or triggered animation. Use in-game tests for those.
+
+To make a single HTML file that opens with the courses already loaded, run
+either command from the repository root. The first includes all five built-in
+courses. A driving review also generates a viewer in its output folder.
+
+```sh
+python3 tools/tracks/viewer.py
+python3 tools/tracks/viewer.py ~/courses/build/tideway.trk --out ~/courses/tideway.html
+```
+
+The default output is `build/track-review/viewer.html`.
+
 ## Make a track
 
 Start with Python 3, NumPy and Pillow. Run these commands from the repository root.

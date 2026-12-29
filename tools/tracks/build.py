@@ -50,6 +50,7 @@ def main():
         if not os.environ.get('WIPEOUT_XL_DISC'):
             parser.error('set WIPEOUT_XL_DISC to your disc image for --review')
     names = args.names or sorted(f.stem for f in (HERE / 'designs').glob('*.py') if not f.name.startswith('_'))
+    viewers = {}
     passed = True
     for source in names:
         began = time.time()
@@ -77,9 +78,15 @@ def main():
         if args.textures:
             args.textures.mkdir(parents=True, exist_ok=True)
             print(plan.sheet(track, args.textures / (name + '-textures.png')))
-        if args.review and not review.run(track, path, args.frames):
-            passed = False
+        if args.review:
+            viewers.setdefault(out, []).append(path)
+            if not review.run(track, path, args.frames):
+                passed = False
         print('(%.1f s)' % (time.time() - began))
+    if viewers:
+        import viewer
+        for out, paths in viewers.items():
+            print(viewer.save(paths, out / 'viewer.html'))
     if not passed:
         sys.exit('Review incomplete. Check route reports and contact sheets.')
 
