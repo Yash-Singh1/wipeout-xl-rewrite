@@ -6,6 +6,7 @@
 #include "scene.h"
 #include "sparks.h"
 #include "port_widen.h"
+#include "portorig.h" /* Port: the guest tracks */
 
 /* Frames between minigun bursts. */
 #define MINIGUN_FIRE_INTERVAL REGION(30, 23)
@@ -2731,7 +2732,7 @@ void DamageCollide(int damageType, int shipNo)
         if ((shipIndex[shipNo].attr & SHIELDED) && (scaledDamage > 0)) {
             scaledDamage = 0;
         }
-        if (PortOriginalTrack() >= 0 && !PortOriginalTrackIs64() && scaledDamage > 0) {
+        if (PortOriginalLooks() && scaledDamage > 0) {
             scaledDamage = 0; /* Port: on the original Wipeout's tracks the shields stay full (it had none); Wipeout 64's
                                  drain as XL's */
         }

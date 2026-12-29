@@ -118,7 +118,7 @@ void ShipTrkReaction(ShipData *playerShip, Object **shipShapes)
                guest descents retain the road-derived correction when it is stronger,
                so fast ships can follow the slope. Actual jumps retain XL behaviour. */
             clearance -= alpha;
-            if (alpha < 600 || (PortOriginalLooks() &&
+            if (alpha < 600 || ((PortOriginalLooks() || PortOriginalTrackIsNew()) &&
                 !(playerShip->nearTrkSect->flags & TRACK_JUMP) && clearance + 5 < -50)) {
                 short angle = playerShip->vpitch + 5;
                 playerShip->vpitch = angle + clearance;

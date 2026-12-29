@@ -368,9 +368,20 @@ printShipName:
     trackType = tempGameData->actTrackNum;
     if (trackType == 1 && PortOriginalTrack() >= 0) {
         trackType = 0; /* Port: an original track: its own lines, in Talon's Reach's colour */
-        Print((u_char *)"A CIRCUIT OF THE", 0x50, 0x7F, 8);
-        Print((u_char *)"ORIGINAL WIPEOUT", 0x50, 0x86, 8);
-        Print((u_char *)(tempGameData->shipClass == 2 ? "RAPIER CLASS" : "VENOM CLASS"), 0x50, 0x8D, 8);
+        if (PortOriginalTrackIsNew()) {
+            /* one of the port's own: its line, on two rows */
+            const char *line = PortNewTrackText(), *cut = strchr(line, ' ');
+            char first[48];
+
+            while (cut && strchr(cut + 1, ' ') && strchr(cut + 1, ' ') - line <= 18) cut = strchr(cut + 1, ' ');
+            snprintf(first, sizeof(first), "%.*s", cut ? (int)(cut - line) : 47, line);
+            Print((u_char *)first, 0x50, 0x7F, 8);
+            if (cut) Print((u_char *)cut + 1, 0x50, 0x86, 8);
+        } else {
+            Print((u_char *)"A CIRCUIT OF THE", 0x50, 0x7F, 8);
+            Print((u_char *)"ORIGINAL WIPEOUT", 0x50, 0x86, 8);
+        }
+        Print((u_char *)(tempGameData->shipClass == 3 ? "PHANTOM CLASS" : tempGameData->shipClass == 2 ? "RAPIER CLASS" : "VENOM CLASS"), 0x50, 0x8D, 8);
         tintR = 0xFF;
         tintG = 0;
         tintB = 0;

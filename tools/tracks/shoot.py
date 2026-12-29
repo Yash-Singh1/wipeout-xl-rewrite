@@ -74,7 +74,7 @@ def run(track, out, frames, every=60, first=0, last=None, scale=2, menu=False, s
                    WIPEOUT_CAPTURE_TO=str(last or frames))
     env.update(more or {})
     os.makedirs(os.path.join(work, 'saves'))
-    p = subprocess.run([game or os.path.join(ROOT, 'build', 'mac', 'wipeoutxl'), '--window', size], env=env, capture_output=True,
+    p = subprocess.run([game or os.environ.get('WIPEOUT_GAME') or os.path.join(ROOT, 'build', 'mac', 'wipeoutxl'), '--window', size], env=env, capture_output=True,
                        timeout=900, cwd=work)
     text = (p.stdout + p.stderr).decode(errors='replace')
     if p.returncode or 'rror' in text:

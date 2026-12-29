@@ -5,6 +5,7 @@
 `xl` drives XL's own tracks (the classes a new player has), to compare. For each race it prints the laps' times, the
 place, the knocks (speed lost at once), the shield left, the rescues, and the least the clock had left."""
 import argparse
+import math
 import os
 import sys
 import tempfile
@@ -58,13 +59,30 @@ def summary(rows):
                     len(rescues), min((r['clock'] for r in raced), default=0) / 30, mean, top))
 
 
+def gates(track, ratio=1.5):
+    """The seconds to give each gate (Track.seconds): what XL's autopilot takes from it to the next, half as long again, as
+    XL's own tracks do (tools/checkpoint_times.py)."""
+    with tempfile.TemporaryDirectory() as work:
+        passes, _, _ = shoot.run(track, work, 12000, every=0, size='320x240', more={'WIPEOUT_RENDER_SCALE': '1'})
+    slowest = {}
+    late = [(gate, frame) for gate, frame, lap in passes if lap >= 2]
+    for (gate, frame), (_, after) in zip(late, late[1:]):
+        slowest[gate] = max(slowest.get(gate, 0), (after - frame) / 30)
+    return {g: (round(t, 1), math.ceil(t * ratio)) for g, t in sorted(slowest.items())}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('tracks', nargs='+')
     ap.add_argument('--driver', default='average', help='average, good or WIPEOUT_BOT\'s numbers')
     ap.add_argument('--frames', type=int, default=10000)
     ap.add_argument('--where', action='store_true', help='where the knocks were')
+    ap.add_argument('--gates', action='store_true', help='the seconds each gate should give, instead')
     args = ap.parse_args()
+    if args.gates:
+        for t in args.tracks:
+            print(os.path.basename(t), gates(t))
+        return
     bot = DRIVERS.get(args.driver, args.driver)
     jobs = []
     for t in args.tracks:

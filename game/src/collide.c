@@ -14,6 +14,7 @@ extern int collideMinAlpha;
 
 #include "dynam.h"
 #include "hud.h"
+#include "portorig.h" /* Port: the guest tracks */
 
 extern ConfigData *gameData;
 extern int attractDelayFrames;
@@ -72,7 +73,7 @@ void doShipShipCollision(int shipNo, ShipData *shipIndex, Object **shipShapes)
    meets every face of a section beside its track, it stopped the ship in mid-track. */
 static int PortWall(const Face *beside)
 {
-    return PortOriginalTrack() < 0 || PortOriginalTrackIs64() || (beside->flags & 1);
+    return !PortOriginalLooks() || (beside->flags & 1);
 }
 
 void Ship2ShipCollision(ShipData *shipIndex, Object **shipShapes, int i, int j) {
