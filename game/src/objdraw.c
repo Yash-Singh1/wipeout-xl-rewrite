@@ -842,7 +842,6 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
     GteSetExactDepth(exactDepth);
     ProjectVertices(object);
     GteSetBackground(0);
-    GteSetExactDepth(0);
 
     do {
         Poly  prim;
@@ -913,6 +912,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
         index++;
     } while (--count > 0);
 finished:
+    GteSetExactDepth(0); /* includes any new vertices made by near clipping */
     forceReject = 0;
     if (farView) {
         PortFarRelease(out);

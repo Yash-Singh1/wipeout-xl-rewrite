@@ -78,6 +78,9 @@ void DrawLandscape(ShipData *playerShip, TrackCamera *camera)
         minDistance = 0;
     }
 
+    /* Concept scenery has solid layers. A two-percent depth allowance
+       lets their supports draw through the front at a distance. */
+    PortExactDepth(PortOriginalTrackIsNew());
     section = camera->section;
     if (section->objectCount > 0) {
         centre.vx = 0;
@@ -106,5 +109,6 @@ void DrawLandscape(ShipData *playerShip, TrackCamera *camera)
             }
         }
     }
+    PortExactDepth(0);
     waveIndex++;
 }

@@ -504,7 +504,7 @@ void CdDriveSample(CdDrive *cd, int16_t out[2])
         }
         break;
     case CD_PLAYING:
-        play_sample(cd, out);
+        if (!cd->musicPaused) play_sample(cd, out);
         break;
     case CD_IDLE:
         break;

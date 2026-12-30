@@ -149,6 +149,14 @@ int main(void)
         startPos = g_io.cd.pos;
         startPhase = g_io.cd.phase;
         PsxUnlock();
+        /* Free camera can hold a song midway through a sector. The
+           comparison below must resume at the very next stereo sample. */
+        PsxAudioPauseMusic(1);
+        PsxAudioRender(out, 4000);
+        for (k = 0; k < 8000; k++) CHECK_EQ_INT(out[k], 0);
+        CHECK_EQ_INT(g_io.cd.pos, startPos);
+        CHECK_EQ_INT(g_io.cd.phase, startPhase);
+        PsxAudioPauseMusic(0);
         PsxAudioRender(out, 4000);
         {
             long bad = 0;

@@ -6,6 +6,7 @@
    round or whose light flickers, by their palettes in video memory. The race moves them at 30 ticks a second. */
 #include "functions.h"
 #include "../../platform/flight.h"
+#include "../../platform/psx/psx_io.h"
 #include "portnew.h"
 #include <math.h>
 #include <stdio.h>
@@ -356,6 +357,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
             f->map = NULL;
             f->active = 0;
             PortFlightRelease();
+            PsxAudioPauseMusic(0);
         }
         return 0;
     }
@@ -364,6 +366,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         position = *camera->camPos;
         rotation = *camera->camPos->super;
         f->active = 1;
+        PsxAudioPauseMusic(1);
         f->hidden = 0;
         f->hideScene = f->hideRoad = f->hideSky = 0;
         f->inspector = f->opening;

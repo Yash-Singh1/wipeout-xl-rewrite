@@ -10,6 +10,7 @@ static void *packet;
 static u_long *packetSlot;
 static volatile int originalLook; /* (volatile: GCC 14 at -O1 otherwise carries GouraudColours's answer across its change) */
 int PortOriginalLooks(void) { return originalLook; }
+int PortOriginalTrackIsNew(void) { return 0; }
 int PortTracing(void) { return 0; }
 int PortScreenMargin(void) { return 0; }
 char *PortNearAlloc(int bytes) { assert(bytes <= sizeof(arena)); return arena.bytes; }

@@ -25,7 +25,8 @@ Press **F6** to switch on the free camera, then finish choosing your ship.
 The course opens before the countdown. **Play** or **Enter** starts the race.
 Press **F6** during a race to explore from above your ship. Play resumes
 the race where you left it, including the countdown and any triggered events.
-Ambient scenery keeps moving while you explore.
+Ambient scenery keeps moving while you explore. Music pauses in free camera
+and continues from the same point when you return to the race.
 
 * Hold the right mouse button and drag to look, or use the arrow keys.
   Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**

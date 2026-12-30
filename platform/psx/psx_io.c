@@ -89,6 +89,13 @@ void PsxAudioRenderLocked(int16_t *out, uint32_t frames)
     }
 }
 
+void PsxAudioPauseMusic(int paused)
+{
+    PsxLock();
+    g_io.cd.musicPaused = paused != 0;
+    PsxUnlock();
+}
+
 void PsxAudioSetSurround(int headphones)
 {
     PsxLock();

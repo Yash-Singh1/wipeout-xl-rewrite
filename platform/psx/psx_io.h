@@ -58,6 +58,9 @@ void PsxSetExecHook(PsxExecHook hook);
    is heard from behind, on headphones; off, the output is the console's. */
 void PsxAudioSetSurround(int headphones);
 
+/* Pause only music. Data reads, seeks and sound effects keep their clock. */
+void PsxAudioPauseMusic(int paused);
+
 /* The lock (above), for the platform's own audio that the drive or the SPU call into (platform/music.c), while
    it changes what they play. */
 void PsxLock(void);

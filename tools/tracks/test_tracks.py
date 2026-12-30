@@ -6,9 +6,11 @@ import struct
 import tempfile
 import unittest
 
+import numpy as np
+
 import build
 import drive
-from kit import Motion, write
+from kit import Model, Motion, write
 from kit.files import opening_view, validate
 import review
 import shoot
@@ -29,6 +31,22 @@ class TrackTests(unittest.TestCase):
             out = source.with_suffix('.trk')
             write(out, track)
             self.assertEqual(out.read_bytes()[:4], b'XLT1')
+
+    def test_tube_caps(self):
+        # The game culls a single-sided face with an inward normal.
+        for inside in (False, True):
+            for axis in np.eye(3):
+                model = Model('pod')
+                model.tube([-axis, axis], 1, sides=10, ends=True, inside=inside)
+                self.assertEqual(len(model.polygons), 30)
+                for face in model.polygons[10:]:
+                    a, b, c = face.points
+                    dot = np.dot(a, np.cross(b-a, c-a))
+                    self.assertGreater(-dot if inside else dot, 0)
+                    self.assertFalse(face.both)
+        cone = Model('nose')
+        cone.tube([(0, 0, 0), (0, 0, 1)], [1, 0], sides=8, ends=True)
+        self.assertEqual(len(cone.polygons), 16)
 
     def test_opening_view(self):
         track = starter.make()

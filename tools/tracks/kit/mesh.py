@@ -232,12 +232,21 @@ class Model:
                     cc = cc[::-1] if c4 else cc
                 self.face(tri, texture, tuv, cc, lit=lit, both=both)
         if ends:
-            for ring, turn in ((rings[0], 1), (rings[-1], 0)):
-                mid = sum(ring[:-1]) / sides
+            # The ring runs clockwise looking along the tube. Its fan
+            # already faces the viewer at the first end. Map one disc
+            # across the cap so the texture also meets at shared edges.
+            angles = np.radians(np.linspace(start, start + sweep, sides + 1))
+            rim = list(zip(.5 + .5 * np.sin(angles), .5 - .5 * np.cos(angles)))
+            for end in (0, -1):
+                if not radius[end]:
+                    continue
+                ring = rings[end]
+                col = colour[end] if isinstance(colour, list) else colour
+                reverse = (end == -1) != inside
                 for k in range(sides):
-                    p = [mid, ring[k], ring[k + 1]]
-                    self.face(p[::-1] if turn else p, texture, [(.5, .5), (0, 0), (1, 0)], colour if not isinstance(colour, list)
-                              else colour[0], lit=lit)
+                    a, b = (k + 1, k) if reverse else (k, k + 1)
+                    self.face([points[end], ring[a], ring[b]], texture, [(.5, .5), rim[a], rim[b]],
+                              col, lit=lit, both=both)
         return self
 
     def lathe(self, profile, sides=12, texture=None, colour=1.0, lit=True, around=1, start=0.0, sweep=360.0, tiles=None,

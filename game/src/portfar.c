@@ -57,6 +57,7 @@ static struct {
     int            count, capacity;
 } objectMarks[MARK_SLOTS];
 static int enabled = -1;
+static double farStep = FAR_STEP;
 
 /* Live: the debug console turns it on and off. */
 static int Enabled(void)
@@ -291,6 +292,16 @@ static void BeginFarFrame(void)
     int screen = CurrentScreen & 1;
 
     if (arenaFrame[screen] != now) {
+        /* The near table resolves four units. At the old 32-unit step,
+           the front and back of a thin sign could share a bucket and
+           reverse order as the camera moved. Fit the visible range to
+           the existing table, leaving slot zero for the tail link. */
+        int nearDistance, farDistance;
+
+        farStep = FAR_STEP;
+        if (PortOriginalTrackIsNew() && PortFadeRange(&nearDistance, &farDistance)) {
+            farStep = fmax(4.0, (farDistance - FAR_START) / (FAR_BUCKETS - 2));
+        }
         arenaFrame[screen] = now;
         arenaUsed[screen] = 0;
         ClearOTagR(farTable[screen], FAR_BUCKETS);
@@ -307,7 +318,7 @@ u_long *PortFarSlot(int entry, double depth)
     }
     /* bucket 0 is the table's tail, which PortFarDraw links back into the game's table (AddPrims rewrites
        its link): whatever was put there would be cut off */
-    bucket = 1 + (int)((depth - FAR_START) / FAR_STEP);
+    bucket = 1 + (int)((depth - FAR_START) / farStep);
     bucket = bucket < 1 ? 1 : bucket >= FAR_BUCKETS ? FAR_BUCKETS - 1 : bucket;
     return farTable[CurrentScreen] + bucket;
 }
@@ -422,6 +433,7 @@ static void DrawFarScenery(void)
     if (!trackObjects) {
         return;
     }
+    PortExactDepth(PortOriginalTrackIsNew());
     for (object = trackObjects[0]; object; object = object->next) {
         PortView view;
 
@@ -438,6 +450,7 @@ static void DrawFarScenery(void)
             PortDrawObjectFar(object, &view, NULL);
         }
     }
+    PortExactDepth(0);
 }
 
 /* The ships the game left out for their distance, drawn as DrawShips draws the near ones. */

@@ -385,9 +385,11 @@ def sponsors(s):
         ('ffffff', lambda p: letters(p, 'PIT', 44, 8, 24, 1.45, .69, .32, .09))])
     m = s.t.model('pitgate').move(lane[2].back.at(-1, 450, 0), 90)
     m.box(-180,920,-740,-230,-300,300,black)
-    m.box(-180,180,-740,3850,-230,230,steel)
-    m.box(-260,3420,2680,3910,-250,260,black)
-    m.face([(-200,3850,-260),(3360,3850,-260),(3360,2740,-260),(-200,2740,-260)],
+    # The display is the front of the enclosure. Neither the mounting
+    # post nor a second dark face extends behind the lettering.
+    m.box(-180,180,-740,2680,-230,230,steel)
+    m.box(-260,3420,2680,3910,-250,260,black, sides='lrftu')
+    m.face([(-260,3910,-250),(3420,3910,-250),(3420,2680,-250),(-260,2680,-250)],
            pit, lit=False)
     for at, distance, height, ad, angle in [
             (3.84, -6010, 2220, flux, -29), (5.74, 5810, 2440, soda, 40),
@@ -539,9 +541,11 @@ def make():
         for j, at in enumerate(s.row(a, b, 9300)):
             m = s.model(at, 6150*side, 700, 2010)
             if m:
-                m.tube([(0, 0, -4700), (0, 0, -3600), (0, 0, 3600), (0, 0, 4700)],
-                       [970, 2020, 2020, 970], 10, foil if j % 3 else steel, around=4, ends=True)
-                m.tube([(0, 0, -4320), (0, 0, -3720)], 1660, 10, hatch, around=5)
+                # Join the docking collar to the hull on a shared ring.
+                # The hatch has a flat, sealed end and a bevel at its lip.
+                m.tube([(0, 0, -4700), (0, 0, -4560), (0, 0, -4220), (0, 0, -3600),
+                        (0, 0, 3600), (0, 0, 4700)],
+                       [970, 1190, 1190, 2020, 2020, 970], 10, foil if j % 3 else steel, around=5, ends=True)
                 m.box(-610, 610, 1810, 2440, -1180, 1180, hatch)
                 m.box(-4350, 4350, -2040, -1290, -490, 490, steel)
     # The two materials meet on shared meridians. Continue the skirt
