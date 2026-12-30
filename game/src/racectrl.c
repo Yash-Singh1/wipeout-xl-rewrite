@@ -1,5 +1,6 @@
 #include "functions.h"
 #include "../../platform/flight.h"
+#include "../../platform/psx/gte.h"
 #include "racectrl.h"
 #include "sfx.h"
 #include "portorig.h" /* Port: the original Wipeout's tracks */
@@ -358,7 +359,10 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
             if (!portFlight.available) portFlight.request = 0;
             if ((portFlight.request || portFlight.active) &&
                 PortFlightFrame(&raceCamera, track, shipIndex[ownShip].nearTrkSect)) {
-                /* Keep the normal race state parked while the camera flies. */
+                /* Change the focal length for the entire free-camera pass,
+                   including the sky and distant scenery, then restore it. */
+                int focal = GteReadControl(26);
+                if (!portFlight.studio.model) SetGeomScreen((int)(focal*portFlight.zoom + .5f));
                 shipClassIndex = gameData->shipClass;
                 clipLevel = gameData->trackNum;
                 quadIndex = CurrentScreen * 300;
@@ -389,6 +393,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                 }
                 AddPrim(OT[CurrentScreen]+8191,back);
                 Swap();
+                SetGeomScreen(focal);
                 continue;
             }
             if(raceType==RACE_TIME_TRIAL) RecordKeypresses(shipIndex);

@@ -104,3 +104,47 @@ def intrusions(track):
             if polygon:
                 seen.add(name)
                 yield '%s intersects section %d at %.2f' % (name, i, sec.place)
+
+
+def coplanar_overlaps(track):
+    """Find overlapping, same-facing opaque polygons within each model.
+    Work before PRM rounding, which can turn a shared plane into two
+    almost coincident planes. Opposite-facing internal caps are harmless.
+    """
+    def separated(a, b):
+        # A separating edge on either convex face rules out an overlap.
+        # Leave two world units for integer rounding at a shared seam.
+        for x, y in np.diff(np.vstack([a, a[0]]), axis=0):
+            length = np.hypot(x, y)
+            if length < 1:
+                continue
+            axis = np.array([-y, x]) / length
+            u, v = a @ axis, b @ axis
+            if min(u.max(), v.max()) - max(u.min(), v.min()) <= 2:
+                return True
+        return False
+
+    for model in track.models:
+        planes = {}
+        for index, face in enumerate(model.polygons):
+            if face.glow:
+                continue
+            points = np.asarray(face.points)
+            normal = np.cross(points[1]-points[0], points[2]-points[0])
+            length = np.linalg.norm(normal)
+            if length < 1:
+                continue
+            normal = normal / length
+            distance = points @ normal
+            if np.ptp(distance) > 1:
+                continue
+            key = (*np.rint(normal*10000), round(distance[0]))
+            flat = np.delete(points, np.argmax(abs(normal)), axis=1)
+            lo, hi = flat.min(0), flat.max(0)
+            others = planes.setdefault(key, [])
+            for j, other, low, high in others:
+                if (np.minimum(hi, high) - np.maximum(lo, low) <= 2).any():
+                    continue
+                if not separated(flat, other) and not separated(other, flat):
+                    yield '%s: faces %d and %d overlap on the same plane' % (model.name, j, index)
+            others.append((index, flat, lo, hi))

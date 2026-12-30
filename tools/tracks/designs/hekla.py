@@ -56,9 +56,10 @@ def make():
             m.lathe([(4940, -18500), (4730, 900), (3950, 2880), (2120, 6130),
                      (2370, 9020), (2570, 9210), (2120, 9210)], 12, [soot, steel, steel, steel, soot, soot], around=6)
             for x in (-2410, 2410):
-                m.tube([(x, -6400, 4180), (x, 13470, 4180)], 737, 8, soot, around=4)
-                for y in (9840, 11750):
-                    m.tube([(x, y, 4180), (x, y+950, 4180)], 750, 8, colour=(.73, .21, .12))
+                bands = [-6400, 9840, 10790, 11750, 12700, 13470]
+                for i,(y,end) in enumerate(zip(bands,bands[1:])):
+                    m.tube([(x,y,4180), (x,end,4180)], 737, 8, None if i%2 else soot,
+                           colour=(.73,.21,.12) if i%2 else 1, around=4)
     # Hot rock is close to the track only along the faults. Each column of
     # steam rises on its own period and is blown across the field.
     for a, b, side in [(3, 4.4, 1), (9.8, 11.4, -1), (12.78, 14.4, 1), (12.93, 14.24, -1),
@@ -71,6 +72,7 @@ def make():
                 continue
             m = s.model(at, 5240*side, 1300, moving=True)
             t.light.lamp(m.to((-side*2520, 1520, 0)), (3.2, .52, .12), 9680)
+            m.name = 'Vent%d' % len(t.models)
             for y, r in [(0, 3700), (3720, 5920)]:
                 m.face([(-r, y+r, 0), (r, y+r, 0), (r, y-r, 0), (-r, y-r, 0)], steam, glow=True, both=True, lit=False)
             t.motion.keys(m, [(0, m.place), (115, m.place+V(1820*side, 2670, 470)), (207, m.place)], phase=j*53)
@@ -82,6 +84,7 @@ def make():
     for at, side, cue in [(13.26, -1, 12.67), (13.77, 1, 13.19)]:
         for i in range(9):
             m = s.model(at, side*5100, -2300, moving=True)
+            m.name = 'Ejecta%d' % len(t.models)
             r = s.rng.uniform(74, 288)
             m.lathe([(0,-r*1.6), (r,0), (0,r*.92)], 5, [lava, basalt], lit=False, colour=[1.73, 1.1])
             duration = 53 + i*3
@@ -89,5 +92,22 @@ def make():
             arc = [(i*3+round(u*duration), m.to((u*x*side, 4*h*u*(1-u), u*z)), (u*260, u*490, 0))
                    for u in np.linspace(0, 1, 9)]
             t.motion.keys(m, arc, trigger=cue)
+    # A fissure opens across the jump. Keep the crossing part of each
+    # trajectory high and put both ends down in the lava, off the deck.
+    ember = t.texture('ember', halo(32, 'ff5f13', power=2.3), kind='glow')
+    for i in range(12):
+        side = (-1,1)[i%2]
+        m = s.model(13.69,side*10200,-2850,moving=True)
+        m.name = 'Firefall%d' % (i+1)
+        r = s.rng.uniform(240,610)
+        m.lathe([(0,-r),(r,0),(.76*r,.66*r),(0,r)],6,[lava,lava,basalt],lit=False,colour=[1.8,1.15,.94])
+        for sign in (-1,1):
+            m.face([(sign*r*3,3*r,0),(0,3*r,sign*r*3),(0,-3*r,sign*r*3),(sign*r*3,-3*r,0)],
+                   ember,lit=False,both=True,glow=True)
+        h = s.rng.uniform(8700,13500)
+        z = s.rng.uniform(-5100,7100)
+        arc = [(i*2+round(u*(81+i)),m.to((-side*20600*u,4*h*u*(1-u),z*u)),(u*430,u*290,0))
+               for u in np.linspace(0,1,13)]
+        t.motion.keys(m,arc,trigger=12.58,lap=2)
     t.opening_view = (152, 146, 8400)
     return t

@@ -34,7 +34,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('names', nargs='*')
     parser.add_argument('--new', type=Path, help='create an editable design and exit')
-    parser.add_argument('--check', action='store_true', help='reject scenery obstructing any lane')
+    parser.add_argument('--check', action='store_true', help='check lane clearance and report overlapping model faces')
     parser.add_argument('--review', action='store_true', help='check clearance, draw a plan and test each route in the game')
     parser.add_argument('--frames', type=int, default=9000, help='fields per review run, including menu input')
     parser.add_argument('--plan', type=Path, help='a folder for the maps')
@@ -66,6 +66,8 @@ def main():
         track = runpy.run_path(source)['make']() if external else importlib.import_module('designs.' + name).make()
         print('== %s (%s)' % (track.name, source), flush=True)
         if args.check or args.review:
+            for warning in clearance.coplanar_overlaps(track):
+                print('warning:', warning, file=sys.stderr)
             problems = list(clearance.intrusions(track))
             if problems:
                 sys.exit('\n'.join(problems))

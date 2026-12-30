@@ -364,44 +364,51 @@ class Motion:
 
 # ---- the whole ----
 
-def menu_model(road, colours, name):
-    """The track's model for the class menu: a ribbon with sides, as XL's own are, 488 units from its middle."""
-    S = road.sections
-    pts = np.array([s.centre for s in S])
+def menu_model(road, colours, name, landmarks=None):
+    """Build a small solid viaduct with a separate deck for each branch.
+    Reserve roughly half the vertex budget for the course's landmarks."""
+    pts = np.array([s.centre for s in road.sections])
     mid = (pts.min(0) + pts.max(0)) / 2
-    k = 488 / np.abs(pts - mid)[:, [0, 2]].max()
-    m = mesh.Model(name)
-    wide, thick = 25.0, 9.0
-    lift = 1.5
-    line = lambda l: (np.array([(l.mid[0] - mid[0]) * k, (l.mid[1] - mid[1]) * k * lift, (l.mid[2] - mid[2]) * k]), l.out)
-    side_colour, top_a, top_b, start = [np.asarray(c, float) for c in colours]
-    heights = pts[:, 1]
-    n = len(S)
-    step = 2
-    i = 0
-    while i < road.main:
-        j = min(i + step, road.main)
-        jump = [q for q in range(i, j) if S[q].flags & layout.JUMP]
-        if jump:
-            j = jump[0] + 1
-        p, po = line(S[i].back)
-        q, qo = line(S[j - 1].front)
-        f = lambda x: (x[1] / k / lift + mid[1] - heights.min()) / max(1, np.ptp(heights))
-        ca, cb = top_a * (1 - f(p)) + top_b * f(p), top_a * (1 - f(q)) + top_b * f(q)
-        if i <= road.start < j:
-            ca = cb = start
-        w0, w1, t = po * wide, qo * wide, np.array([0, thick, 0])
-        a, b, c, d = q - w1, q + w1, p + w0, p - w0
-        m.face([a, b, c, d], None, None, [cb, cb, ca, ca], both=True, lit=False)
-        for u, v, cu, cv in ((a, d, cb, ca), (c, b, ca, cb)):
-            m.face([u, v, v - t, u - t], None, None, [side_colour * .9, side_colour * .9, side_colour * .3, side_colour * .3], both=True,
-                   lit=False)
-        i = j
-    for sec, i in [(lane['sections'], i) for lane in road.lanes for i in range(0, len(lane['sections']), step)]:
-        p, po = line(sec[i].back)
-        q, qo = line(sec[min(i + step, len(sec)) - 1].front)
-        m.face([q - qo * wide * .7, q + qo * wide * .7, p + po * wide * .7, p - po * wide * .7], None, None, side_colour, both=True, lit=False)
-    m.pivot = (0, 0, 0)
+    scale = 444 / np.abs(pts - mid)[:, [0, 2]].max()
+    m = mesh.Model(name, mesh.Light(), pivot=(0, 0, 0))
+    side, low, high, start = np.array(colours, float)
+    step = max(1, math.ceil(len(pts)/114))
+    depth = np.array([0, 18, 0])
+
+    def project(p):
+        return (p - mid) * scale * [1, 1.45, 1]
+
+    def edge(line, width):
+        centre = project(line.mid)
+        t = (line.mid[1]-pts[:,1].min()) / max(1, np.ptp(pts[:,1]))
+        return centre-width*line.out, centre+width*line.out, low*(1-t)*.65 + high*(.52+.48*t)
+
+    def deck(sections, width, main):
+        i = 0
+        while i < len(sections):
+            j = min(i+step, len(sections))
+            for k in range(i,j):
+                if sections[k].flags & layout.JUMP:
+                    j = k+1
+                    break
+            a,b,ca = edge(sections[i].back, width)
+            d,c,cb = edge(sections[j-1].front, width)
+            if main and i <= road.start < j:
+                ca = cb = start
+            m.face([a,b,c,d], colour=[ca,ca,cb,cb], both=True, lit=False)
+            for x,y in ((a,d),(c,b)):
+                m.face([x,y,y-depth,x-depth], colour=[side*1.3,side*1.3,side*.42,side*.42], both=True, lit=False)
+            m.face([a-depth,b-depth,c-depth,d-depth],colour=side*.5,both=True,lit=False)
+            i = j
+
+    deck(road.sections[:road.main], 17, True)
+    for lane in road.lanes:
+        deck(lane['sections'], 10, False)
+    for i in range(0,road.main,max(1,road.main//11)):
+        m.move(project(road.sections[i].back.mid))
+        m.box(-10,10,-68,-9,-10,10,colour=side*1.5,taper=.8)
+    if landmarks:
+        landmarks(m,road,project)
     return m
 
 
@@ -518,7 +525,7 @@ def write(path, track):
     pit = (0, 0)
     if road.pits:
         pit = road.numbers[road.pits[0]], road.numbers[road.pits[0] + 1]     # the two sections it leaves the road from
-    menu, _ = mesh.write([menu_model(road, track.menu_colours, track.model_name)], [])
+    menu, _ = mesh.write([menu_model(road, track.menu_colours, track.model_name, track.menu_landmarks)], [])
     info = struct.pack('<32s16s7iI48s', track.name.encode(), track.model_name.encode(), track.ship_class, road.numbers[road.start], -track.sky_height,
                        pit[0], pit[1], track.weather, track.order, opening_view(track), track.text.upper().encode())
     parts = [info, trv, trf, trs, vew, sequence(library), ttf, sequence(scene_tims), sequence(sky_tims), scene, sky, tex, check,

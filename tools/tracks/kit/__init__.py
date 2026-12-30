@@ -18,6 +18,7 @@ class Track:
         self.seconds = (25, 25, 25)             # each gate's, measured with tools/checkpoint_times.py
         self.text = ''                          # a line about it in the menu
         self.weather = 0                        # 1 rain, 2 snow
+        self.menu_landmarks = None              # optional (model, road, project) callback
         self.menu_colours = ((.5, .5, .5), (.3, .3, .3), (.8, .8, .8), (1, .8, .1))
 
     def tile(self, name, picture):

@@ -6,7 +6,7 @@ from PIL import Image
 from kit import Profile, Track, Light, place, roads, sky
 from kit.layout import SPEED_UP
 from kit.paint import canvas, grain, mix, noise, on_wall, rgb, written
-from . import _routes, _passages
+from . import _routes, _passages, _miniatures
 
 ART = Path(__file__).resolve().parents[1] / 'art'
 # Menu order also selects the corresponding road art and lighting.
@@ -64,6 +64,15 @@ def horizon(t):
     img[:, :64] = mix(img[:, -64:], img[:, :64], np.linspace(0, 1, 64)[None, :, None])
     img = np.roll(img[:, :1280], [330, 114, -245, -600][row], axis=1)
     low, high = [(-24, 28), (-13, 38), (-17, 34), (-26, 28)][row]
+    if row != 2:
+        # Carry the clouds beyond the top of the source panorama, then
+        # fade into the cap. Preserve the original horizon and scale.
+        blend = np.linspace(0, 1, 64)[:,None,None]
+        cap = np.mean(img[:8], axis=(0,1))
+        upper = img[:64][::-1]*blend**2 + cap*(1-blend**2)
+        img = np.concatenate([upper,img])
+        slope = np.tan(np.radians(high))
+        high = np.degrees(np.arctan(slope + (slope-np.tan(np.radians(low)))/3))
     if row == 2:
         # Keep the summit low in the frame. Continue the ash column up
         # into the cap, fading to a common colour before the last row.
@@ -153,6 +162,7 @@ def course(index):
     t = Track(name, ['karman', 'theed', 'kobe', 'hekla', 'tibanna'][index], speed, index, plan(), Light(*LIGHTS[index]))
     t.text = text
     t.seconds = [(20, 21, 20), (22, 21, 21), (18, 18, 19), (18, 19, 18), (20, 20, 20)][index]
+    t.menu_landmarks = getattr(_miniatures, t.model_name)
     t.menu_colours = (rgb(base), rgb(accent)*.75, rgb(white), (1, .92, .2))
     t.weather = int(index == 2)
     road_art(t)
@@ -213,7 +223,7 @@ class Stage:
             m.box(x-440, x+440, -1200, 5630, -450, 450, metal, taper=.72)
             m.box(x-580, x+580, 3700, 5150, -600, 600, metal)
             m.box(x-390, x+390, 3960, 4860, -635, -605, colour=rgb(ink), lit=False)
-        m.box(-3350, 3350, 3750, 5150, -405, 395, metal)
+        m.box(-3350, 3350, 3750, 5070, -405, 395, metal)
         m.face([(-2710, 5110, -440), (2710, 5110, -440), (2710, 3780, -440), (-2710, 3780, -440)], banner, lit=False)
         self.shade(0)
 
@@ -237,7 +247,7 @@ class Stage:
         for at in self.row(a, b, spacing):
             m = self.model(at, side*2490, radius=210, upright=False)
             if m:
-                m.box(-65, 65, -500, height, -65, 65, self.tex(1))
+                m.box(-65, 65, -500, height-640, -65, 65, self.tex(1), sides='lrfbu')
                 m.box(-105, 105, height-640, height, -94, 94, lamp, lit=False)
 
     def circle(self, model, radius, period, phase=0, bank=12):

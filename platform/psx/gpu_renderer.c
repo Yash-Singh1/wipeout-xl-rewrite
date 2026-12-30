@@ -942,7 +942,15 @@ static void SubmitRanges(void)
         }
         command.pass = 0;
         command.blend = Blended(s);
-        if (s->semi == 2) {
+        if (portFlight.active && range->depth && Blended(s)) {
+            /* A lamp and its halo can trade ordering-table slots during an
+               orbit. Resolve the solid texels now and composite the rest
+               against the finished depth buffer below. */
+            if (passes & PALETTE_OPAQUE) {
+                command.pass = 1;
+                AppendCommand(&pending, command, &previousPass, &previousBlend);
+            }
+        } else if (s->semi == 2) {
             if (passes & PALETTE_OPAQUE) {
                 /* Without any semi texels, pass zero is equivalent to pass one
                    and can share a draw with the next ordinary colour command. */
@@ -956,6 +964,15 @@ static void SubmitRanges(void)
             }
         } else {
             AppendCommand(&pending, command, &previousPass, &previousBlend);
+        }
+    }
+    if (portFlight.active) {
+        for (int i = 0; i < rangeCount; i++) {
+            const DrawRange *range = &queuedRanges[i];
+            if (range->depth && Blended(&range->state) && (range->passes & PALETTE_BLENDED)) {
+                DrawCommand transparent = {range->first, range->count, 2, range->state.semi == 2 ? 2 : 1};
+                AppendCommand(&pending, transparent, &previousPass, &previousBlend);
+            }
         }
     }
     ExecuteCommand(&pending, &previousPass, &previousBlend);

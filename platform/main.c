@@ -423,6 +423,9 @@ int main(int argc, char **argv)
     if (portConfig.muted) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     }
+#ifdef SDL_PLATFORM_MACOS
+    if (portConfig.hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+#endif
     /* WIPEOUT_NO_GAMEPAD: the controllers are not touched at all (only a test script's virtual pads start
        them, pad_sdl.c), so the game starts with the keyboard even when the system's controller service
        hangs every program that asks it */

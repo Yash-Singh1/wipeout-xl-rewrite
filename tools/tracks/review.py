@@ -1,6 +1,5 @@
 """Test a built track in the game and translate its control log back to design coordinates."""
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 import drive
 from kit.layout import PIT_LANE
@@ -81,8 +80,8 @@ def run(track, path, frames):
         result['events'] = [e for e in events if e['lap'] == 1]
         return dict(**result, sheet=sheet.name)
 
-    with ThreadPoolExecutor(2) as pool:
-        results = list(pool.map(test, ['main', *lanes, *shoulders]))
+    # Each route launches a game process. Close it before starting the next.
+    results = [test(name) for name in ['main', *lanes, *shoulders]]
     report = path.with_suffix('.json')
     report.write_text(json.dumps(dict(track=track.name, model=track.model_name, driver=DRIVER, routes=results), indent=2) + '\n')
     for r in results:

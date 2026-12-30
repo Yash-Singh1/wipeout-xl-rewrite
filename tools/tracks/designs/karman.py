@@ -122,7 +122,7 @@ def catch_tower(s):
         m.box(-2010, 2010, 13940, 14460, 2450, 6980, black, sides='lrfb')
         for x in range(-1800, 1801, 600):
             m.box(x-52, x+52, 13990, 14400, 2800, 6970, steel)
-            m.box(-1980, 1980, 13990, 14400, x+4920, x+5010, steel)
+            m.box(-1980, 1980, 14030, 14360, x+4920, x+5010, steel)
     # Heavy legs, an open lift shaft and diagonal ties, seen through the
     # gap between decks. Keep the carriage guide rails on the near side.
     mast = centre+V(0, 0, 18500)
@@ -131,14 +131,14 @@ def catch_tower(s):
         for sign in (-1, 1):
             for z in (-3240, 3240):
                 x = sign*3240
-                m.box(x-510, x+510, 0, 24000, z-510, z+510, steel, tile=4500)
+                m.box(x-510, x+510, 140, 23900, z-510, z+510, steel, tile=4500)
             for j in range(4):
                 y = j*6000
                 z = 3240*sign
                 strut(m, (-3240, y, z), (3240, y+6000, z), 440, foil)
                 strut(m, (z, y, 3240), (z, y+6000, -3240), 440, foil)
             x = sign*2700
-            m.box(x-210, x+210, 0, 24000, -4170, -3550, colour=yellow, lit=False)
+            m.box(x-210, x+210, 200, 23950, -4170, -3550, colour=yellow, lit=False)
         for y in range(0, 24000, 6000):
             m.box(-3890, 3890, y, y+640, -3890, 3890, black)
     # The locking jaws slide along the overhead beams. Both stop
@@ -195,7 +195,7 @@ def catch_tower(s):
                        black, both=True)
                 strut(m, edge(a,-1480), edge(b,-1480), 265, colour=rgb(ink), lit=False)
                 top, bottom = (a, b) if i % 2 else (b, a)
-                strut(m, edge(top,-230), edge(bottom,-1470), 245, steel)
+                strut(m, edge(top,-230), edge(bottom,-1470), 245 if i%2 else 205, steel)
             sec.light *= 1.18
     for sec in [*s.r.sections[merge:merge+2], lane[-1]]:
         sec.tiles = [apron, apron]
@@ -368,7 +368,7 @@ def sponsors(s):
         for side in (-1, 1):
             u = side*(w+70)
             m.box(u-80,u+80,-h-120,h+120,-160,10,steel)
-            strut(m, (side*w*.62,-h,110), (0,-height-400,110), 300, steel)
+            strut(m, (side*w*.62,-h,110), (side*140,-height-400,110), 300, steel)
         edge = m.matrix.T @ (s.r.point(s.r.s(at), np.sign(distance)*1600, -460)-m.place)
         strut(m, (0,-height-400,110), edge, 460, black)
 
@@ -397,7 +397,7 @@ def sponsors(s):
     m.box(-180,920,-740,-230,-300,300,black)
     # The display is the front of the enclosure. Neither the mounting
     # post nor a second dark face extends behind the lettering.
-    m.box(-180,180,-740,2680,-230,230,steel)
+    m.box(-180,180,-230,2680,-230,230,steel,sides='lrfb')
     m.box(-260,3420,2680,3910,-250,260,black, sides='lrftu')
     m.face([(-260,3910,-250),(3420,3910,-250),(3420,2680,-250),(-260,2680,-250)],
            pit, lit=False)
@@ -507,8 +507,21 @@ def freight(s):
             m.face([a,b,corner(i+1,0),corner(i,0)], pad if i==3 else surface,
                    uv=[(0,1),(0,0),(1,0),(1,1)], both=True, lit=False)
             m.face([a,b,b-V(0,850,0),a-V(0,850,0)], black, both=True)
-            strut(m, a+V(0,230,0), b+V(0,230,0), (240,470), metal)
-            strut(m, a-V(0,1450,0), b-V(0,1450,0), 235, metal)
+            # Each rail follows a concentric arc. Neighbouring spans use
+            # the same four corner points, including on the banking.
+            for h,w,depth in [(235,120,235),(-1450,117,117)]:
+                def section(j):
+                    angle = (j-4)*.114
+                    out = V(np.sin(angle),0,np.cos(angle))
+                    centre = corner(j,hand,h) + out*hand*w
+                    return [centre+out*x+V(0,y,0) for x,y in [(-w,depth),(w,depth),(w,-depth),(-w,-depth)]]
+                left,right = section(i),section(i+1)
+                for j in range(4):
+                    m.face([left[j-1],left[j],right[j],right[j-1]],metal,both=True)
+                if i == 0:
+                    m.face(left,metal,both=True)
+                if i == 7:
+                    m.face(right,metal,both=True)
             strut(m, a-V(0,730,0), b-V(0,1450,0), 170, metal)
     for i in (0,8):
         a,b = corner(i,-1),corner(i,1)
@@ -602,15 +615,15 @@ def make():
     for j, (at, x, h, angle) in enumerate([(.42, 11200, 3800, 63), (5.42, -11900, 3950, -48),
                                            (15.5, 12400, 3900, 18), (4.74, 0, 5790, -84)]):
         m = s.model(at, x, h, moving=True)
+        m.name = ['FuelTender','OrbitalLaunch','DockedTanker','Flyover'][j]
         p = m.place
         m.move(p, 0 if j == 3 else 20+j*45, pitch=angle)
-        profile = [(1630, -9300), (1630, -4300), (1630, 0), (1630, 3100), (1580, 5400),
+        profile = [(1630, -9300), (1630, -7400), (1630, -7170), (1630, -4300), (1630, 0), (1630, 3100), (1580, 5400),
                    (1230, 7350), (690, 8840), (0, 9700)]
-        m.lathe(profile, 10, foil, around=5, sweep=225, start=-112.5, both=True, colour=1.35)
-        m.lathe(profile, 6, hatch, around=3, sweep=135, start=112.5, both=True, colour=.59)
+        m.lathe(profile, 10, [foil, steel] + [foil]*(len(profile)-3), around=5, sweep=225, start=-112.5, both=True, colour=1.35)
+        m.lathe(profile, 6, [hatch, steel] + [hatch]*(len(profile)-3), around=3, sweep=135, start=112.5, both=True, colour=.59)
         m.lathe([(0, -9070), (1470, -9070), (1490, -9300), (1630, -9300)], 16,
                 [steel, hatch, foil], around=8, both=True)
-        m.lathe([(1640, -7400), (1640, -7170)], 16, steel, around=8)
         for k in (-1, 1):
             for y, reach, height, root in [(-9000, 3550, 5300, 1440), (4460, 2390, 3030, 940)]:
                 outline = [(k*root, y), (k*reach, y), (k*reach, y+height*.32), (k*root, y+height)]
@@ -642,7 +655,7 @@ def make():
             m.tube([(0,y,0), (0,y+490,0)], 2610, 12, hatch, around=6)
         for z in (-1620, 1620):
             strut(m, (-4940, -3280, z), (-4600, 2230, z), 680, steel)
-            strut(m, (-4600, 2230, z), (-1430, 3580, z*hand), 680, foil)
+            strut(m, (-4600, 2230, z), (-1430, 3580, z*hand), 590, foil)
     # An entire wheel rises above the far lobe, viewed edge-on heading
     # west, then face-on through the switchback. Its axis is world Z.
     pivot = V(149000, 19400, 175000)
@@ -653,7 +666,7 @@ def make():
     for i in range(0, 32, 4):
         a = V(np.cos(i*np.pi/16), np.sin(i*np.pi/16), 0)
         for sign in (-1, 1):
-            strut(m, a*2500+V(0,0,sign*5400), a*16800, 950, foil)
+            strut(m, a*2500+V(0,0,sign*5400), a*16800, 950 if sign == 1 else 860, foil)
         strut(m, a*14500, a*19600, 2100, hatch)
         strut(m, a*19500, a*20400, 890, colour=(1,.44,.16), lit=False)
     t.motion.spin(m, 'z', 2180)
@@ -708,6 +721,7 @@ def make():
     # The approach to the jump runs through the bearing of a rotating habitat.
     for n, at in enumerate([6.55, 17.28, 17.45, 17.62]):
         m = s.model(at, 0, 1620, moving=True)
+        m.name = 'DockRing%d' % n
         radius = 5940 if 1 <= n <= 3 else 5330
         rim(m, radius, 1290, [hatch, foil, foil, foil]*4, mount=steel, lamps=n != 0)
         if n:

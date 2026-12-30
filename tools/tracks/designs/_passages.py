@@ -73,8 +73,10 @@ def build(s, covers):
                     continue
                 if portal or i % (5 if shape is VIADUCT else 4) == 0:
                     width = 940 if portal or shape in (VIADUCT, LOGGIA) else 520
-                    for a, b in zip(rim, rim[1:]):
-                        strut(m, a, b, width, stone, colour=1.52)
+                    # Recess successive courses so their faces do not
+                    # sit in the same plane at the spring of the arch.
+                    for k,(a,b) in enumerate(zip(rim, rim[1:])):
+                        strut(m, a, b, width-55*k, stone, colour=1.52)
                     tip = rim[2 if shape in (LOGGIA, DOCK, HALL) else 1]
                     foot = tip-side*line.out*(width*.53)
                     strut(m, foot-line.up*650, foot+line.up*120, 155, colour=lamp, lit=False)

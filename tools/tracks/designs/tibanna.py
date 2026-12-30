@@ -21,12 +21,12 @@ def make():
     m.face([(-3210,4170,-165), (-220,4170,-165), (-220,3380,-165), (-3210,3380,-165)], pit, lit=False)
     for at in s.row(.23, .75, 3300):
         m = s.model(at, -2950)
-        m.box(-120, 120, -430, 1170, -180, 180, iron)
+        m.box(-120, 120, -430, 610, -180, 180, iron, sides='lrfbu')
         m.box(-150, 150, 610, 1170, -210, 210, colour=(1,.17,.08), lit=False)
     # The inhabited decks taper to a needle far beneath the promenades.
     # In the lower district the ship looks up at their shadowed bellies.
     for a, b, side, high in [(35, 2, 1, -2200), (1.4, 3.4, -1, -1800), (5.2, 7.6, 1, -1200),
-                              (7.7, 10, -1, -6200), (21.3, 23.3, -1, 6400), (25, 28.4, 1, 5610),
+                              (7.7, 10, -1, -6200), (22.53, 23.3, -1, 6400), (25, 28.4, 1, 5610),
                               (27.7, 29, -1, -4210), (30, 32, 1, 2200), (32.2, 35.6, -1, -1820)]:
         for j, at in enumerate(s.row(a, b, 18300)):
             scale = [1, .65, 1.45][j % 3]
@@ -70,12 +70,12 @@ def make():
     for j, y in enumerate((-9900, -3400, 3100, 9600)):
         pivot = centre+V(0, y, 0)
         rim = t.model('rim%d' % j).move(pivot)
-        rim.lathe([(7400, -2480), (9330, -2080), (9330, -1590), (7400, -1350)], 24, shell, around=12)
-        rim.lathe([(9260, -1590), (9260, -1280)], 24, colour=gold, lit=False)
+        rim.lathe([(7340, -2480), (9330, -2080), (9330, -1590)], 24, shell, around=12)
+        rim.lathe([(9330,-1590), (9330,-1280), (7340,-1190)], 24, colour=[gold, (.32,.24,.2)], lit=False)
         rotor = t.model('rotor%d' % j, pivot=pivot)
         for a in range(0, 360, 15):
             rotor.move(pivot, a)
-            strut(rotor, (-780, -1150, 7950), (0, 3380, 10070), 1230, shell)
+            strut(rotor, (-780, -620, 8190), (0, 3360, 9900), 1050, shell)
         t.motion.spin(rotor, 'y', 540 if j % 2 else 790)
     for i, at in enumerate(s.row(10.8, 20.26, 8350)):
         m = s.model(at)
@@ -98,13 +98,31 @@ def make():
                810, 8, windows, around=4, ends=True)
         m.lathe([(1080, -900), (1080, 700)], 8, shell, around=4)
     # A few refinery tugs make the depth of the open approaches legible.
-    for i, at in enumerate([7.57, 7.57, 21.36]):
+    for i, at in enumerate([7.57, 7.57, 27.36]):
         m = s.model(at, 0, 5330+i*1260, moving=True)
         m.move(m.place)
         m.tube([(0, 0, -1940), (0, 0, 310), (0, 0, 2180)], [490, 740, 130], 6, shell, ends=True)
         m.box(-2180, 2180, -200, 150, -610, 310, windows)
         for x in (-1910, 1910):
             m.tube([(x, 0, -1820), (x, 0, 540), (x, 0, 960)], [400, 380, 160], 6, windows, ends=True)
+        m.name = 'GasTug%d' % (i+1)
         s.circle(m, 15400 + 3800*i, 512, phase=i*24, bank=7)
+    # As the road unwinds from the shaft, a collector coasts overhead.
+    # Slung tanks, lifting cells and a row of hot intakes on the belly.
+    barge = s.model(21.77, up=10450, moving=True)
+    barge.name = 'CloudHarvester'
+    barge.tube([(-14600,0,0),(-10400,0,0),(7000,0,0),(11900,1800,0)],
+               [1120,2700,3110,760], 8, shell, ends=True, around=4)
+    for z in (-4310,4310):
+        barge.tube([(-10700,2170,z),(-7860,2170,z),(7040,2170,z),(9900,2170,z)],
+                   [480,2340,2340,430],8,windows,ends=True,around=4)
+        for x in (-6100,4900):
+            strut(barge,(x,0,0),(x,2170,z),1370 if z>0 else 1200,iron)
+    for x in range(-8300,8100,2900):
+        barge.tube([(x,-2100,0),(x,-4220,0),(x,-4470,0)], [1030,1270,780], 8,iron,ends=True)
+        barge.tube([(x,-4500,0),(x,-4640,0)], 730, 8, colour=gold,lit=False,ends=True)
+    t.motion.keys(barge,[(0,barge.to((-32000,6400,2500))), (42,barge.to((-4600,-2190,0))),
+                         (78,barge.to((12700,-1430,0))), (172,barge.to((74000,24650,8000)))],
+                  trigger=20.41)
     t.opening_view = (98, 146, 8400)
     return t

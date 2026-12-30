@@ -81,11 +81,12 @@ def make():
                         (-side*890, -18200, -w)], falls, colour=[1.3, 1.3, .55, .55], both=True, lit=False, split=5000)
                 m.box(-570, 570, h-130, h+160, -w, w, water)
                 m.box(min(side*240, side*2680), max(side*240, side*2680),
-                      -18400, h-110, -w, w, cliff, tile=6500, top=trees)
+                      -18400, h-110, -w-130, w+130, cliff, tile=6500, top=trees)
                 # Break the sheet against a ledge at road level. Short
                 # glints travel down the face, ending in a fan of foam.
-                m.box(-980, 980, -3210, -990, -w, w, cliff, taper=.9, top=water)
+                m.box(-980, 980, -3210, -990, -w-220, w+220, cliff, taper=.9, top=water)
                 spray = s.model(at, side*(4650+470*np.sin(j)-970), -970, moving=True)
+                spray.name = 'Spray%d' % len(t.models)
                 for dz in np.linspace(-w, w, 6):
                     height = s.rng.integers(340, 1070)
                     spray.face([(-side*1550, height, dz-390), (-side*1180, height, dz+670),
@@ -96,8 +97,8 @@ def make():
                                       (26, spray.place)], phase=j*11)
             elif j % 4 != 3:
                 p = m.place
-                for dz in s.rng.uniform(-2370, 2370, 3):
-                    m.place = p + m.matrix[:, 2]*dz
+                for k,dz in enumerate(s.rng.uniform(-2370, 2370, 3)):
+                    m.place = p + m.matrix[:, 2]*dz + m.matrix[:, 0]*(k-1)*390
                     h = s.rng.integers(2800, 7200)
                     m.lathe([(760, -6000), (1130, 1200), (840, h*.7), (0, h)], 6, trees, around=3)
     # The spillway is above the low line and below the eye of a pilot
@@ -121,14 +122,14 @@ def make():
             x = side*3340
             m.box(x-540, x+540, -13900, 3470, -700, 700, limestone, colour=1.68)
             m.box(x-790, x+790, 3350, 3820, -810, 810, copper)
-        m.tube([(0, 2840, -720), (0, 2840, 720)], 2790, 10, limestone,
-               start=-90, sweep=180, inside=True, both=True)
-        for sign in (-1, 1):
-            for j in range(8):
-                a, b = (j-4)*.7, (j-3)*.7
-                p = lambda x: (x*1000, 2800+1000*np.sqrt(max(0, 7.84-x*x)), sign*720)
-                m.face([(a*1000, 6720, sign*720), (b*1000, 6720, sign*720), p(b), p(a)],
-                       limestone, both=True, colour=1.52)
+        # Both elevations and the soffit share the same voussoir edges.
+        arc = [(2800*np.sin(a), 2840+2800*np.cos(a)) for a in np.linspace(-np.pi/2, np.pi/2, 11)]
+        for (x,y), (u,v) in zip(arc, arc[1:]):
+            m.face([(x,y,-720), (u,v,-720), (u,v,720), (x,y,720)], limestone, both=True)
+            for z in (-720,720):
+                m.face([(x,6710,z), (u,6710,z), (u,v,z), (x,y,z)], limestone, both=True, colour=1.52)
+        for x in (-3340,3340):
+            m.box(x-540, x+540, 3820, 6710, -720, 720, limestone, sides='lrfb', colour=1.52)
         if at == 0:
             banner = s.sign('THEED', '1f534c', 'ffe7ae')
             m.box(-3980, 3980, 6710, 7880, -960, 960, arcade, sides='lrftu')
@@ -139,14 +140,27 @@ def make():
         s.shade(at, .5)
     # A single patrol above the basin. The two ferries stay in formation
     # all the way round instead of disappearing on the return trip.
-    for i in range(2):
-        m = s.model(15.84, 0, 6540+i*980, moving=True)
-        m.move(m.place)
+    def ferry(m):
         m.tube([(0, 0, -1540), (0, 0, 220), (0, 0, 2370)], [290, 500, 0], 6, copper, ends=True)
         for side in (-1, 1):
             m.face([(0, 0, 1360), (side*3000, 140, -990), (0, 0, -780)], copper, both=True, colour=1.55)
             m.tube([(side*1730, 80, -1380), (side*1730, 80, 300)], 230, 6, limestone, ends=True)
+    for i in range(2):
+        m = s.model(15.84, 0, 11400+i*1280, moving=True)
+        m.name = 'BasinFerry%d' % (i+1)
+        ferry(m.move(m.place))
         s.circle(m, 12600+i*2450, 403, phase=43-i*23)
+    # A rescue flight banks through the open sky above the waterfall.
+    # The second boat peels off in the opposite direction on lap two.
+    for i, side in enumerate((-1, 1)):
+        m = s.model(5.59, 0, 9000, moving=True)
+        m.name = 'WeirRescue%d' % (i+1)
+        ferry(m)
+        flight = [(0, -35500, 23200, -34000, 31), (40, -13000, 14300, -7400, 18),
+                  (72, -3200, 11100, 4800, 6), (98, 0, 8860, 17000, -20),
+                  (123, 14700, 14500, 28600, -42), (174, 52000, 34600, 49300, -8)]
+        t.motion.keys(m, [(f,m.to((side*x-7500,y-9000,z)),(side*26,0,side*roll)) for f,x,y,z,roll in flight],
+                      trigger=5.23, both_routes=True, lap=i+1)
     # A small flock lifts from the parapet as the player enters the weir.
     for j in range(7):
         m = s.model(5.63, 2710, 2760, moving=True)
@@ -154,6 +168,7 @@ def make():
             elbow = (side*220, 110, 0)
             m.face([(0,0,90), elbow, (0,0,-140)], colour=(1,.96,.85), both=True, lit=False)
             m.face([elbow, (side*420,20,-70), (0,0,-140)], colour=(.79,.87,.9), both=True, lit=False)
+        m.name = 'WeirBird%d' % (j+1)
         x = 540*(j%3)
         z = j*780
         mpath = [(0, (x,0,z)), (28+j, (x-1140,1470+j*80,z+1240)),

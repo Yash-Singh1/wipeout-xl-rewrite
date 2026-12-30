@@ -12,7 +12,7 @@ import numpy as np
 import build
 import drive
 from designs import karman
-from kit import Model, Motion, write
+from kit import Model, Motion, clearance, write
 from kit.files import opening_view, validate
 import review
 import shoot
@@ -33,6 +33,20 @@ class TrackTests(unittest.TestCase):
             out = source.with_suffix('.trk')
             write(out, track)
             self.assertEqual(out.read_bytes()[:4], b'XLT1')
+
+    def test_coplanar_overlaps(self):
+        track = starter.make()
+        m = track.model('lamp')
+        track.models = [m]
+        quad = [(0,0,0), (100,0,0), (100,100,0), (0,100,0)]
+        m.face(quad)
+        m.face(quad[::-1])
+        m.face(quad, glow=True)
+        m.move((100,0,0)).face(quad)
+        m.move((0,0,20)).face(quad)
+        self.assertEqual(list(clearance.coplanar_overlaps(track)), [])
+        m.move((50,0,0)).face(quad)
+        self.assertEqual(len(list(clearance.coplanar_overlaps(track))), 2)
 
     def test_tube_caps(self):
         # The game culls a single-sided face with an inward normal.
@@ -248,7 +262,8 @@ class TrackTests(unittest.TestCase):
             shoot.keys(keys)
             events = keys.read_text().splitlines() + [
                 '2560 down F6', '2564 up F6', '3900 click .52 .224',
-                '3960 click .5 .5', '4000 click .25 .2', '4040 down Return', '4044 up Return']
+                '3960 click .5 .5', '4000 click .25 .2', '4020 down O', '4024 up O',
+                '4040 down D', '4070 up D', '4080 down Return', '4084 up Return']
             keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
             _, _, log = shoot.run(None, work, 4100, every=0, size='960x600', wide=True, scale=1,
                                   more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
@@ -259,6 +274,7 @@ class TrackTests(unittest.TestCase):
             self.assertIn('Spin around Z   -16.5 deg/s', picks[0])
             self.assertIn('Road', picks[1])
             self.assertIn('sky', picks[2])
+            self.assertIn('studio-open sky 0 0', log)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_persistent_inspector(self):

@@ -63,9 +63,23 @@ void PortFlightToggle(void)
 void PortFlightResetView(void)
 {
     FlightStudio *s = &portFlight.studio;
-    s->yaw = 2.17f;
-    s->pitch = .24f;
+    s->offset[0] = s->offset[1] = s->offset[2] = 0;
+    s->yaw = s->sky ? portFlight.yaw : 2.17f;
+    s->pitch = s->sky ? portFlight.pitch : .24f;
     s->zoom = 1;
+    if (s->radius > 1 && s->length > 0) {
+        /* Start broadside to the longest horizontal displacement. A
+           head-on projection can hide most of a translating clip. */
+        double longest = 0;
+        for (int i = 1; i < FLIGHT_SAMPLES; i++) {
+            double dx = s->samples[i].position[0] - s->samples[0].position[0];
+            double dz = s->samples[i].position[2] - s->samples[0].position[2];
+            if (dx*dx + dz*dz > longest) {
+                longest = dx*dx + dz*dz;
+                s->yaw = (float)SDL_atan2(-dz, dx);
+            }
+        }
+    }
 }
 
 /* Releases still go to the pad, including any held when the camera detached. */
@@ -85,6 +99,20 @@ static int FlightEvent(const SDL_Event *event)
     /* Let Escape dismiss a viewport menu before it can exit the viewer. */
     if (down && event->key.scancode == SDL_SCANCODE_ESCAPE && !f->hidden && DebugUiEvent(event)) return 1;
     FlightStudio *s = &f->studio;
+    /* The two cameras share movement keys, never coordinates. Release
+       keys even if a numeric editor acquired focus while flying. */
+    if (event->type == SDL_EVENT_KEY_UP || (down && !SDL_TextInputActive(window))) {
+        switch (event->key.scancode) {
+        case SDL_SCANCODE_W: f->forward = down; return down;
+        case SDL_SCANCODE_S: f->back = down; return down;
+        case SDL_SCANCODE_A: f->left = down; return down;
+        case SDL_SCANCODE_D: f->right = down; return down;
+        case SDL_SCANCODE_Q: f->fall = down; return down;
+        case SDL_SCANCODE_E: f->rise = down; return down;
+        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: f->fast = down; return down;
+        default: break;
+        }
+    }
     if (s->model) {
         /* Let the timeline's numeric editor receive modifiers and Enter. */
         if (!down || SDL_TextInputActive(window) || event->key.scancode == SDL_SCANCODE_LCTRL ||
@@ -108,7 +136,7 @@ static int FlightEvent(const SDL_Event *event)
         return 1;
     }
     if (down && !event->key.repeat && event->key.scancode == SDL_SCANCODE_O) {
-        if (f->selected.hit.model && !f->selected.hit.sky) s->request = f->selected.hit.model;
+        if (f->selected.hit.model) s->request = f->selected.hit.model;
         else if (f->clipCount) s->request = f->clips[0].model;
         f->hidden = 0;
         return 1;
@@ -122,17 +150,10 @@ static int FlightEvent(const SDL_Event *event)
         f->mouseX += event->motion.xrel;
         f->mouseY += event->motion.yrel;
     } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
-        f->speed = SDL_clamp(f->speed * SDL_powf(1.25f, event->wheel.y), .1f, 12.0f);
+        f->zoom = SDL_clamp(f->zoom * SDL_powf(1.13f, event->wheel.y), .5f, 5.f);
     }
     if (!down && event->type != SDL_EVENT_KEY_UP) return 0;
     switch (event->key.scancode) {
-    case SDL_SCANCODE_W: f->forward = down; break;
-    case SDL_SCANCODE_S: f->back = down; break;
-    case SDL_SCANCODE_A: f->left = down; break;
-    case SDL_SCANCODE_D: f->right = down; break;
-    case SDL_SCANCODE_Q: f->fall = down; break;
-    case SDL_SCANCODE_E: f->rise = down; break;
-    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: f->fast = down; break;
     case SDL_SCANCODE_LEFT: f->panLeft = down; break;
     case SDL_SCANCODE_RIGHT: f->panRight = down; break;
     case SDL_SCANCODE_UP: f->panUp = down; break;

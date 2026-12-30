@@ -171,7 +171,7 @@ def theed():
         (0, 12, 3, 0), (0, 34, 4, 17), (-24, 59, 8, 14), (-16, 87, 9, 10),
         (10, 96, 10, 10), (26, 122, 11, 10), (98, 122, 11, 13),
         (121, 98, 8, 12), (152, 102, 6, 10), (163, 82, 3, 7),
-        (143, 62, 0, 11), (154, 36, -4, 13), (134, 15, -7, 11),
+        (137, 62, 0, 8), (154, 36, -4, 10), (134, 15, -7, 11),
         (111, 29, -8, 3.3), (98, 20, -8, 8), (102, -13, -8, 13),
         (132, -46, -4, 14), (116, -72, 0, 9), (94, -68, 2, 4.5),
         (79, -37, 6, 9), (54, -33, 6, 8), (32, -76, 3, 14), (0, -76, 3, 10)),
@@ -182,6 +182,14 @@ def theed():
     r.fork(5.12, 5.87, 10400, lift=8500, arch=True)
     r.pit_lane(22.13, 22.41)
     r.width(5, 3600)
+    # The spillway falls away to the right, then reverses under the
+    # arches. Leave room to brake before the blind left at the bottom.
+    r.height(9.36, 3300)
+    r.height(10.46, -3740)
+    r.banked(9.26, 18)
+    r.banked(10.06, -17)
+    r.width(9.3, 3060)
+    r.width(10.5, 3450)
     r.width(11, 4050)
     r.width(16, 3400)
     return r.build()
@@ -202,10 +210,14 @@ def kobe():
     # Two displaced spans of the bridge. Deflect only the straight
     # between the towers, joining at zero slope and curvature.
     u = np.clip((np.arange(r.count)*r.scale-r.s(16.1))/(r.s(16.9)-r.s(16.1)), 0, 1)
-    r.line[:, 1] += 7300*np.sin(np.pi*u)**2*np.sin(2*np.pi*u)
+    r.line[:, 1] += 9120*np.sin(np.pi*u)**2*np.sin(2*np.pi*u)
     r.height(16.33, 14200)
     r.height(16.76, 6800)
-    r.width(16.5, 3140)
+    r.banked(16.31, -14)
+    r.banked(16.68, 17)
+    r.width(16.27, 3690)
+    r.width(16.5, 3010)
+    r.width(16.78, 3730)
     r.width(4, 3850)
     r.width(9, 3150)
     r.width(15, 3450)
@@ -227,7 +239,7 @@ def hekla():
         (35, 109, 16, 10), (4, 133, 18, 14), (14, 162, 19, 10),
         (40, 161, 20, 12), (62, 141, 19, 9), (83, 156, 18, 8),
         (104, 145, 17, 10), (160, 145, 15, 15), (180, 115, 9, 9),
-        (158, 95, 4, 8), (170, 75, 4, 8), (196, 69, 3, 4.1), (196, 42, -2, 11),
+        (154, 95, 4, 7), (170, 75, 4, 7), (196, 69, 3, 4.1), (196, 42, -2, 11),
         (157, 27, -5, 13), (144, 3, -5, 9), (159, -23, -2, 7), (135, -41, -2, 10),
         (111, -21, -4, 10), (85, -28, -3, 9), (65, -58, 0, 15), (0, -58, 0, 15)),
         bank=1.25, max_bank=21)
@@ -244,7 +256,16 @@ def hekla():
     r.width(13.38, 4300)
     r.width(13.65, 3470)
     r.width(13.88, 4650)
+    # Off the landing shelf, brake across the camber into a downhill
+    # double apex. The saddle crests just before the direction change.
+    r.height(15.5, 5160)
+    r.height(16.66, 6190)
+    r.height(17.57, 2070)
+    r.banked(16, -22)
+    r.banked(17, 18)
     r.width(15, 3800)
+    r.width(16.58, 3110)
+    r.width(17.91, 3980)
     r.width(21, 3420)
     return r.build()
 
@@ -271,9 +292,12 @@ def bespin():
     # The dive tightens towards the shaft. The banking builds in two
     # stages, releasing as the road shoots out below the entry.
     for j in range(10):
-        r.banked(11+j, [9, 15, 18, 26, 34, 31, 28, 21, 15, 6][j])
+        r.banked(11+j, [8, 17, 27, 36, 39, 24, 16, 29, 21, 6][j])
     r.width(14.5, 4350)
-    r.width(17.4, 3300)
+    r.width(16.5, 3120)
+    r.width(17.9, 3620)
+    # A pressure trough on the low line, then a climb to rejoin.
+    r.height(29.49, 4920)
     r.fork(29.12, 29.84, 7600, lift=-3200, arch=True)
     r.width(6, 3680)
     r.width('well0', 3550)

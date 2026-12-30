@@ -31,7 +31,7 @@ return to the race. Your race graphics settings stay unchanged.
 
 * Hold the right mouse button and drag to look, or use the arrow keys.
   Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**
-  to boost. The scroll wheel changes camera speed.
+  to boost. Scroll to zoom. Set travel speed with the speed slider.
 * **Left-click** scenery, sky or track to inspect it. The brackets follow the
   selection. **Frame object** moves the camera to the selected model. For
   track faces, **Go to section** returns to the road.
@@ -47,14 +47,15 @@ return to the race. Your race graphics settings stay unchanged.
 
 ### Animation workspace in the game
 
-Choose **Animation** or press **O**. With a scenery model selected, this
-opens that model alone. The dropdown also lists the circuit's moving
-objects, including events that are hidden until a particular lap.
+Choose **Animation** or press **O**. Select scenery to view the model alone,
+or select the sky to look around inside the skybox. **Browse clips** lists
+the selection, race events (even those hidden until a later lap) and ambient motion.
 The track camera and scene stay parked while the preview runs.
 
-* Drag to orbit, scroll to zoom and press **F** to reset the view. For
-  moving models, **Show path** switches between a close-up and the
-  whole route. Gold dots mark keys along the path.
+* Drag to orbit, scroll to zoom, use **WASD** and **Q/E** to move and
+  press **F** to reset the view. The sky camera stays inside the skybox.
+* Moving clips open with **Show path** on. Gold dots mark keys. **Follow**
+  keeps the model centred for close inspection while it moves.
 * **Space** pauses or resumes. Drag the playhead or the frame number to
   scrub. **Left** and **Right** step a frame. Hold **Shift** to jump
   between keys. **Home** and **End** go to the first and last frames.
@@ -200,6 +201,9 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   the forks and pits. It tests the rest pose, samples moving paths at and
   between keys and checks rotors every 30 degrees. Check in the game too.
   A fast object can cross the road between samples.
+  Both `--check` and `--review` warn about overlapping, same-facing solid
+  faces within each model. Check the named faces for flicker in the viewer.
+  The check skips glow cards and does not compare separate models.
 * `shoot.py` runs hidden on autopilot. Inspect `OUT/sheet.png` or pass `--menu`
   for the selector. The checkpoint logger holds the clock open.
 * `drive.py` tests steering and airbrakes with the normal race clock. Use `average`
@@ -256,6 +260,11 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
 * A texture is best with about 60-120 units a pixel by the road (a 64 picture over 4000-6000 units); windows 1 pixel wide flicker.
 * `place.sweep(...)` builds what follows the road (rock faces, pipes, banks), `place.ground(...)` a floor that stays under it,
   `place.Clear(road)` tells how near the road a point is. Nothing solid may stand on the road or hang lower than 3000 over it.
+* `t.menu_landmarks`: an optional function taking `(model, road, project)`.
+  Add untextured geometry to the rotating menu model. Use
+  `model.move(project(road.point(road.s(at))), place.heading(road, at))`
+  to build at a bend. The deck is 34 menu units wide. The entire model
+  shares a 1,000-vertex budget. See `designs/_miniatures.py`.
 * `t.motion`: `spin`, `keys` (a path; `trigger=place`: as the player passes), `blink`, `cycle` (a palette going round), `flash`. Things that
   move need `t.model(name, pivot=their middle)` and corners about the pivot.
 

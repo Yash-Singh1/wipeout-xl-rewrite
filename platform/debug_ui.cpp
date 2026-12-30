@@ -2317,7 +2317,9 @@ static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
     }
     ImGui::TextColored(accent, "%s", s.name);
     ImGui::TextUnformatted(s.detail);
-    if (!s.hit.sky) {
+    if (s.hit.sky) {
+        if (ImGui::Button("Open skybox", {-1,0})) f.studio.request = s.hit.model;
+    } else {
         ImGui::TextColored(muted, "X %.0f   Y %.0f   Z %.0f", s.centre[0], -s.centre[1], s.centre[2]);
         if (!s.visible) ImGui::TextDisabled("Hidden");
         if (*s.motion) ImGui::TextWrapped("%s", s.motion);
@@ -2547,34 +2549,73 @@ static void FlightStudioView(PortFlight &f, const ImGuiViewport *v, float em, fl
 {
     FlightStudio &s = f.studio;
     float width = v->Size.x, height = v->Size.y;
-    float timeline = s.length > 0 ? SDL_min(em*12, height*.34f) : bar;
+    float timeline = s.length > 0 ? SDL_ceilf(SDL_min(em*12, height*.34f)) : bar;
     s.shift = (f.lines ? f.lines : 240) * (timeline-bar) / (320*height);
     ImGui::SetNextWindowPos(v->Pos);
     ImGui::SetNextWindowSize({width,bar});
     ImGui::Begin("##animation-bar",nullptr,flags);
     if (ImGui::Button("<  Track")) s.request = nullptr;
     ImGui::SameLine(0,em);
-    ImGui::TextColored(muted,"Animation");
+    ImGui::TextColored(muted, s.sky ? "Skybox" : "Object");
     ImGui::SameLine();
-    char name[32];
-    SDL_snprintf(name,sizeof(name),"%.16s",s.model);
-    ImGui::SetNextItemWidth(SDL_min(width*.36f,em*20));
-    if (ImGui::BeginCombo("##models",name,ImGuiComboFlags_HeightLarge)) {
-        if (f.selected.hit.model && !f.selected.hit.sky && ImGui::Selectable("Track selection")) s.request = f.selected.hit.model;
-        for (int i=0; i<f.clipCount; ++i) {
-            auto &c = f.clips[i];
-            ImGui::PushID(i);
-            if (ImGui::Selectable(c.label,c.model == s.model)) s.request = c.model;
-            if (c.model == s.model) ImGui::SetItemDefaultFocus();
-            ImGui::PopID();
+    ImGui::Text("%.16s", s.model);
+    if (f.clipCount || (f.selected.hit.model && f.selected.hit.model != s.model)) {
+        ImGui::SameLine(0,em);
+        static char filter[40];
+        if (ImGui::Button("Browse clips")) {
+            filter[0] = 0;
+            ImGui::OpenPopup("##clips");
         }
-        ImGui::EndCombo();
+        ImGui::SetNextWindowPos({ImGui::GetItemRectMin().x,v->Pos.y+bar});
+        ImGui::SetNextWindowSize({em*23,0});
+        ImGui::SetNextWindowSizeConstraints({0,0},{em*23,height*.67f});
+        if (ImGui::BeginPopup("##clips")) {
+            if (f.clipCount > 10) {
+                ImGui::SetNextItemWidth(-1);
+                ImGui::InputTextWithHint("##filter", "Filter by object, lap or section", filter, sizeof(filter));
+            }
+            auto entry = [&](const char *model, const char *type) {
+                ImGui::PushID((const void *)model);
+                char name[17];
+                SDL_snprintf(name,sizeof(name),"%.16s",model);
+                if (ImGui::Selectable(name, model == s.model)) s.request = model;
+                ImGui::SameLine(em*14);
+                ImGui::TextDisabled("%s", type);
+                ImGui::PopID();
+            };
+            if (f.selected.hit.model) {
+                ImGui::SeparatorText("Selected on track");
+                entry(f.selected.hit.model, f.selected.hit.sky ? "Skybox" : "Selection");
+            }
+            bool found = false;
+            for (int group=0; group<2; ++group) {
+                bool heading = false;
+                for (int i=0; i<f.clipCount; ++i) {
+                    const auto &c = f.clips[i];
+                    if (c.model == f.selected.hit.model || group != (c.order != 256)) continue;
+                    char name[17];
+                    SDL_snprintf(name,sizeof(name),"%.16s",c.model);
+                    if (*filter && !SDL_strcasestr(name,filter) && !SDL_strcasestr(c.label,filter)) continue;
+                    if (!heading) ImGui::SeparatorText(group ? "Race events" : "Ambient motion");
+                    found = heading = true;
+                    entry(c.model, c.label);
+                }
+            }
+            if (*filter && !found) ImGui::TextDisabled("No matching clips");
+            ImGui::EndPopup();
+        }
     }
-    ImGui::SameLine(width-em*(s.radius > 1 ? 15.5f : 7.f));
+    ImGui::SameLine(width-em*(s.radius > 1 && s.length ? 21.f : 7.f));
     if (s.radius > 1 && s.length > 0) {
-        bool path=s.path;
-        if (ImGui::Checkbox("Show path",&path)) { s.path=path; s.zoom=1; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame the entire trajectory");
+        bool path=s.path, follow=s.follow;
+        if (ImGui::Checkbox("Show path",&path)) s.path=path;
+        ImGui::SameLine();
+        if (ImGui::Checkbox("Follow",&follow)) {
+            s.follow=follow;
+            s.zoom=1;
+            s.offset[0]=s.offset[1]=s.offset[2]=0;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the moving object in the centre");
         ImGui::SameLine();
     }
     if (ImGui::Button("Reset view")) PortFlightResetView();
@@ -2594,25 +2635,34 @@ static void FlightStudioView(PortFlight &f, const ImGuiViewport *v, float em, fl
             return ImVec2(v->Pos.x+width*(.5f+s.route[i][0]*160*f.width/f.columns),
                           v->Pos.y+height*(.5f+s.route[i][1]*160*f.height/f.lines));
         };
-        for (int i=1; i<FLIGHT_SAMPLES; ++i)
-            d->AddLine(project(i-1),project(i),IM_COL32(137,194,251,170),em*.12f);
-        for (int i=0; i<s.count; ++i)
-            d->AddCircleFilled(project(SDL_clamp((int)SDL_round(s.keys[i]*(FLIGHT_SAMPLES-1.)/s.length),0,FLIGHT_SAMPLES-1)),em*.25f,IM_COL32(255,192,96,255));
-        d->AddCircle(project(FLIGHT_SAMPLES),em*.5f,IM_COL32(240,246,255,240),0,em*.1f);
+        for (int i=1; i<FLIGHT_SAMPLES; ++i) {
+            if (s.route[i-1][2] > 16 && s.route[i][2] > 16)
+                d->AddLine(project(i-1),project(i),IM_COL32(137,194,251,170),em*.12f);
+        }
+        for (int i=0; i<s.count; ++i) {
+            int at = SDL_clamp((int)SDL_round(s.keys[i]*(FLIGHT_SAMPLES-1.)/s.length),0,FLIGHT_SAMPLES-1);
+            if (s.route[at][2] > 16)
+                d->AddCircleFilled(project(at),em*.25f,IM_COL32(255,192,96,255));
+        }
+        if (s.route[FLIGHT_SAMPLES][2] > 16)
+            d->AddCircle(project(FLIGHT_SAMPLES),em*.5f,IM_COL32(240,246,255,240),0,em*.1f);
     }
     float x=v->Pos.x+em*1.35f;
     ImU32 grey=IM_COL32(183,193,208,255);
     d->AddText({x,top+em},IM_COL32_WHITE,*s.motion ? s.motion : "Static mesh");
     if (*s.trigger) d->AddText({x,top+em*2.45f},grey,s.trigger);
     if (!s.pose.visible) d->AddText({x,top+em*4},IM_COL32(255,192,96,255),"Hidden at this frame");
-    d->AddText({x,bottom-2*em},grey,"Drag to orbit     Wheel to zoom     F  Reset     Esc  Track");
-    if (s.length > 0 && width > 50*em)
+    d->AddText({x,bottom-2*em},grey,"Drag  Look    WASD  Move    Q/E  Lift    Wheel  Zoom    F  Reset    Esc  Track");
+    if (s.length > 0 && width > 58*em)
         d->AddText({v->Pos.x+width-20*em,bottom-2*em},grey,"Space  Play / pause     Left / right  Step");
     if (s.length && width>em*48) {
         const ImU32 axes[] = {IM_COL32(246,125,125,255),IM_COL32(112,209,154,255),IM_COL32(112,170,255,255)};
+        float right=v->Pos.x+width-1.3f*em;
+        d->AddText({right-6.2f*em-ImGui::CalcTextSize("Position").x,top+em},grey,"Position");
+        d->AddText({right-ImGui::CalcTextSize("Rotation").x,top+em},grey,"Rotation");
         for (int i=0; i<3; ++i) {
             char line[64];
-            float y=top+(1+i*1.35f)*em, right=v->Pos.x+width-1.3f*em;
+            float y=top+(2.5f+i*1.35f)*em;
             SDL_snprintf(line,sizeof(line),"%c","XYZ"[i]);
             d->AddText({right-11.5f*em,y},axes[i],line);
             SDL_snprintf(line,sizeof(line),"%.0f",s.pose.position[i]*(i==1 ? -1 : 1));
@@ -2639,7 +2689,7 @@ static void FlightViewport(void)
     const ImGuiViewport *v = ImGui::GetMainViewport();
     ImGui::PushFont(viewportFont, SDL_min(15.f, v->Size.x/(50*ImGui::GetIO().FontGlobalScale)));
     const ImVec4 accent(.41f, .72f, 1.f, 1), muted(.60f, .65f, .71f, 1);
-    const float em = ImGui::GetFontSize(), bar = em * 2.9f, width = v->Size.x;
+    const float em = ImGui::GetFontSize(), bar = SDL_ceilf(em * 2.9f), width = v->Size.x;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
@@ -2669,10 +2719,10 @@ static void FlightViewport(void)
         ImGui::TextColored(accent,"%.16s",f.name);
         ImGui::SameLine(0,em);
     }
-    if (f.clipCount || (f.selected.hit.model && !f.selected.hit.sky)) {
-        if (ImGui::Button("Animation")) f.studio.request = f.selected.hit.model && !f.selected.hit.sky ?
+    if (f.clipCount || f.selected.hit.model) {
+        if (ImGui::Button(f.selected.hit.sky ? "Skybox" : "Animation")) f.studio.request = f.selected.hit.model ?
             f.selected.hit.model : f.clips[0].model;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the animation workspace    O");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(f.selected.hit.sky ? "Look inside the skybox    O" : "Open the animation workspace    O");
     }
     ImGui::SameLine(width - em*29);
     FlightLayers(f, em, accent);
@@ -2688,7 +2738,7 @@ static void FlightViewport(void)
                            4*ImGui::GetStyle().FramePadding.x + 3*ImGui::GetStyle().ItemSpacing.x + 4.6f*em;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - trailing);
     ImGui::SliderFloat("##speed", &f.speed, .1f, 12, "%.1fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Camera speed  /  scroll wheel");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Movement speed    Shift to boost");
     ImGui::SameLine();
     if (ImGui::Button("Home")) f.seek = FLIGHT_HOME;
     ImGui::SameLine();
@@ -2701,16 +2751,17 @@ static void FlightViewport(void)
     if (ImGui::Button("Play", ImVec2(em*4.6f,0))) f.request = 0;
     ImGui::PopStyleColor(3);
     ImGui::End();
+    const float footer = SDL_ceilf(bar*1.65f);
     if (f.inspector) {
-        const float panel = em*17.5f;
+        const float panel = SDL_ceilf(em*17.5f);
         ImGui::SetNextWindowPos(ImVec2(v->Pos.x + width - panel, v->Pos.y + bar));
-        ImGui::SetNextWindowSize(ImVec2(panel, v->Size.y - bar*2.65f));
+        ImGui::SetNextWindowSize(ImVec2(panel, v->Size.y - bar - footer));
         ImGui::Begin("##circuit-inspector", nullptr, flags);
         FlightInspector(f, em, accent, muted);
         ImGui::End();
     }
-    ImGui::SetNextWindowPos(ImVec2(v->Pos.x,v->Pos.y + v->Size.y - bar*1.65f));
-    ImGui::SetNextWindowSize(ImVec2(width,bar*1.65f));
+    ImGui::SetNextWindowPos(ImVec2(v->Pos.x,v->Pos.y + v->Size.y - footer));
+    ImGui::SetNextWindowSize(ImVec2(width,footer));
     ImGui::Begin("##circuit-section", nullptr, flags);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(muted,"SECTION");
@@ -2723,7 +2774,7 @@ static void FlightViewport(void)
         ImGui::SameLine(); ImGui::TextColored(accent,"Y"); ImGui::SameLine(); ImGui::Text("%7.0f",-f.y);
         ImGui::SameLine(); ImGui::TextColored(ImVec4(.42f,.68f,1,1),"Z"); ImGui::SameLine(); ImGui::Text("%7.0f",f.z);
     }
-    ImGui::TextColored(muted, "Click to inspect     O  Isolate     Right drag  Look     WASD  Move     Q/E  Lift     H  Hide     Enter  Play");
+    ImGui::TextColored(muted, "Click  Inspect    O  Isolate    Right drag  Look    WASD  Move    Q/E  Lift    Wheel  Zoom    H  Hide    Enter  Play");
     ImGui::End();
     FlightPicking(f, v, em, accent);
     ImGui::PopStyleColor(7);

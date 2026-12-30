@@ -48,12 +48,14 @@ typedef struct FlightStudio {
     const char *request, *model;
     int playing, loop, path, length, count, vertices, faces;
     double frame, speed;
+    int sky, follow;
+    double offset[3];
     float yaw, pitch, zoom, shift;
     char motion[80], trigger[96];
     int *keys;
     FlightPose samples[FLIGHT_SAMPLES], pose;
     double centre[3], radius, meshCentre[3], meshRadius;
-    float route[FLIGHT_SAMPLES+1][2]; /* projected path and live pivot */
+    float route[FLIGHT_SAMPLES+1][3]; /* projected path and live pivot, with camera depth */
 } FlightStudio;
 
 typedef struct PortFlight {
@@ -68,7 +70,7 @@ typedef struct PortFlight {
     int panLeft, panRight, panUp, panDown;
     float mouseX, mouseY;
     int seek, section, count;
-    float x, y, z, yaw, pitch, speed;
+    float x, y, z, yaw, pitch, speed, zoom;
     const char *name;
     /* Console coordinates within the presented picture. */
     float pictureX, pictureY, width, height, columns, lines;

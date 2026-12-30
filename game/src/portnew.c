@@ -470,10 +470,12 @@ static void FlightLibrary(PortFlight *f)
             item->order = order;
             item->model = m->object->name;
             if (event && order)
-                snprintf(item->label, sizeof(item->label), "Lap %d     %.16s", order, item->model);
+                snprintf(item->label, sizeof(item->label), "Lap %d", order);
+            else if (event)
+                snprintf(item->label, sizeof(item->label), "Section %d", m->trigger);
             else
-                snprintf(item->label, sizeof(item->label), "%s     %.16s", event ? "Event" :
-                         m->kind == MOVE_SPIN ? "Rotation" : m->kind == MOVE_BLINK ? "Visibility" : "Keyframes", item->model);
+                snprintf(item->label, sizeof(item->label), "%s", m->kind == MOVE_SPIN ? "Spin" :
+                         m->kind == MOVE_BLINK ? "Blink" : (m->c & KEY_LOOP) ? "Loop" : "Once");
         }
     }
 }
@@ -536,8 +538,8 @@ static void OpenStudio(FlightStudio *s)
     if (!object) return;
     preview = *object;
     s->model = s->request = name;
+    s->sky = portFlight.selected.hit.sky && portFlight.selected.hit.model == name;
     s->speed = s->zoom = 1;
-    PortFlightResetView();
     s->loop = 1;
     for (i = 0; i < moverCount; i++) {
         if (movers[i].object == object) clip = &movers[i];
@@ -601,15 +603,10 @@ static void OpenStudio(FlightStudio *s)
         s->centre[i] = (lo[i] + hi[i]) * .5;
         s->radius = hypot(s->radius, (hi[i] - lo[i]) * .5);
     }
-    /* Following a translating object with no angular motion can make a
-       playing clip look frozen. Show the movement when browsing the library,
-       but always start close up on an object picked from the track. */
-    if (name != portFlight.selected.hit.model && s->radius > 1 && s->length > 0) {
-        s->path = 1;
-        for (i = 1; i < FLIGHT_SAMPLES; i++)
-            for (j = 0; j < 3; j++)
-                if (fabs(s->samples[i].rotation[j] - s->samples[0].rotation[j]) > .01) s->path = 0;
-    }
+    /* A stationary camera reveals the translation even on picked models. */
+    s->path = s->radius > 1 && s->length > 0;
+    s->follow = !s->path;
+    PortFlightResetView();
     if (logEvents) fprintf(stderr, "studio-open %.16s %d %d\n", name, s->length, s->count);
 }
 
@@ -622,12 +619,12 @@ void PortFlightDrawModel(void)
     double orbit[3][3] = {{ca, 0, -sa}, {-sa*sb, cb, -ca*sb}, {sa*cb, sb, ca*cb}};
     Skeleton local = {0};
     PortView view = {0};
-    double distance = fmax(64., s->meshRadius) * 2.85 / s->zoom;
+    double distance = s->sky ? 0 : fmax(64., s->meshRadius) * 2.85 / s->zoom;
     int i, j, k;
 
     /* The game inflates object->extent by the entire route for culling.
        Fit the actual mesh and projected path, counting each only once. */
-    if (s->path) {
+    if (!s->follow) {
         double fit = 64;
         for (i = 0; i < FLIGHT_SAMPLES; i++) {
             double q[3] = {0};
@@ -647,25 +644,39 @@ void PortFlightDrawModel(void)
     }
     for (i = 0; i < 3; i++) {
         for (k = 0; k < 3; k++) {
-            if (s->path) view.t[i] += orbit[i][k] * (s->pose.position[k] - s->centre[k]);
+            if (!s->follow) view.t[i] += orbit[i][k] * (s->pose.position[k] - s->centre[k]);
             for (j = 0; j < 3; j++) view.m[i][j] += orbit[i][k] * local.relative.m[k][j] / 4096.;
         }
     }
-    if (!s->path) {
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) view.t[i] -= orbit[i][j] * s->offset[j];
+    }
+    if (s->sky) {
+        /* Look out from the sky mesh's origin, including asymmetric caps. */
+        for (i = 0; i < 2; i++) {
+            for (j = 0; j < 3; j++) view.m[i][j] *= s->zoom;
+            view.t[i] *= s->zoom;
+        }
+    } else if (s->follow) {
         for (i = 0; i < 3; i++)
             for (j = 0; j < 3; j++) view.t[i] -= view.m[i][j] * s->meshCentre[j];
-    } else {
+    }
+    if (s->path) {
         for (i = 0; i <= FLIGHT_SAMPLES; i++) {
             const FlightPose *p = i == FLIGHT_SAMPLES ? &s->pose : &s->samples[i];
-            double q[3] = {0, 0, distance};
+            /* Use the same pivot as the mesh, including any offset
+               between its bounding centre and its animation origin. */
+            double q[3] = {view.t[0], view.t[1], distance + view.t[2]};
             for (j = 0; j < 3; j++)
-                for (k = 0; k < 3; k++) q[j] += orbit[j][k] * (p->position[k] - s->centre[k]);
+                for (k = 0; k < 3; k++) q[j] += orbit[j][k] * (p->position[k] - s->pose.position[k]);
             s->route[i][0] = (float)(q[0] / fmax(q[2], 16));
             s->route[i][1] = (float)(q[1] / fmax(q[2], 16) - s->shift);
+            s->route[i][2] = (float)q[2];
         }
     }
     view.t[2] += distance;
     view.t[1] -= view.t[2] * s->shift;
+    for (i = 0; i < 3; i++) view.m[1][i] -= view.m[2][i] * s->shift;
     if (s->pose.visible) {
         PortExactDepth(1);
         PortDrawObjectFar(&preview, &view, NULL);
@@ -741,7 +752,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         f->inspector = 1;
         FlightMap(f, road);
         FlightLibrary(f);
-        f->speed = 1;
+        f->speed = f->zoom = 1;
         f->name = PortOriginalTrackName(PortOriginalTrack());
         f->count = road->sectionCount;
         f->seek = f->opening ? FLIGHT_OPENING : FLIGHT_HOME;
@@ -759,12 +770,30 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         }
     }
     if (studio->model) {
+        double a = studio->yaw, b = studio->pitch;
+        double scale = fmax(64, studio->follow ? studio->meshRadius : studio->radius + studio->meshRadius);
+        double speed = scale * dt * (f->fast ? 3 : 1) / studio->zoom;
+        double ahead = speed * (f->forward - f->back), right = speed * (f->right - f->left);
+        double down = speed * (f->fall - f->rise);
+        double level = ahead*cos(b) - down*sin(b);
+        studio->offset[0] += right*cos(a) + level*sin(a);
+        studio->offset[1] += down*cos(b) + ahead*sin(b);
+        studio->offset[2] += level*cos(a) - right*sin(a);
+        if (studio->sky) {
+            /* Stay inside the panorama even on a sustained key press. */
+            double *p = studio->offset;
+            double length = hypot(hypot(p[0],p[1]),p[2]);
+            double limit = studio->meshRadius * .18;
+            if (length > limit)
+                for (int i = 0; i < 3; i++) p[i] *= limit / length;
+        }
         if (f->hidden) studio->shift = 0;
         if (logEvents && !studio->playing)
             fprintf(stderr, "studio-hold %.16s %.2f\n", studio->model, studio->frame);
         return 1;
     }
     FlightInspect(f, road);
+    if (f->seek != FLIGHT_FREE) f->zoom = 1;
     if (f->seek == FLIGHT_OPENING) {
         uint32_t view = PortNewTrackOpeningView();
         int section = (int)(view & 65535) - 1;
