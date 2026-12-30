@@ -82,6 +82,8 @@ static int FlightEvent(const SDL_Event *event)
         return 1;
     }
     if (!f->active) return 0;
+    /* Let Escape dismiss a viewport menu before it can exit the viewer. */
+    if (down && event->key.scancode == SDL_SCANCODE_ESCAPE && !f->hidden && DebugUiEvent(event)) return 1;
     FlightStudio *s = &f->studio;
     if (s->model) {
         /* Let the timeline's numeric editor receive modifiers and Enter. */

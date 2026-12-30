@@ -261,6 +261,31 @@ class TrackTests(unittest.TestCase):
             self.assertIn('sky', picks[2])
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_persistent_inspector(self):
+        # Select the collar, hide the sky, dismiss the popup and use the
+        # navigator. The isolated clip must still belong to the collar.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shoot.keys(keys)
+            events = keys.read_text().splitlines() + [
+                '2560 down F6', '2564 up F6', '3900 click .52 .224',
+                '3920 click .594 .035', '3940 click .63 .159',
+                '3960 down Escape', '3964 up Escape', '3980 click .87 .26',
+                '4000 down O', '4004 up O', '4020 down Escape', '4024 up Escape',
+                '4040 click .5 .72', '4060 click .8 .52', '4080 click .25 .2']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 4110, every=0, size='960x600', wide=True, scale=1,
+                                  more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
+                                        'WIPEOUT_TRACK_EVENTS': '1'})
+            picks = [line for line in log.splitlines() if line.startswith('track-selection ')]
+            # The map jumps to a weapon pad. The Opening view button then
+            # returns to a patch of sky, which is still hidden and unpickable.
+            self.assertEqual(len(picks), 2, picks)
+            self.assertIn('Spin around Z', picks[0])
+            self.assertIn('studio-open ' + picks[0].split()[1] + ' 655 0', log)
+            self.assertIn('Weapon pad', picks[1])
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_installed_course(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

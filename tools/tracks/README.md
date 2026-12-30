@@ -35,9 +35,13 @@ return to the race. Your race graphics settings stay unchanged.
 * **Left-click** scenery, sky or track to inspect it. The brackets follow the
   selection. **Frame object** moves the camera to the selected model. For
   track faces, **Go to section** returns to the road.
-* **I** opens the inspector. Clear a selection to see the layer controls
-  and map. Click the map or drag the section slider to jump. **F** frames
-  the nearest section and **Home** returns to your ship.
+* **I** shows or hides the inspector. The navigator and camera stay above
+  the selection. Click the map or drag the section slider to jump without
+  clearing the selection. **F** frames the nearest section and **Home**
+  returns to your ship.
+* The **eye** beside **Inspector** shows or hides the track, scenery and
+  skybox independently. A crossed eye means at least one layer is hidden.
+  Press **Esc** to close the menu.
 * **H** hides or restores the interface. While viewing, the renderer uses
   high-precision depth testing even with console ordering selected for races.
 

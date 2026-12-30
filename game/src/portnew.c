@@ -380,7 +380,6 @@ static void FlightInspect(PortFlight *f, TrackData *road)
     if (picked) {
         memset(s, 0, sizeof(*s));
         s->hit = f->nearest;
-        if (s->hit.depth) f->inspector = 1;
     }
     f->picking = f->pick;
     f->pick = 0;
@@ -739,7 +738,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         PsxAudioPause(1);
         f->hidden = 0;
         f->hideScene = f->hideRoad = f->hideSky = 0;
-        f->inspector = 0;
+        f->inspector = 1;
         FlightMap(f, road);
         FlightLibrary(f);
         f->speed = 1;
