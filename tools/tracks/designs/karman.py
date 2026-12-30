@@ -227,10 +227,22 @@ def recovery(s):
     # The hull extends outboard of the collision rails, with two
     # thrusters tucked under each pontoon.
     m = t.model('recovery').move(road[first].back.mid, 180)
-    m.box(-8780, 8780, -2940, -1220, 0, 11200, vents, tile=3450)
+    inner = 6600
+    m.box(-inner, inner, -2940, -1220, 0, 11200, vents, tile=3450)
     for sign in (-1, 1):
-        x = sign*8220
-        m.box(x-1620, x+1620, -1650, -490, 0, 11500, steel, tile=2700)
+        # Give each apron panel and its pontoon the very same edge.
+        # Even a shallow overlap breaks up at distant camera depths.
+        x = sign*(inner+1620)
+        stations = [0, 1780, 3560, 5340, 7120, 9310, 11500]
+        for i, (z0, z1) in enumerate(zip(stations, stations[1:])):
+            caps = 'b' if z0 == 0 else 'f' if z1 == stations[-1] else ''
+            m.box(x-1620, x+1620, -1650, -490, z0, z1, steel, sides='lrtu'+caps)
+            if i < 4:
+                sec = road[first+i]
+                edge = [m.matrix.T @ (line.at(sign, 0, -20) - m.place)
+                        for line in (sec.back, sec.front)]
+                m.face([*edge, (sign*inner,-490,z1), (sign*inner,-490,z0)],
+                       steel, both=True, lit=False)
         m.box(x-1020, x+1020, -490, 1140, 4250, 7820, vents, top=foil)
         for z in (1240, 9600):
             m.tube([(x,-3890,z), (x,-1810,z), (x,-1290,z)], [1480,970,1560], 10, steel, ends=True)
@@ -238,13 +250,6 @@ def recovery(s):
             strut(m, (x,0,z), (x,2160,z), 215, foil)
             strut(m, (x,1930,z), (x,2610,z), 350, colour=white, lit=False)
         m.box(x-1590, x+1590, -1430, -640, -170, 0, colour=yellow, lit=False)
-        for i in range(4):
-            a, b = road[first+i].back, road[first+i].front
-            # World-space strip overlapping the pontoon and road skirt.
-            apron = t.model('apron%d' % len(t.models))
-            apron.face([a.at(sign,0,-160), b.at(sign,0,-160),
-                        m.to((sign*7060,-540,1780*(i+1))), m.to((sign*7060,-540,1780*i))],
-                       steel, both=True, lit=False)
     # The high return span passes over the ship twice. Frame those
     # underpasses with the load-bearing triangles of the deck.
     for start, end in [(22.46, 22.83), (23.31, 23.66)]:
@@ -525,6 +530,45 @@ def freight(s):
                       (1700,p,(172,17,4))])
 
 
+def rim(model, radius, width, materials, *, colour=1, mount=None, lamps=False):
+    """A square-section rim in the XY plane. The adjacent panels share
+    the same four vertices at each mitre, even after integer packing."""
+    count = len(materials)
+    half = width / 2
+    bevel = np.pi / count
+    radial = half / np.cos(bevel)
+    sections = []
+    for j in range(count):
+        angle = 2*np.pi*j/count
+        out = V(np.cos(angle), np.sin(angle), 0)
+        tangent = V(-out[1], out[0], 0)
+        # Clip the four mounting corners flat. The support and the lamp
+        # grow out of those faces instead of passing through the skin.
+        socket = mount is not None and j % 4 == 0
+        for offset in ((-350, 350) if socket else (0,)):
+            centre = out * (radius - abs(offset)*np.tan(bevel)) + tangent*offset
+            corners = [centre + out*r + V(0, 0, z) for r, z in
+                       ((-radial, -half), (radial, -half), (radial, half), (-radial, half))]
+            sections.append((corners, j, out if offset < 0 else None))
+
+    for i, (a, j, socket) in enumerate(sections):
+        b = sections[(i+1) % len(sections)][0]
+        for k in range(4):
+            face = [a[k], a[k-1], b[k-1], b[k]]
+            if socket is None or k in (1, 3) or (k == 0 and not lamps):
+                model.face(face, materials[j] if socket is None else mount, colour=colour)
+                continue
+            lamp = k == 0
+            centre = np.mean(face, axis=0)
+            tip = socket * (4460 if lamp else radius*1.45)
+            size = 245 if lamp else 350
+            end = [tip + (p-centre)*V(size/350, size/350, size/half) for p in face]
+            ink = dict(colour=(1,.45,.14), lit=False) if lamp else dict(texture=mount)
+            for n in range(4):
+                model.face([face[n-1], face[n], end[n], end[n-1]], **ink)
+            model.face(end, **ink)
+
+
 def make():
     s = Stage(0)
     t = s.t
@@ -599,15 +643,14 @@ def make():
     pivot = V(149000, 19400, 175000)
     m = t.model('habitat', pivot=pivot).move(pivot)
     m.tube([(0, 0, -7020), (0, 0, 6200)], 3280, 12, steel, around=6, ends=True)
-    for i in range(32):
-        a, b = [V(np.cos(u), np.sin(u), 0) for u in np.array([i, i+1])*np.pi/16]
-        strut(m, a*16900, b*16900, 2900, foil if i % 8 else hatch, colour=1.65)
-        strut(m, a*14600, b*14600, 1560, steel)
-        if i % 4 == 0:
-            for sign in (-1, 1):
-                strut(m, a*2500+V(0,0,sign*5400), a*16800, 950, foil)
-            strut(m, a*14500, a*19600, 2100, hatch)
-            strut(m, a*19500, a*20400, 890, colour=(1,.44,.16), lit=False)
+    rim(m, 16900, 2900, [hatch if i % 8 == 0 else foil for i in range(32)], colour=1.65)
+    rim(m, 14600, 1560, [steel]*32)
+    for i in range(0, 32, 4):
+        a = V(np.cos(i*np.pi/16), np.sin(i*np.pi/16), 0)
+        for sign in (-1, 1):
+            strut(m, a*2500+V(0,0,sign*5400), a*16800, 950, foil)
+        strut(m, a*14500, a*19600, 2100, hatch)
+        strut(m, a*19500, a*20400, 890, colour=(1,.44,.16), lit=False)
     t.motion.spin(m, 'z', 2180)
     # Deep-space dishes on the dark outbound leg. The feed horns and
     # three legs cast a silhouette against each broad aluminium bowl.
@@ -661,18 +704,8 @@ def make():
     for n, at in enumerate([6.55, 17.28, 17.45, 17.62]):
         m = s.model(at, 0, 1620, moving=True)
         radius = 5940 if 1 <= n <= 3 else 5330
-        for j in range(16):
-            a, b = np.pi*j/8, np.pi*(j+1)/8
-            p, q = [V(radius*np.cos(u), radius*np.sin(u), 0) for u in (a, b)]
-            strut(m, p, q, 1290, foil if j % 4 else hatch)
-            if j % 4 == 0:
-                strut(m, p*.95, p*1.45, 700, steel)
-        if 1 <= n <= 3:
-            # Counter-rotating collars frame the horizon through the roll.
-            for j in range(0, 16, 4):
-                a = np.pi*j/8
-                u = V(np.cos(a), np.sin(a), 0)
-                strut(m, u*4460, u*5640, 490, colour=(1, .45, .14), lit=False)
+        rim(m, radius, 1290, [hatch, foil, foil, foil]*4, mount=steel, lamps=n != 0)
+        if n:
             t.motion.spin(m, 'z', 505 if n == 2 else -655)
         s.shade(at)
     s.beacons(17, 18, 4800, 1320, -1, 'fff0bf')

@@ -11,6 +11,7 @@ import numpy as np
 
 import build
 import drive
+from designs import karman
 from kit import Model, Motion, write
 from kit.files import opening_view, validate
 import review
@@ -48,6 +49,28 @@ class TrackTests(unittest.TestCase):
         cone = Model('nose')
         cone.tube([(0, 0, 0), (0, 0, 1)], [1, 0], sides=8, ends=True)
         self.assertEqual(len(cone.polygons), 16)
+
+    def test_karman_rim_seams(self):
+        # Test the packed coordinates. Every edge, including the sockets
+        # and the last-to-first joint, needs exactly one opposite edge.
+        for radius, width, count, mount, lamps in [(5940, 1290, 16, 'steel', True),
+                                                   (5330, 1290, 16, 'steel', False),
+                                                   (16900, 2900, 32, None, False)]:
+            model = Model('rim')
+            karman.rim(model, radius, width, ['foil']*count, mount=mount, lamps=lamps)
+            edges = set()
+            volume = 0
+            for face in model.polygons:
+                points = np.rint(face.points).astype(int)
+                a, b, c, d = points
+                volume += np.dot(a, np.cross(b, c) + np.cross(c, d))
+                for i, point in enumerate(points):
+                    edge = tuple(points[i-1]), tuple(point)
+                    self.assertNotEqual(*edge)
+                    self.assertNotIn(edge, edges)
+                    edges.add(edge)
+            self.assertEqual(edges, {(b, a) for a, b in edges})
+            self.assertGreater(volume, 0)
 
     def test_opening_view(self):
         track = starter.make()
