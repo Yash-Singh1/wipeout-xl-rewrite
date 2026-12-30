@@ -13,8 +13,10 @@ void PortLog(const char *format, ...) {}
 int PortGameInfo(char *info, int size) { info[0] = 0; return 0; }
 int portPal;
 uint16_t psxVram[VRAM_HEIGHT][VRAM_WIDTH];
+uint16_t psxVramHigh[VRAM_HEIGHT][VRAM_WIDTH];
 uint64_t PortGameFrames(void) { return 0; }
 PortConfig portConfig;
+PortFlight portFlight;
 PortSettings portSettings;
 int PortLinkDownsample(void) { return -1; }
 int PortLinkDownsampleStyle(void) { return -1; }

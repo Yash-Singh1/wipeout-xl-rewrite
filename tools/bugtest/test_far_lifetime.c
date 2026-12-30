@@ -62,6 +62,9 @@ int main(void)
     u_long *front = PortFarSlot(8522, 34088);
     u_long *back = PortFarSlot(8524, 34096);
     assert(front < back && back < PortFarSlot(24000, 96000));
+    portFlight.active = 1;
+    assert(PortFarSlot(8522, 34088) < PortFarSlot(8524, 34096));
+    assert(PortFarSlot(24000, 96000) < PortFarSlot(80000, 320000));
     puts("checkpoint packets survive the main far pass; no memory reuse or self-linked list: OK");
     return 0;
 }

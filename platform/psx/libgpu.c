@@ -19,6 +19,7 @@
 
 #include "../trace.h"
 #include "framecap.h"
+#include "../flight.h"
 #include "trackdetail.h"
 #include "gpu.h"
 #include "../link.h"
@@ -1393,9 +1394,12 @@ static int Skipped(const GpuVertex *v, const int32_t x[3], const int32_t y[3])
 static void Record(int kind, uint32_t code, int count, const int32_t *ix, const int32_t *iy, const GpuVertex *v,
                    const GpuDrawState *draw, int flags, const uint32_t *w, uint32_t page, uint32_t clut)
 {
-    FrameCapPrim *p = interpolating && !recordingBetween ? NULL : FrameCapAdd();
+    FrameCapPrim local, *p = interpolating && !recordingBetween ? NULL : FrameCapAdd();
+    int inspect = portFlight.active && !interpolating && kind == FRAMECAP_POLYGON &&
+                  (portFlight.picking || portFlight.selected.hit.depth);
     int i, r;
 
+    if (!p && inspect) p = &local;
     if (!p) {
         return;
     }
@@ -1419,7 +1423,8 @@ static void Record(int kind, uint32_t code, int count, const int32_t *ix, const 
         }
     }
     p->flags = (uint8_t)flags;
-    FrameCapTagRecord(p);
+    if (inspect) FrameCapInspect(p, state.areaLeft, state.areaTop);
+    if (p != &local) FrameCapTagRecord(p);
 }
 
 /* A quad of the track drawn from the finest version of its texture (trackdetail.h): a face, or a quarter of

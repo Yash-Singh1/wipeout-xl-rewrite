@@ -318,7 +318,11 @@ u_long *PortFarSlot(int entry, double depth)
     }
     /* bucket 0 is the table's tail, which PortFarDraw links back into the game's table (AddPrims rewrites
        its link): whatever was put there would be cut off */
-    bucket = 1 + (int)((depth - FAR_START) / farStep);
+    /* With no fade in free camera, keep the near end precise but
+       gradually widen the bins to fit even the far side of a circuit. */
+    double delta = depth - FAR_START;
+    double step = portFlight.active ? 4.0 + fmax(0, delta) / (FAR_BUCKETS - 2) : farStep;
+    bucket = 1 + (int)(delta / step);
     bucket = bucket < 1 ? 1 : bucket >= FAR_BUCKETS ? FAR_BUCKETS - 1 : bucket;
     return farTable[CurrentScreen] + bucket;
 }

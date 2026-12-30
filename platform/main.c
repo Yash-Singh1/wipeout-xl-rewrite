@@ -657,7 +657,7 @@ int PortFadeRange(int *nearDistance, int *farDistance)
 {
     *nearDistance = portSettings.fadeNear;
     *farDistance = portSettings.fadeFar;
-    return portSettings.fade;
+    return !portFlight.active && portSettings.fade;
 }
 
 /* The level at the strength the player asked for (0: the scale's own), in the game's units. */

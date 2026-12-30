@@ -73,6 +73,7 @@ void FrameCapShown(int x, int y, int w, int h);
 int FrameCapBetween(float along, int offsetX, int offsetY, int areaX, int areaY, int areaW, int areaH);
 void FrameCapBetweenShown(int x, int y, int w, int h);
 void FrameCapTagRecord(FrameCapPrim *prim); /* its tag, from its address */
+void FrameCapInspect(const FrameCapPrim *prim, int left, int top); /* free camera, independent of recording */
 
 /* What built the packets from start to end (game code, through PortTagPrims). */
 void FrameCapTag(const void *start, const void *end, const char *what, const char *name, int index);

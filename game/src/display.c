@@ -1,6 +1,7 @@
 #include "pc/pc.h"
 #include "functions.h"
 #include "object2.h"
+#include "../../platform/flight.h"
 #include "../../platform/trace.h" /* Port: lockstep test hooks */
 
 extern DRAWENV DrawEnv0;
@@ -220,7 +221,7 @@ void Swap(void)
         DrawOTag(OT2[(CurrentScreen + 1) & 1] + 0x63F);
     }
     nextPrim.ptr = primBuffers[CurrentScreen];
-    SfxDoSfx();
+    if (!portFlight.active) SfxDoSfx(); /* Keep pending voice starts with the paused race. */
     PortTraceBoundary(TRACE_SWAP); /* Port: end of a game-loop iteration, for the lockstep tests */
 }
 

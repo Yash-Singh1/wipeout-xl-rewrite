@@ -25,12 +25,20 @@ Press **F6** to switch on the free camera, then finish choosing your ship.
 The course opens before the countdown. **Play** or **Enter** starts the race.
 Press **F6** during a race to explore from above your ship. Play resumes
 the race where you left it, including the countdown and any triggered events.
-Ambient scenery keeps moving while you explore. Music pauses in free camera
-and continues from the same point when you return to the race.
+The viewer draws the full circuit without distance fade or downsampling. Ambient scenery
+keeps moving. Music and sound effects pause together and resume when you
+return to the race. Your race graphics settings stay unchanged.
 
 * Hold the right mouse button and drag to look, or use the arrow keys.
   Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**
   to boost. The scroll wheel changes camera speed.
+* **Left-click** scenery, sky or track to inspect it. The brackets follow the
+  selection. **Frame object** moves the camera to the selected model. For
+  track faces, **Go to section** returns to the road.
+* The inspector shows the model name, geometry and position, plus live
+  animation timing and any lap, section or proximity trigger. Click a
+  surface with animated lights or colours to see its palette animation.
+  Race events stay suspended until you press **Play**.
 * **I** toggles the inspector. Click the map or drag the section slider to
   jump. **F** frames the nearest section and **Home** returns to your ship.
 * Hide the track, scenery or skybox independently in the inspector.

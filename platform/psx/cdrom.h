@@ -64,7 +64,6 @@ typedef struct CdDrive {
     CdState afterSeek;
     bool motor;
     bool muted;
-    bool musicPaused;        /* hold CD-DA at its current sample, including replacement music */
     bool silent;             /* the port's second player: the music is the first player's game's */
     uint8_t mode;
     uint8_t mix[4];          /* L->L, L->R, R->R, R->L; 0x80 is unity */
@@ -95,7 +94,8 @@ void CdDriveInit(CdDrive *cd, const Disc *disc, double speed);
    holds the sample to play for the given track instead of the disc's (called under the audio lock, while the
    drive plays). */
 extern bool (*CdMusicReplacement)(int track, int16_t out[2]);
-/* One output sample of CD-DA (before the SPU's CD volume), advancing time by one sample. */
+/* One output sample of CD-DA (before the SPU's CD volume), advancing time by one sample.
+   NULL advances the drive clock and data transfers while holding audio playback. */
 void CdDriveSample(CdDrive *cd, int16_t out[2]);
 
 /* True once the previous command's first response has arrived. */

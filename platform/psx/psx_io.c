@@ -74,10 +74,15 @@ void PsxAudioRenderLocked(int16_t *out, uint32_t frames)
         int16_t cd[2];
         int16_t *dest = out ? out + (size_t)i * 2 : scratch;
 
-        CdDriveSample(&g_io.cd, cd);
-        SpuSample(g_io.spu, cd, dest);
-        if (g_io.spu->split_rear) {
-            SurroundRender(dest, g_io.spu->rear, dest);
+        if (g_io.audioPaused) {
+            CdDriveSample(&g_io.cd, NULL);
+            dest[0] = dest[1] = 0;
+        } else {
+            CdDriveSample(&g_io.cd, cd);
+            SpuSample(g_io.spu, cd, dest);
+            if (g_io.spu->split_rear) {
+                SurroundRender(dest, g_io.spu->rear, dest);
+            }
         }
         if (g_io.wav) {
             uint8_t b[4] = {(uint8_t)dest[0], (uint8_t)((uint16_t)dest[0] >> 8), (uint8_t)dest[1],
@@ -89,10 +94,10 @@ void PsxAudioRenderLocked(int16_t *out, uint32_t frames)
     }
 }
 
-void PsxAudioPauseMusic(int paused)
+void PsxAudioPause(int paused)
 {
     PsxLock();
-    g_io.cd.musicPaused = paused != 0;
+    g_io.audioPaused = paused != 0;
     PsxUnlock();
 }
 

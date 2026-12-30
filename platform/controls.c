@@ -9,6 +9,7 @@
                                                           b east, x west, y north, start, back, dpup, ...)
        220 pad axis leftx 30000                          (an axis; triggers 0..32767)
        300 pad detach
+       400 click 0.5 0.3                                (left click, fractions of the window)
        ("pad2 ..." is a second virtual gamepad, the same way)
        400 focus lost           450 focus gained        (the window loses or regains the input focus) */
 #include <SDL3/SDL.h>
@@ -95,7 +96,7 @@ char *PortButtonLabel(PortButton button, char *console)
 
 /* ---- scripted input ---- */
 
-typedef enum { STEP_KEY, STEP_ATTACH, STEP_DETACH, STEP_BUTTON, STEP_AXIS, STEP_FOCUS, STEP_TOUCH } StepKind;
+typedef enum { STEP_KEY, STEP_ATTACH, STEP_DETACH, STEP_BUTTON, STEP_AXIS, STEP_FOCUS, STEP_CLICK, STEP_TOUCH } StepKind;
 
 typedef struct Step {
     uint64_t field;
@@ -143,6 +144,12 @@ static void ParseLine(char *line, int number)
         step.code = (int)SDL_GetScancodeFromName(rest);
         if (step.code == SDL_SCANCODE_UNKNOWN) {
             fprintf(stderr, "keys: line %d: no key called \"%s\"\n", number, rest);
+            return;
+        }
+    } else if (!strcmp(verb, "click")) {
+        step.kind = STEP_CLICK;
+        if (sscanf(rest, "%f %f", &step.x, &step.y) != 2) {
+            fprintf(stderr, "keys: line %d: click X Y\n", number);
             return;
         }
     } else if (!strcmp(verb, "touch")) {
@@ -242,6 +249,29 @@ static void Run(const Step *step)
         event.key.down = step->down;
         SDL_PushEvent(&event);
         break;
+    case STEP_CLICK: {
+        int windows = 0, width = 0, height = 0;
+        SDL_Window **list = SDL_GetWindows(&windows);
+        if (list && windows) {
+            SDL_GetWindowSize(list[0], &width, &height);
+            event.type = SDL_EVENT_MOUSE_MOTION;
+            event.motion.windowID = SDL_GetWindowID(list[0]);
+            event.motion.x = step->x * width;
+            event.motion.y = step->y * height;
+            SDL_PushEvent(&event);
+            event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.down = true;
+            event.button.x = step->x * width;
+            event.button.y = step->y * height;
+            SDL_PushEvent(&event);
+            event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.down = false;
+            SDL_PushEvent(&event);
+        }
+        SDL_free(list);
+        break;
+    }
     case STEP_TOUCH: {
         static float lastX[16], lastY[16];
         int windows = 0, finger = step->code & 15;

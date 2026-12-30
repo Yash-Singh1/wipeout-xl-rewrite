@@ -5,6 +5,7 @@ import runpy
 import struct
 import tempfile
 import unittest
+import wave
 
 import numpy as np
 
@@ -134,11 +135,46 @@ class TrackTests(unittest.TestCase):
                 out.write('4330 down F6\n4334 up F6\n4350 down W\n4390 up W\n'
                           '4400 down Right\n4410 up Right\n4470 down Return\n4474 up Return\n')
             normal = drive.race(str(source), frames=4870)
-            flight = drive.race(str(source), frames=5010, more={'WIPEOUT_KEYS': str(script)})
+            # An empty soundtrack isolates ship effects in the mixed output.
+            music = Path(work) / 'music'
+            music.mkdir()
+            with wave.open(str(music / 'silence.wav'), 'wb') as silent:
+                silent.setparams((2, 2, 44100, 0, 'NONE', ''))
+                silent.writeframes(bytes(4 * 44100))
+            mix = str(Path(work) / 'mix.wav')
+            flight = drive.race(str(source), frames=5010, more={'WIPEOUT_KEYS': str(script),
+                                'WIPEOUT_WAV': mix, 'WIPEOUT_MUSIC': str(music)})
+            with wave.open(mix, 'rb') as audio:
+                def audible(field):
+                    audio.setpos(field * 44100 * 1001 // 60000)
+                    return any(audio.readframes(22050))
+                self.assertTrue(audible(4270))
+                self.assertFalse(audible(4360))
+                self.assertTrue(audible(4500))
             self.assertTrue(normal and normal[-1]['lap'] >= 1)
             self.assertEqual(len(normal), len(flight))
             for a, b in zip(normal, flight):
                 self.assertEqual(a, b)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_free_camera_pick(self):
+        # The first of three overlapping rotating collars in Karman's opening view.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shoot.keys(keys)
+            events = keys.read_text().splitlines() + [
+                '2560 down F6', '2564 up F6', '3900 click .52 .224',
+                '3960 click .5 .5', '4000 click .25 .2', '4040 down Return', '4044 up Return']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 4100, every=0, size='960x600', wide=True, scale=1,
+                                  more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
+                                        'WIPEOUT_FAR_VIEW': '0', 'WIPEOUT_FADE': '6000,8000',
+                                        'WIPEOUT_TRACK_EVENTS': '1'})
+            picks = [line for line in log.splitlines() if line.startswith('track-selection ')]
+            self.assertEqual(len(picks), 3, picks)
+            self.assertIn('Spin around Z   -16.5 deg/s', picks[0])
+            self.assertIn('Road', picks[1])
+            self.assertIn('sky', picks[2])
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_installed_course(self):

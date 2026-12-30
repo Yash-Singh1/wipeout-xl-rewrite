@@ -490,8 +490,7 @@ static void play_sample(CdDrive *cd, int16_t out[2])
 
 void CdDriveSample(CdDrive *cd, int16_t out[2])
 {
-    out[0] = 0;
-    out[1] = 0;
+    if (out) out[0] = out[1] = 0;
     switch (cd->state) {
     case CD_SEEKING:
         if (cd->now >= cd->seekDone) {
@@ -504,7 +503,7 @@ void CdDriveSample(CdDrive *cd, int16_t out[2])
         }
         break;
     case CD_PLAYING:
-        if (!cd->musicPaused) play_sample(cd, out);
+        if (out) play_sample(cd, out);
         break;
     case CD_IDLE:
         break;

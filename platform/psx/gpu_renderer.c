@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include "gpu.h"
+#include "../flight.h"
 #include "../hdtex.h"
 #include "../link.h"
 #include "../platform.h"
@@ -1649,7 +1650,7 @@ static void BlitPicture(int wide, int left, int top, int right, int bottom, RgHa
     if (style < 0) {
         style = portSettings.downsampleStyle;
     }
-    downsample = PortDownsampleTarget(scale, downsample, style);
+    downsample = portFlight.active ? 0 : PortDownsampleTarget(scale, downsample, style);
     /* A 1:1 Box reduction is an identity. Copy directly with the same nearest
        output sampling rather than rendering a full-size intermediate image. */
     if (!downsample || (downsample == scale && style == DOWNSAMPLE_BOX) || right <= left || bottom <= top) {
@@ -1764,6 +1765,15 @@ static void Present(int x, int y, int w, int h, int interpolated)
         }
         left = wide ? (int)SDL_lround((WideWidth() - across) / 2 * scale) : x * scale;
         right = wide ? WideWidth() * scale - left : (x + w) * scale;
+        if (portFlight.active && width && height) {
+            /* Use the actual crop, letterboxing and PAL line count for picking. */
+            portFlight.pictureX = (float)outX / width;
+            portFlight.pictureY = (float)(height - outY - outH) / height;
+            portFlight.width = (float)outW / width;
+            portFlight.height = (float)outH / height;
+            portFlight.columns = (float)(right - left) / scale;
+            portFlight.lines = h;
+        }
         BlitPicture(wide, left, y * scale, right, (y + h) * scale, windowFramebuffer,
                     outX, outY + outH, outX + outW, outY);
         if (!wide && portSettings.widescreen) {

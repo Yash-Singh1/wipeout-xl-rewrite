@@ -2211,8 +2211,72 @@ extern "C" void DebugUiSplash(const char *text, float fraction)
     RenderPresent();
 }
 
+// Map the presented image back to the console, including the cropped
+// widescreen columns. ImGui reports logical coordinates on Retina screens.
+static void FlightPicking(PortFlight &f, const ImGuiViewport *view, float em, ImVec4 accent)
+{
+    if (f.width <= 0 || f.height <= 0 || f.columns <= 0 || f.lines <= 0) return;
+    const float sx = view->Size.x * f.width / f.columns, sy = view->Size.y * f.height / f.lines;
+    const float cx = view->Pos.x + view->Size.x * (f.pictureX + f.width * .5f);
+    const float top = view->Pos.y + view->Size.y * f.pictureY;
+    ImVec2 mouse = ImGui::GetMousePos();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
+        !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
+        SDL_fabsf(mouse.x - cx) < sx * f.columns * .5f && mouse.y >= top && mouse.y < top + sy * f.lines) {
+        f.pickX = 160 + (mouse.x - cx) / sx;
+        f.pickY = (mouse.y - top) / sy;
+        f.pick = 1;
+    }
+    if (!f.outlined || !f.selected.hit.depth || f.selected.hit.sky || !f.selected.visible) return;
+    ImDrawList *draw = ImGui::GetBackgroundDrawList();
+    const float margin = em * .35f;
+    float x0 = cx + (f.x0 - 160) * sx - margin, y0 = top + f.y0 * sy - margin;
+    float x1 = cx + (f.x1 - 160) * sx + margin, y1 = top + f.y1 * sy + margin;
+    float arm = SDL_min(.8f * em, SDL_min(x1 - x0, y1 - y0) * .35f);
+    for (int i = 0; i < 4; ++i) {
+        ImVec2 p(i & 1 ? x1 : x0, i & 2 ? y1 : y0);
+        ImVec2 corner[3] = {{p.x + (i & 1 ? -arm : arm), p.y}, p, {p.x, p.y + (i & 2 ? -arm : arm)}};
+        draw->AddPolyline(corner, 3, IM_COL32(10,16,20,215), 0, em * .25f);
+        draw->AddPolyline(corner, 3, ImGui::GetColorU32(accent), 0, em * .12f);
+    }
+}
+
+static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
+{
+    const FlightSelection &s = f.selected;
+    ImGui::TextColored(muted, "%s", s.hit.sky ? "SKYBOX" : s.hit.model ? "SCENERY" : "TRACK");
+    ImGui::Separator();
+    ImGui::TextColored(accent, "%s", s.name);
+    ImGui::TextUnformatted(s.detail);
+    if (!s.hit.sky) {
+        ImGui::TextColored(muted, "X %7.0f   Y %7.0f", s.centre[0], -s.centre[1]);
+        ImGui::TextColored(muted, "Z %7.0f   %s", s.centre[2], s.visible ? "" : "Hidden");
+    }
+    ImGui::Spacing();
+    ImGui::TextColored(muted, "ANIMATION");
+    ImGui::Separator();
+    if (*s.motion) ImGui::TextWrapped("%s", s.motion);
+    if (*s.trigger) TextWrappedColored(muted, "%s", s.trigger);
+    if (s.duration > 0) {
+        ImGui::Text("%.2f / %.2f s", s.phase, s.duration);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accent);
+        ImGui::ProgressBar(s.phase / s.duration, ImVec2(-1, em * .25f), "");
+        ImGui::PopStyleColor();
+    }
+    if (*s.material) ImGui::TextWrapped("%s", s.material);
+    if (!*s.motion && !*s.material) ImGui::TextUnformatted("Static");
+    ImGui::Spacing();
+    if (!s.hit.sky) {
+        if (ImGui::Button(s.hit.model ? "Frame object" : "Go to section", ImVec2(em*9, 0))) f.focus = 1;
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Clear", ImVec2(-1, 0))) f.selected = {};
+    ImGui::Spacing();
+}
+
 static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
 {
+    if (f.selected.hit.depth) FlightDetails(f, em, accent, muted);
     ImGui::TextColored(muted, "SCENE");
     ImGui::Separator();
     auto layer = [](const char *name, int &hidden) {
@@ -2235,7 +2299,8 @@ static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted
     ImGui::Spacing();
     ImGui::TextColored(muted, "NAVIGATOR");
     ImGui::Separator();
-    const float size = ImGui::GetContentRegionAvail().x;
+    const float size = SDL_min(ImGui::GetContentRegionAvail().x, SDL_max(7*em, ImGui::GetContentRegionAvail().y));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - size) * .5f);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##map", ImVec2(size, size));
     ImDrawList *draw = ImGui::GetWindowDrawList();
@@ -2315,7 +2380,7 @@ static void FlightViewport(void)
     ImGui::PopStyleColor(3);
     ImGui::End();
     if (f.inspector) {
-        const float panel = em*16.5f;
+        const float panel = em*17.5f;
         ImGui::SetNextWindowPos(ImVec2(v->Pos.x + width - panel, v->Pos.y + bar));
         ImGui::SetNextWindowSize(ImVec2(panel, v->Size.y - bar*2.65f));
         ImGui::Begin("##circuit-inspector", nullptr, flags);
@@ -2336,8 +2401,9 @@ static void FlightViewport(void)
         ImGui::SameLine(); ImGui::TextColored(accent,"Y"); ImGui::SameLine(); ImGui::Text("%7.0f",-f.y);
         ImGui::SameLine(); ImGui::TextColored(ImVec4(.42f,.68f,1,1),"Z"); ImGui::SameLine(); ImGui::Text("%7.0f",f.z);
     }
-    ImGui::TextColored(muted, "RMB  Look    WASD  Move    Q/E  Lift    Shift  Boost    I  Inspector    H  Hide    Enter  Play");
+    ImGui::TextColored(muted, "LMB  Inspect   RMB  Look   WASD  Move   Q/E  Lift   Shift  Boost   I  Inspector   H  Hide   Enter  Play");
     ImGui::End();
+    FlightPicking(f, v, em, accent);
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(4);
 }

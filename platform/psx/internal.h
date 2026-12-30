@@ -36,6 +36,7 @@ typedef struct PsxIoState {
     bool fixedStep;
     bool deviceClock;     /* an audio device thread advances time */
     bool queuedAudio;     /* ... or the video fields do, and what they render is queued for the device */
+    bool audioPaused;     /* hold voices, reverb and CD music together while exploring a track */
     Spu *spu;
     Disc *disc;
     CdDrive cd;

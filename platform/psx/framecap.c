@@ -30,6 +30,7 @@
 #include "../platform.h"
 #include "../settings.h"
 #include "../link.h"
+#include "../flight.h"
 
 int PortGameInfo(char *out, int size); /* (game/src/portinfo.c) */
 
@@ -102,6 +103,8 @@ static void TrimRecorderMemory(void)
 /* What built the packets: address ranges, rebuilt for each frame the game builds. */
 typedef struct Tag {
     const char *start, *end;
+    const char *model;
+    int face;
     char text[48];
 } Tag;
 static Tag *tags;
@@ -685,6 +688,8 @@ void FrameCapTable(int offsetX, int offsetY, int areaX, int areaY, int areaW, in
 {
     FrameCapFrame *f;
 
+    /* Swap shows the previous picture before drawing the new tables. */
+    if (!tagsStale && portFlight.active) portFlight.outlined = 0;
     tagsStale = 1; /* the game builds the next frame's packets after this */
     if (!FrameCapRecording()) {
         current = -1;
@@ -721,7 +726,7 @@ static int CompareTags(const void *a, const void *b)
     return x->start < y->start ? -1 : x->start > y->start;
 }
 
-static const char *TagOf(const void *address)
+static const Tag *TagOf(const void *address)
 {
     const char *p = address;
     int low = 0, high = tagCount - 1;
@@ -738,10 +743,10 @@ static const char *TagOf(const void *address)
         } else if (p >= tags[mid].end) {
             low = mid + 1;
         } else {
-            return tags[mid].text;
+            return &tags[mid];
         }
     }
-    return "";
+    return NULL;
 }
 
 FrameCapPrim *FrameCapAdd(void)
@@ -766,19 +771,22 @@ FrameCapPrim *FrameCapAdd(void)
 /* libgpu fills address in; the tag follows from it. */
 void FrameCapTagRecord(FrameCapPrim *p)
 {
-    SDL_strlcpy(p->tag, TagOf((const void *)(uintptr_t)p->address), sizeof(p->tag));
+    const Tag *tag = TagOf((const void *)(uintptr_t)p->address);
+    SDL_strlcpy(p->tag, tag ? tag->text : "", sizeof(p->tag));
 }
 
 void FrameCapTag(const void *start, const void *end, const char *what, const char *name, int index)
 {
     Tag *t;
-
-    if (!FrameCapRecording() || end <= start) {
-        return;
-    }
+    int record = FrameCapRecording();
+    const FlightHit *hit = &portFlight.selected.hit;
     if (tagsStale) {
         tagCount = 0;
         tagsStale = 0;
+    }
+    if (end <= start || (!record && !(portFlight.active && (portFlight.picking ||
+        (hit->depth && hit->model == name && (name || hit->face == index)))))) {
+        return;
     }
     if (tagCount == tagCapacity) {
         tagCapacity = tagCapacity ? tagCapacity * 2 : 8192;
@@ -787,6 +795,13 @@ void FrameCapTag(const void *start, const void *end, const char *what, const cha
     t = &tags[tagCount++];
     t->start = start;
     t->end = end;
+    t->model = name;
+    t->face = index;
+    tagsSorted = 0;
+    if (!record) {
+        t->text[0] = 0;
+        return;
+    }
     if (name) {
         char clean[17];
         int i;
@@ -799,7 +814,6 @@ void FrameCapTag(const void *start, const void *end, const char *what, const cha
     } else {
         SDL_snprintf(t->text, sizeof(t->text), "%s #%d", what, index);
     }
-    tagsSorted = 0;
 }
 
 void PortTagPrims(const void *start, const void *end, const char *what, const char *name, int index)
@@ -819,7 +833,7 @@ static void TakePicture(FrameCapFrame *f, int x, int y, int w, int h)
     /* Box presentation already discarded the higher-resolution pixels. Keep
        that image directly instead of enlarging it before readback and JPEG.
        Adaptive retains fine detail and must stay at the rendering scale. */
-    if (style == DOWNSAMPLE_BOX && downsample > 0) {
+    if (!portFlight.active && style == DOWNSAMPLE_BOX && downsample > 0) {
         scale = SDL_min(scale, downsample);
     }
     width = (PICTURE_W + 2 * margin) * scale;
@@ -935,7 +949,8 @@ static uint16_t Fetch(const uint16_t *vram, int x, int y)
 }
 
 /* What the fragment shader of gpu_gl.c computes at barycentric l. */
-static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3], const uint16_t *vram, FrameCapHit *h)
+static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3], const uint16_t *vram,
+                  const uint16_t *high, FrameCapHit *h)
 {
     float k[3], sum = 0, c[4] = {0, 0, 0, 0};
     int i;
@@ -963,18 +978,22 @@ static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3]
         return;
     }
     {
+        /* Live Concept textures and palettes can use the upper bank.
+           Recorder snapshots only contain the console's lower bank. */
+        const uint16_t *page = high && (p->draw.pageY & VRAM_HEIGHT) ? high : vram;
+        const uint16_t *palette = high && (p->draw.clutY & VRAM_HEIGHT) ? high : vram;
         int u = (int)floorf(h->u) & 255, v = (int)floorf(h->v) & 255, texel;
 
         u = (u & ~(p->draw.windowMaskX * 8)) | ((p->draw.windowOffsetX & p->draw.windowMaskX) * 8);
         v = (v & ~(p->draw.windowMaskY * 8)) | ((p->draw.windowOffsetY & p->draw.windowMaskY) * 8);
         if (p->draw.depth == 0) {
-            int index = (Fetch(vram, p->draw.pageX + (u >> 2), p->draw.pageY + v) >> ((u & 3) * 4)) & 15;
-            texel = Fetch(vram, p->draw.clutX + index, p->draw.clutY);
+            int index = (Fetch(page, p->draw.pageX + (u >> 2), p->draw.pageY + v) >> ((u & 3) * 4)) & 15;
+            texel = Fetch(palette, p->draw.clutX + index, p->draw.clutY);
         } else if (p->draw.depth == 1) {
-            int index = (Fetch(vram, p->draw.pageX + (u >> 1), p->draw.pageY + v) >> ((u & 1) * 8)) & 255;
-            texel = Fetch(vram, p->draw.clutX + index, p->draw.clutY);
+            int index = (Fetch(page, p->draw.pageX + (u >> 1), p->draw.pageY + v) >> ((u & 1) * 8)) & 255;
+            texel = Fetch(palette, p->draw.clutX + index, p->draw.clutY);
         } else {
-            texel = Fetch(vram, p->draw.pageX + u, p->draw.pageY + v);
+            texel = Fetch(page, p->draw.pageX + u, p->draw.pageY + v);
         }
         h->texel = texel;
         h->transparent = texel == 0;
@@ -989,6 +1008,53 @@ static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3]
             h->g = t8[1];
             h->b = t8[2];
         }
+    }
+}
+
+/* Inspect the submitted geometry, including clipped and distant triangles.
+   Only the clicked frame needs a full set of tags. After that we track the
+   selected model's projected bounds as it or the camera moves. */
+void FrameCapInspect(const FrameCapPrim *p, int left, int top)
+{
+    PortFlight *f = &portFlight;
+    const Tag *tag = TagOf((const void *)(uintptr_t)p->address);
+    const FlightHit *selected = &f->selected.hit;
+    int i;
+
+    if (!tag || (p->flags & FRAMECAP_DROPPED)) return;
+    if (selected->depth && selected->model == tag->model && (tag->model || selected->face == tag->face)) {
+        for (i = 0; i < p->count; i++) {
+            float x = p->v[i].x - left, y = p->v[i].y - top;
+            if (!f->outlined) {
+                f->x0 = f->x1 = x;
+                f->y0 = f->y1 = y;
+                f->outlined = 1;
+            } else {
+                f->x0 = fminf(f->x0, x);
+                f->x1 = fmaxf(f->x1, x);
+                f->y0 = fminf(f->y0, y);
+                f->y1 = fmaxf(f->y1, y);
+            }
+        }
+    }
+    if (!f->picking) return;
+    for (i = 0; i + 2 < p->count; i++) {
+        const GpuVertex *v[3] = {p->v + i, p->v + i + 1, p->v + i + 2};
+        FrameCapHit hit = {0};
+        float l[3], depth;
+        if (p->flags & (i ? FRAMECAP_SKIP1 : FRAMECAP_SKIP0)) continue;
+        if (!Inside(v[0], v[1], v[2], f->pickX + left, f->pickY + top, l)) continue;
+        /* Interpolate reciprocal depth, with the sky behind the whole scene. */
+        if (!v[0]->noDepth && (v[0]->w <= 0 || v[1]->w <= 0 || v[2]->w <= 0)) continue;
+        depth = v[0]->noDepth ? 1e30f : 1.0f / (l[0] / v[0]->w + l[1] / v[1]->w + l[2] / v[2]->w);
+        if (!(depth > 0) || (!portSettings.consoleDepth && f->nearest.depth && depth > f->nearest.depth)) continue;
+        Shade(p, v, l, psxVram[0], psxVramHigh[0], &hit);
+        if (hit.transparent || !hit.alpha) continue;
+        f->nearest.model = tag->model;
+        f->nearest.face = tag->face;
+        f->nearest.depth = depth;
+        f->nearest.sky = v[0]->noDepth;
+        f->nearest.palette = p->draw.textured ? p->draw.clutX | (p->draw.clutY << 16) : -1;
     }
 }
 
@@ -1031,7 +1097,7 @@ int FrameCapHits(int frame, int x, int y, FrameCapHit *hits, int max)
                 h->prim = i;
                 h->triangle = k;
                 h->skipped = (p->flags & FRAMECAP_DROPPED) || (p->flags & (k ? FRAMECAP_SKIP1 : FRAMECAP_SKIP0));
-                Shade(p, t, l, vram, h);
+                Shade(p, t, l, vram, NULL, h);
                 if (p->draw.semi == 4 && ((x + y) & 1)) h->transparent = 1;
             }
         }

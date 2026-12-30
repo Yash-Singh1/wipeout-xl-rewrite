@@ -8,6 +8,7 @@
 #include "../../platform/flight.h"
 #include "../../platform/psx/psx_io.h"
 #include "portnew.h"
+#include "track.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,7 @@ typedef struct Mover {
     int     trigger;            /* the section that starts it, or -1 */
     int     started;            /* the tick it started at, or -1 */
     int     passed;             /* the player was in that section already at the last tick */
-    int     keyCount;
+    int     keyCount, frame;
     const unsigned char *keys, *palette;
     Object *object;
     short   primitives;         /* the model's own count (0 in it hides the model) */
@@ -34,7 +35,8 @@ typedef struct Mover {
 
 #define MAX_MOVERS 128
 static Mover movers[MAX_MOVERS];
-static int   moverCount, logEvents;
+static int   moverCount, logEvents, sceneTick, sceneCount;
+static Object **scene;
 
 static int Word(const unsigned char *p)
 {
@@ -82,6 +84,8 @@ void PortNewSceneInit(Object **prm, int prmCount)
     const unsigned char *p = PortNewTrackMotion();
     int count, i, k;
 
+    scene = prm;
+    sceneCount = prmCount;
     moverCount = 0;
     logEvents = getenv("WIPEOUT_TRACK_EVENTS") != NULL;
     if (!p) {
@@ -181,6 +185,7 @@ static void FollowKeys(Mover *m, int tick)
         t = tick + m->b;
         t = (m->c & KEY_LOOP) && last > 0 ? fmod(t, last) : t < last ? t : last;
     }
+    m->frame = (int)t;
     if (t < first) {
         Show(m, 0);
         return;
@@ -276,6 +281,8 @@ void PortNewSceneUpdate(int tick)
 {
     int i;
 
+    sceneTick = tick;
+
     for (i = 0; i < moverCount; i++) {
         Mover *m = &movers[i];
 
@@ -306,6 +313,135 @@ void PortNewSceneUpdate(int tick)
             break;
         }
     }
+}
+
+/* Read the live scene, never advance a trigger on behalf of the inspector. */
+static void FlightMotion(FlightSelection *s, Object *object)
+{
+    int i;
+    for (i = 0; i < moverCount; i++) {
+        Mover *m = &movers[i];
+        if (m->kind >= MOVE_CYCLE) {
+            if (m->a != s->hit.palette) continue;
+            if (m->kind == MOVE_CYCLE) {
+                snprintf(s->material, sizeof(s->material), "Palette cycle %d-%d every %d ticks",
+                         m->c & 255, m->c >> 8 & 255, m->b);
+            } else {
+                snprintf(s->material, sizeof(s->material), "Light sequence  %d / %d  (%d ticks per step)",
+                         sceneTick / m->b % m->keyCount + 1, m->keyCount, m->b);
+            }
+            continue;
+        }
+        if (!object || m->object != object) continue;
+        s->faces = m->primitives;
+        if (m->kind == MOVE_SPIN) {
+            if ((unsigned)m->a >= 3 || !m->b) continue;
+            snprintf(s->motion, sizeof(s->motion), "Spin around %c   %+.1f deg/s",
+                     "XYZ"[m->a], 10800.0 / m->b);
+            s->duration = fabs((double)m->b) / 30;
+            s->phase = fmod(sceneTick, fabs((double)m->b)) / 30;
+        } else if (m->kind == MOVE_BLINK) {
+            snprintf(s->motion, sizeof(s->motion), "Blink   %.2fs on / %.2fs off", m->a / 30., m->b / 30.);
+            s->duration = (m->a + m->b) / 30.f;
+            s->phase = (sceneTick + m->c) % (m->a + m->b) / 30.f;
+        } else if (m->kind == MOVE_KEYS) {
+            int last = Key(m, m->keyCount - 1).frame, lap = m->c >> KEY_LAP_SHIFT;
+            int event = m->trigger >= 0 || (m->c & KEY_RADIUS);
+            snprintf(s->motion, sizeof(s->motion), "%d keys   %s   %s", m->keyCount,
+                     m->a ? "Spline" : "Linear", event ? (m->started < 0 ? "Waiting" : "Paused") :
+                     (m->c & KEY_LOOP) ? "Loop" : "Once");
+            if (m->c & KEY_RADIUS) {
+                snprintf(s->trigger, sizeof(s->trigger), "Lap %d, within %d units", lap, m->b);
+            } else if (event) {
+                int n = snprintf(s->trigger, sizeof(s->trigger), "Section %d", m->trigger);
+                if (m->c & KEY_BOTH_ROUTES)
+                    n += snprintf(s->trigger + n, sizeof(s->trigger) - n, " or %d", m->b);
+                if (lap) snprintf(s->trigger + n, sizeof(s->trigger) - n, " on lap %d", lap);
+            }
+            s->duration = last / 30.f;
+            s->phase = m->frame / 30.f;
+        }
+    }
+}
+
+static void FlightInspect(PortFlight *f, TrackData *road)
+{
+    FlightSelection *s = &f->selected;
+    Object *object = NULL;
+    int i, picked = f->picking;
+
+    if (picked) {
+        memset(s, 0, sizeof(*s));
+        s->hit = f->nearest;
+        if (s->hit.depth) f->inspector = 1;
+    }
+    f->picking = f->pick;
+    f->pick = 0;
+    f->nearest = (FlightHit){0};
+    if (!s->hit.depth) return;
+
+    s->section = -1;
+    if (s->hit.model) {
+        /* Compare instance identity, not text. Scenery may repeat names. */
+        for (i = 0; i < sceneCount && !object; i++) {
+            for (object = scene[i]; object && object->name != s->hit.model; object = object->next) {}
+        }
+        if (!object) {
+            memset(s, 0, sizeof(*s));
+            return;
+        }
+        snprintf(s->name, sizeof(s->name), "%.16s", object->name);
+        s->visible = object->primitiveCount && !(s->hit.sky ? f->hideSky : f->hideScene);
+        s->vertices = object->vertexCount;
+        s->faces = object->primitiveCount;
+        s->radius = object->extent;
+        for (i = 0; i < 3; i++) s->centre[i] = object->skeleton->relative.t[i];
+    } else {
+        Face *face;
+        if (s->hit.face < 0 || s->hit.face >= road->faceCount) {
+            memset(s, 0, sizeof(*s));
+            return;
+        }
+        face = &road->faces[s->hit.face];
+        for (i = 0; i < road->sectionCount; i++) {
+            TrackSection *part = &road->sections[i];
+            int first = (u_short)part->faceStart;
+            if (s->hit.face >= first && s->hit.face < first + part->faceCount) {
+                s->section = part->secNo;
+                break;
+            }
+        }
+        snprintf(s->name, sizeof(s->name), "%s  %03d",
+                 face->flags & PIT_LANE ? "Pit lane" : face->flags & SPEED_UP ? "Speed pad" : face->flags & (WEAPON_GRID_LEFT | WEAPON_GRID_RIGHT) ?
+                 "Weapon pad" : face->flags & TRACK_BASE ? "Road" : "Barrier", s->section);
+        snprintf(s->detail, sizeof(s->detail), "Face %d   Texture %d", s->hit.face, (unsigned char)face->texture);
+        s->visible = !f->hideRoad;
+        s->centre[0] = s->centre[1] = s->centre[2] = 0;
+        for (i = 0; i < 4; i++) {
+            int vertex = (u_short)face->vertex[i];
+            if (vertex >= road->vertexCount) continue;
+            VECTOR *v = &road->vertices[vertex];
+            s->centre[0] += v->vx * .25f;
+            s->centre[1] += v->vy * .25f;
+            s->centre[2] += v->vz * .25f;
+        }
+    }
+    FlightMotion(s, object);
+    if (object) snprintf(s->detail, sizeof(s->detail), "%d vertices   %d faces", s->vertices, s->faces);
+    if (picked && logEvents) {
+        fprintf(stderr, "track-selection %s  %s  %s  %s\n", s->name, s->motion, s->trigger, s->material);
+    }
+    if (f->focus && !s->hit.sky) {
+        if (object) {
+            float distance = fmaxf(1500, 2.6f * s->radius);
+            f->x = s->centre[0] - distance * cosf(f->pitch) * sinf(f->yaw);
+            f->y = s->centre[1] - distance * sinf(f->pitch);
+            f->z = s->centre[2] - distance * cosf(f->pitch) * cosf(f->yaw);
+        } else if (s->section >= 0) {
+            f->seek = s->section;
+        }
+    }
+    f->focus = 0;
 }
 
 static void FlightMap(PortFlight *f, TrackData *road)
@@ -356,8 +492,10 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
             free(f->map);
             f->map = NULL;
             f->active = 0;
+            f->selected = (FlightSelection){0};
+            f->pick = f->picking = f->focus = f->outlined = 0;
             PortFlightRelease();
-            PsxAudioPauseMusic(0);
+            PsxAudioPause(0);
         }
         return 0;
     }
@@ -366,7 +504,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         position = *camera->camPos;
         rotation = *camera->camPos->super;
         f->active = 1;
-        PsxAudioPauseMusic(1);
+        PsxAudioPause(1);
         f->hidden = 0;
         f->hideScene = f->hideRoad = f->hideSky = 0;
         f->inspector = f->opening;
@@ -377,6 +515,7 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         f->seek = f->opening ? FLIGHT_OPENING : FLIGHT_HOME;
         f->opening = 0;
     }
+    FlightInspect(f, road);
     if (f->seek == FLIGHT_OPENING) {
         uint32_t view = PortNewTrackOpeningView();
         int section = (int)(view & 65535) - 1;
