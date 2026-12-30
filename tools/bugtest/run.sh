@@ -150,7 +150,7 @@ for test in guest_sky guest_animation; do
 done
 
 # Port rendering changes must preserve the original effect segments and quad geometry.
-for test in electric near_object; do
+for test in electric near_object track_grid; do
     gte_sources=
     if [ "$test" = near_object ]; then
         gte_sources="platform/psx/gte.c platform/psx/gte_tables.c"

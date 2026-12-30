@@ -71,18 +71,23 @@ def solar_wing(s):
             bearing = t.model('bearing%d' % len(t.models))
             strut(bearing, line.at(side, -190, -850), base, 710, spar)
             panel = t.model('wing%d' % len(t.models), pivot=base).move(base)
-            panel.tube([(0,0,-2030), (0,0,2030)], 385, 6, spar, ends=True)
+            # Tangents converge on the inside of the bend. Use a shallower
+            # fan and narrower hinges so even the extended tips clear.
+            heading = 29 - 4*i if side < 0 else azimuth
+            span = 1440 if side < 0 else 1960
+            panel.tube([(0,0,-span), (0,0,span)], 385, 6, spar, ends=True)
             length = 8800 if i % 3 else 6500
-            for z in (-1890, 1890):
+            for z in (140-span, span-140):
                 strut(panel, (0,0,z), (side*length,0,z), 164, spar)
+            edge = span-180
             for j in range(4):
                 a = side*(420+j*(length-420)/4)
                 b = a + side*((length-420)/4-95)
-                panel.face([(a,0,-1850), (b,0,-1850), (b,0,1850), (a,0,1850)],
+                panel.face([(a,0,-edge), (b,0,-edge), (b,0,edge), (a,0,edge)],
                            cell, lit=False, both=True, colour=(1.4,1.56,1.85))
             # Stagger the drive motors. Horizontal is full extension.
             keys = [(0, 71), (80, 71), (166, 6), (340, 6), (427, 71), (512, 71)]
-            t.motion.keys(panel, [(frame, base, (azimuth, 0, -side*angle)) for frame, angle in keys],
+            t.motion.keys(panel, [(frame, base, (heading, 0, -side*angle)) for frame, angle in keys],
                           phase=162-i*13)
 
 

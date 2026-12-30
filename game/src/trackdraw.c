@@ -224,6 +224,26 @@ static POLY_FT4 *DrawGridQuad(POLY_FT4 *poly, u_long *ordering, Face *face, Tile
     return poly + 1;
 }
 
+/* A free camera can be several sections above the road. If even one
+   corner wraps when stored in a GridPoint, adjacent cells can stretch
+   across the screen. Leave the entire face unmarked for PortTrackFar
+   before subdividing it. Keep the console path for lockstep traces. */
+static int LoadGridCorners(const Face *face, int x[4], int y[4], int z[4])
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        const VECTOR *v = &track->vertices[face->vertex[i]];
+        x[i] = v->vx + gridCamera[0];
+        y[i] = v->vy + gridCamera[1];
+        z[i] = v->vz + gridCamera[2];
+        if ((!FitsInHalfword(x[i]) || !FitsInHalfword(y[i]) || !FitsInHalfword(z[i])) &&
+            PortFarViewEnabled() && !PortTracing()) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Medium detail: every face is cut into 2x2 quads. The nine points are the four corners, the midpoints of the
    four edges and the centre; a quad is drawn when all its points are on screen, and all four at once when
    no point of the face is rejected.  `medCount` sections are drawn (the loops run their body once before
@@ -234,37 +254,28 @@ void AsmTrackMed(TrackSection *firstSection, Skeleton *camera, short medCount)
     Face         *face;
     POLY_FT4     *poly;
     u_long       *ordering;
-    VECTOR       *vertices;
-    int           cameraX, cameraY, cameraZ;
     int           faceCount;
 
     section = firstSection;
     SetSkeletonTransform(camera->super);
-    cameraX = camera->relative.t[0];
-    cameraY = camera->relative.t[1];
-    cameraZ = camera->relative.t[2];
-    gridCamera[0] = cameraX; /* Port: frame interpolation (WorldKey) */
-    gridCamera[1] = cameraY;
-    gridCamera[2] = cameraZ;
+    gridCamera[0] = camera->relative.t[0];
+    gridCamera[1] = camera->relative.t[1];
+    gridCamera[2] = camera->relative.t[2];
     ordering = OT[CurrentScreen];
     poly = TrackMedPolys[CurrentScreen] + medTileCount;
-    vertices = track->vertices;
     do {
         faceCount = (u_short)section->faceCount;
         face = track->faces + (u_short)section->faceStart;
         do {
             GridPoint grid[9];
-            VECTOR   *corner[4];
             int       cx[4], cy[4], cz[4];
             int       i;
             int       allRejected = 1, anyRejected = 0;
             Tile     *tile;
 
-            for (i = 0; i < 4; i++) {
-                corner[i] = &vertices[face->vertex[i]];
-                cx[i] = corner[i]->vx + cameraX;
-                cy[i] = corner[i]->vy + cameraY;
-                cz[i] = corner[i]->vz + cameraZ;
+            if (!LoadGridCorners(face, cx, cy, cz)) {
+                face++;
+                continue;
             }
             /* The corners are grid points 2, 0, 6 and 8 (vertex 1 is in the first corner of the grid). */
             grid[2].x = (short)cx[0]; grid[0].x = (short)cx[1]; grid[6].x = (short)cx[2]; grid[8].x = (short)cx[3];
@@ -448,23 +459,17 @@ void AsmTrackHi(TrackSection *firstSection, Skeleton *camera, AutoMeshData *auto
     Face         *face;
     POLY_FT4     *poly;
     u_long       *ordering;
-    VECTOR       *vertices;
-    int           cameraX, cameraY, cameraZ;
     int           faceCount;
     int           count;
 
     section = firstSection;
     SetSkeletonTransform(camera->super);
-    cameraX = camera->relative.t[0];
-    cameraY = camera->relative.t[1];
-    cameraZ = camera->relative.t[2];
-    gridCamera[0] = cameraX; /* Port: frame interpolation (WorldKey) */
-    gridCamera[1] = cameraY;
-    gridCamera[2] = cameraZ;
+    gridCamera[0] = camera->relative.t[0];
+    gridCamera[1] = camera->relative.t[1];
+    gridCamera[2] = camera->relative.t[2];
     ordering = OT[CurrentScreen];
     count = hiTileCount;
     poly = TrackHiPolys[CurrentScreen] + count;
-    vertices = track->vertices;
     do {
         faceCount = (u_short)section->faceCount;
         face = track->faces + (u_short)section->faceStart;
@@ -476,12 +481,9 @@ void AsmTrackHi(TrackSection *firstSection, Skeleton *camera, AutoMeshData *auto
             int       allRejected = 1, anyRejected = 0;
             Tile     *tile;
 
-            for (i = 0; i < 4; i++) {
-                VECTOR *corner = &vertices[face->vertex[i]];
-
-                x[i] = corner->vx + cameraX;
-                y[i] = corner->vy + cameraY;
-                z[i] = corner->vz + cameraZ;
+            if (!LoadGridCorners(face, x, y, z)) {
+                face++;
+                continue;
             }
             SubdivideHigh(x, gx);
             SubdivideHigh(y, gy);

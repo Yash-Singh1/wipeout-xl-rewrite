@@ -72,6 +72,37 @@ class TrackTests(unittest.TestCase):
             self.assertEqual(edges, {(b, a) for a, b in edges})
             self.assertGreater(volume, 0)
 
+    def test_karman_solar_clearance(self):
+        stage = karman.Stage(0)
+        karman.solar_wing(stage)
+        models = {m.name: m for m in stage.t.models}
+        wings = [w for w in stage.t.motion.items if w['name'].startswith('wing')]
+        self.assertEqual(len(wings), 12)
+
+        def sweep(wing, direction):
+            model = models[wing['name']]
+            x, y, z = np.rint(np.vstack([p.points for p in model.polygons]) - model.pivot).T
+            key = wing['keys'][0]
+            for k in wing['keys']:
+                self.assertEqual(k[1:6], key[1:6])  # only the roll varies
+                self.assertLess(abs(k[6]), 1024)
+            delta = direction - key[4]*np.pi/2048
+            centre = key[1]*np.sin(direction) + key[3]*np.cos(direction)
+            # Project onto the mean hinge axis. Through the whole fold
+            # cos(roll) is in [0, 1] and the thickness can tip either way.
+            base = centre + z*np.cos(delta)
+            reach = x*np.sin(delta)
+            thickness = abs(y*np.sin(delta))
+            return ((base + np.minimum(0, reach) - thickness).min(),
+                    (base + np.maximum(0, reach) + thickness).max())
+
+        # Left and right alternate. Separate neighbours even if their
+        # motors are out of phase, including the spars and end caps.
+        for a, b in zip(wings, wings[2:]):
+            direction = (a['keys'][0][4] + b['keys'][0][4])*np.pi/4096
+            with self.subTest(pair=(a['name'], b['name'])):
+                self.assertLess(sweep(a, direction)[1], sweep(b, direction)[0])
+
     def test_opening_view(self):
         track = starter.make()
         self.assertEqual(opening_view(track), 0)
