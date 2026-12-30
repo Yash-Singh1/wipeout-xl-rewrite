@@ -5,6 +5,7 @@
 #include <math.h>
 PortConfig portConfig;
 PortSettings portSettings;
+PortFlight portFlight;
 int PortLinkDownsample(void){return -1;}
 int PortLinkDownsampleStyle(void){return -1;}
 uint16_t psxVram[VRAM_HEIGHT][VRAM_WIDTH],psxVramHigh[VRAM_HEIGHT][VRAM_WIDTH];

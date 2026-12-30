@@ -27,6 +27,7 @@ typedef enum RenderShader {
     RENDER_DETAIL,
     RENDER_COMPOSITE,
     RENDER_UI,
+    RENDER_VIEWER, /* game inputs, long-range fragment depth */
     RENDER_SHADER_COUNT
 } RenderShader;
 typedef enum RenderBackend {

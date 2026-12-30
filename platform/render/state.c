@@ -795,12 +795,14 @@ void RgPixelStorei(int f, int v) {
 void RgDrawArrays(int kind, int first, int count) {
     state.target = TargetOf(drawTarget);
     state.pipeline.shader = program;
-    state.uniforms = uniforms[program];
+    /* The two game pipelines share all bindings and uniform locations. */
+    int bindings = program == RENDER_VIEWER ? RENDER_GAME : program;
+    state.uniforms = uniforms[bindings];
     state.vertices = buffers[vertexBuffer].native;
     state.first = first;
     state.count = count;
     for (int i = 0; i < RENDER_IMAGES; i++) {
-        Image *im = &images[textureUnits[i][program == RENDER_GAME && i >= 4]];
+        Image *im = &images[textureUnits[i][bindings == RENDER_GAME && i >= 4]];
         state.images[i] = im->native;
         state.samplers[i] = im->sampler;
     }

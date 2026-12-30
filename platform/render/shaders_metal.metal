@@ -22,6 +22,7 @@ struct GameOut {
     float4 position [[position]];
     float4 vColour;
     float2 vTexel;
+    float cameraDepth;
     int semiMode [[flat]];
     int hudColourOverlay [[flat]];
     int4 texturePage [[flat]];
@@ -41,6 +42,7 @@ vertex GameOut gameVertex(GameIn a [[stage_in]], constant Uniforms &u [[buffer(1
     o.position = float4(ndc.x * w, (u.window ? ndc.y : -ndc.y) * w, z, w);
     o.vColour = a.colour;
     o.vTexel = a.texel;
+    o.cameraDepth = max(a.position.z, 0.0f);
     o.texturePage = int4(a.page.xy, 0, 0);
     o.clut = int4(a.page.zw, 0, 0);
     o.semiMode = int(a.mode.w >> 4u) - 1;
@@ -91,12 +93,12 @@ float4 Output(float3 col, float cov, bool blended, GameOut in)
 
     return result;
 }
-fragment float4 gameFragment(GameOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<uint> vram [[texture(0)]],
-                             texture2d<float> glyphs [[texture(1)]], texture2d<float> hdAtlas [[texture(2)]],
-                             texture2d<float> portPages [[texture(3)]],
-                             texture2d_array<uint> decoded [[texture(4)]],
-                             texture2d_array<float> track [[texture(5)]], sampler trackSampler [[sampler(5)]],
-                             sampler glyphSampler [[sampler(1)]], sampler portSampler [[sampler(3)]])
+static float4 ShadeGame(GameOut in, constant Uniforms &u, texture2d<uint> vram,
+                             texture2d<float> glyphs, texture2d<float> hdAtlas,
+                             texture2d<float> portPages,
+                             texture2d_array<uint> decoded,
+                             texture2d_array<float> track, sampler trackSampler,
+                             sampler glyphSampler, sampler portSampler)
 {
     float4 vColour = in.vColour;
     float2 vTexel = in.vTexel;
@@ -178,6 +180,37 @@ fragment float4 gameFragment(GameOut in [[stage_in]], constant Uniforms &u [[buf
     }
     return Output(t8, 1.0, semiMode >= 0 && semi, in);
 }
+
+// The viewer may see the entire circuit. With 1-1/z, adjacent depths at
+// z=100000 are nearly 600 units apart. Remap the perspective-interpolated
+// camera distance per pixel, identically for prepass and colour. Keep
+// hardware depth and early testing in the normal race pipeline.
+struct ViewerPixel {
+    float4 colour [[color(0)]];
+    float depth [[depth(any)]];
+};
+
+#define GAME_INPUTS GameOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<uint> vram [[texture(0)]], \
+                             texture2d<float> glyphs [[texture(1)]], texture2d<float> hdAtlas [[texture(2)]], \
+                             texture2d<float> portPages [[texture(3)]], \
+                             texture2d_array<uint> decoded [[texture(4)]], \
+                             texture2d_array<float> track [[texture(5)]], sampler trackSampler [[sampler(5)]], \
+                             sampler glyphSampler [[sampler(1)]], sampler portSampler [[sampler(3)]]
+fragment float4 gameFragment(GAME_INPUTS)
+{
+    return ShadeGame(in, u, vram, glyphs, hdAtlas, portPages, decoded, track, trackSampler, glyphSampler, portSampler);
+}
+
+fragment ViewerPixel viewerFragment(GAME_INPUTS)
+{
+    ViewerPixel pixel;
+    pixel.colour = ShadeGame(in, u, vram, glyphs, hdAtlas, portPages, decoded, track, trackSampler, glyphSampler, portSampler);
+    float z = in.cameraDepth;
+    pixel.depth = z > 0 ? z / (z + 16384.0f) : in.position.z;
+    return pixel;
+}
+#undef GAME_INPUTS
+
 struct PictureOut {
     float4 position [[position]];
 };

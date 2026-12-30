@@ -291,6 +291,8 @@ static id<MTLSamplerState> Sampler(WipeoutMetalDevice *m, RenderSampler s) {
     }
     return sam;
 }
+enum { METAL_COPY = RENDER_SHADER_COUNT, METAL_CLEAR, METAL_CLEAR_DEPTH };
+
 static NSNumber *PipelineKey(int shader, int blend, int mask, BOOL hasDepth, MTLPixelFormat format) {
     return @(shader | (blend << 4) | (mask << 8) | (hasDepth << 12) |
              ((format == MTLPixelFormatBGRA8Unorm) << 13));
@@ -298,10 +300,11 @@ static NSNumber *PipelineKey(int shader, int blend, int mask, BOOL hasDepth, MTL
 static id<MTLRenderPipelineState> MakePipeline(WipeoutMetalDevice *m, int shader, int blend, int mask,
                                                BOOL hasDepth, MTLPixelFormat format, NSError **error) {
     static NSString *const fs[] = {@"gameFragment",      @"averageFragment",   @"detailFragment",
-                                   @"compositeFragment", @"uiFragment",        @"copyFragment",
+                                   @"compositeFragment", @"uiFragment",        @"viewerFragment", @"copyFragment",
                                    @"clearFragment",     @"clearDepthFragment"};
     MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
-    pd.vertexFunction = [m.library newFunctionWithName:shader == RENDER_GAME ? @"gameVertex"
+    BOOL game = shader == RENDER_GAME || shader == RENDER_VIEWER;
+    pd.vertexFunction = [m.library newFunctionWithName:game ? @"gameVertex"
                                                        : shader == RENDER_UI ? @"uiVertex"
                                                                              : @"pictureVertex"];
     pd.fragmentFunction = [m.library newFunctionWithName:fs[shader]];
@@ -322,9 +325,9 @@ static id<MTLRenderPipelineState> MakePipeline(WipeoutMetalDevice *m, int shader
         ca.sourceAlphaBlendFactor = MTLBlendFactorZero;
         ca.destinationAlphaBlendFactor = MTLBlendFactorOne;
     }
-    if (shader == RENDER_GAME || shader == RENDER_UI) {
+    if (game || shader == RENDER_UI) {
         MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
-        if (shader == RENDER_GAME) {
+        if (game) {
             const MTLVertexFormat formats[] = {MTLVertexFormatFloat3,  MTLVertexFormatFloat4,
                                                MTLVertexFormatFloat2,  MTLVertexFormatShort4,
                                                MTLVertexFormatUChar4,  MTLVertexFormatUChar4,
@@ -382,9 +385,9 @@ static void MakePipelines(WipeoutMetalDevice *m) {
         {RENDER_GAME, 0, 0, 1, 0},  {RENDER_AVERAGE, 0, 15, 0, 0}, {RENDER_DETAIL, 0, 15, 0, 0},
         {RENDER_COMPOSITE, 0, 15, 0, 0}, {RENDER_UI, 1, 15, 0, 1},
         /* copies, clears and clears with the depth (the shaders after RenderShader's) */
-        {5, 0, 15, 1, 0}, {5, 0, 15, 0, 0}, {5, 0, 15, 0, 1},
-        {6, 0, 15, 1, 0}, {6, 0, 15, 0, 0}, {6, 0, 15, 0, 1}, {6, 0, 8, 0, 1},
-        {7, 0, 15, 1, 0}, {7, 0, 0, 1, 0}};
+        {METAL_COPY, 0, 15, 1, 0}, {METAL_COPY, 0, 15, 0, 0}, {METAL_COPY, 0, 15, 0, 1},
+        {METAL_CLEAR, 0, 15, 1, 0}, {METAL_CLEAR, 0, 15, 0, 0}, {METAL_CLEAR, 0, 15, 0, 1}, {METAL_CLEAR, 0, 8, 0, 1},
+        {METAL_CLEAR_DEPTH, 0, 15, 1, 0}, {METAL_CLEAR_DEPTH, 0, 0, 1, 0}};
     enum { COUNT = SDL_arraysize(used) };
     __strong id<MTLRenderPipelineState> made[COUNT];
     __strong id<MTLRenderPipelineState> *into = made;
@@ -511,7 +514,7 @@ static int Clear(RenderDevice *d, const RenderClear *c) {
             return 1;
         }
         id<MTLRenderPipelineState> p =
-            Pipeline(m, c->depth && depth ? 7 : 6, c->target, 0, c->colour ? c->colourMask : 0);
+            Pipeline(m, c->depth && depth ? METAL_CLEAR_DEPTH : METAL_CLEAR, c->target, 0, c->colour ? c->colourMask : 0);
         if (!p)
             return 0;
         id<MTLRenderCommandEncoder> e = Encoder(m, c->target);
@@ -553,7 +556,7 @@ static int Copy(RenderDevice *d, const RenderCopy *c) {
         }
         if (c->depth)
             return Error(@"Scaled depth transfers are unsupported");
-        id<MTLRenderPipelineState> p = Pipeline(m, 5, c->destination, 0, 15);
+        id<MTLRenderPipelineState> p = Pipeline(m, METAL_COPY, c->destination, 0, 15);
         if (!p)
             return 0;
         id<MTLRenderCommandEncoder> e = Encoder(m, c->destination);

@@ -10,6 +10,7 @@
 
 PortConfig portConfig;
 PortSettings portSettings;
+PortFlight portFlight;
 uint16_t psxVram[VRAM_HEIGHT][VRAM_WIDTH], psxVramHigh[VRAM_HEIGHT][VRAM_WIDTH];
 int portPal;
 static int hdEnabled, referenceMode;
@@ -209,6 +210,34 @@ static void JoltedPicture(void)
     portSettings.widescreen = 0;
 }
 
+/* In the ordinary projection both surfaces round to the same depth.
+   Draw the rear one last, including with console ordering set for racing. */
+static void ViewerDepth(void)
+{
+    GpuDrawState state = {.semi = -1};
+    GpuVertex v[3] = {{.x = 0, .y = 0}, {.x = 24, .y = 0}, {.x = 0, .y = 24}};
+    portFlight.active = 1;
+    GpuSetDrawArea(0, 0, 32, 32, 0, 0);
+    for (int mode = 0; mode < 2; mode++) {
+        portSettings.consoleDepth = mode;
+        GpuClearArea(0, 0, 32, 32, 0, 0, 0);
+        for (int layer = 0; layer < 2; layer++) {
+            for (int i = 0; i < 3; i++) {
+                v[i].w = 100000 + layer * 2;
+                v[i].a = 255;
+                v[i].r = layer ? 0 : 255;
+                v[i].g = layer ? 255 : 0;
+            }
+            GpuTriangles(&state, v, 3);
+        }
+        int w, h;
+        const uint8_t *p = GpuReadArea(4, 4, 1, 1, &w, &h);
+        assert(p[0] == 255 && p[1] == 0);
+    }
+    portSettings.consoleDepth = 0;
+    portFlight.active = 0;
+}
+
 int main(int argc, char **argv)
 {
     assert(SDL_Init(SDL_INIT_VIDEO));
@@ -223,6 +252,7 @@ int main(int argc, char **argv)
     assert(RenderStartBackend(window, RENDER_OPENGL));
     assert(GpuInit());
     if(SDL_getenv("WIPEOUT_TEST_METAL")){assert(RenderRequestBackend(RENDER_METAL));assert(RenderApplyBackend());}
+    ViewerDepth();
     PaletteChanges();
     PageChanges();
     OffscreenPicture();

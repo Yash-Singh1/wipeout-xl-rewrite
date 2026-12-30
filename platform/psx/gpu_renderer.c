@@ -898,7 +898,7 @@ static void SubmitRanges(void)
     int previousPass = -1, previousBlend = -1, depthNoted = 0;
 
     if (!rangeCount) return;
-    RgUseProgram(program);
+    RgUseProgram(portFlight.active ? RgProgram(RENDER_VIEWER) : program);
     BindTarget();
     RgBindVertexArray(vertexArray);
     RgBindBuffer(RG_ARRAY_BUFFER, vertexBuffer);
@@ -918,7 +918,8 @@ static void SubmitRanges(void)
     RgBufferData(RG_ARRAY_BUFFER, (size_t)(queuedCount * sizeof(BatchVertex)), queuedVertices, RG_STREAM_DRAW);
     RgUniform1f(uniformDepthPull, 1.0f / (1.0f - DEPTH_SLACK));
     RgUniform1f(uniformRasterScale, (float)scale);
-    if (portSettings.consoleDepth) RgDisable(RG_DEPTH_TEST);
+    int useDepth = portFlight.active || !portSettings.consoleDepth;
+    if (!useDepth) RgDisable(RG_DEPTH_TEST);
     else RgEnable(RG_DEPTH_TEST);
 
     for (int i = 0; i < rangeCount; i++) {
@@ -929,7 +930,7 @@ static void SubmitRanges(void)
 
         /* Keep each original batch's depth prepass ahead of its colours. The
            two-percent depth slack and the game's ordering still decide visibility. */
-        if (!portSettings.consoleDepth && range->depth && (passes & PALETTE_OPAQUE) &&
+        if (useDepth && range->depth && (passes & PALETTE_OPAQUE) &&
             !(s->semi >= 0 && s->semi != 4 && !s->textured)) {
             command.pass = 3;
             command.blend = 0;

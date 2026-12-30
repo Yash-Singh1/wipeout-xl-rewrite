@@ -62,11 +62,11 @@ static GLenum TakeError(const char *after) {
     logged = first;
     return first;
 }
-static GLuint Shader(GLenum type, const char *source) {
-    const char *parts[] = {PORT_GLSL_VERSION, source};
+static GLuint Shader(GLenum type, const char *source, int viewer) {
+    const char *parts[] = {PORT_GLSL_VERSION, viewer ? "#define LONG_RANGE_DEPTH 1\n" : "", source};
     GLuint shader = glCreateShader(type);
     GLint ok;
-    glShaderSource(shader, 2, parts, NULL);
+    glShaderSource(shader, 3, parts, NULL);
     glCompileShader(shader);
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
@@ -81,11 +81,11 @@ static GLuint Shader(GLenum type, const char *source) {
 }
 static int Program(GlProgram *p, RenderShader kind) {
     const char *fragments[] = {gameFragment, averageFragment, detailFragment, compositeFragment,
-                               uiFragment};
-    GLuint vs = Shader(GL_VERTEX_SHADER, kind == RENDER_GAME ? gameVertex
+                               uiFragment, gameFragment};
+    GLuint vs = Shader(GL_VERTEX_SHADER, (kind == RENDER_GAME || kind == RENDER_VIEWER) ? gameVertex
                                          : kind == RENDER_UI ? uiVertex
-                                                             : pictureVertex);
-    GLuint fs = Shader(GL_FRAGMENT_SHADER, fragments[kind]);
+                                                             : pictureVertex, 0);
+    GLuint fs = Shader(GL_FRAGMENT_SHADER, fragments[kind], kind == RENDER_VIEWER);
     GLint ok;
     if (!vs || !fs) {
         if (vs)
@@ -426,7 +426,7 @@ static int Draw(RenderDevice *d, const RenderDraw *draw) {
         glBindVertexArray(g->vertexArray);
     int layout = all || last->vertices != draw->vertices ||
                  last->vertexOffset != draw->vertexOffset || last->pipeline.shader != s->shader;
-    if (s->shader == RENDER_GAME && layout) {
+    if ((s->shader == RENDER_GAME || s->shader == RENDER_VIEWER) && layout) {
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint)draw->vertices);
         const size_t offsets[] = {offsetof(RenderVertex, x),      offsetof(RenderVertex, r),
                                   offsetof(RenderVertex, u),      offsetof(RenderVertex, texture),

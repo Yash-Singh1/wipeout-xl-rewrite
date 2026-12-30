@@ -55,7 +55,7 @@ static const char gameVertex[] =
     "    clut = ivec4(texture.zw, 0, 0);\n"
     "    vWindow = ivec4(window);\n"
     "    mode = ivec4(int(modeIn.x), int(modeIn.y), pass, int(modeIn.z));\n"
-    "    vTexel = vec3(texel, 1.0);\n"
+    "    vTexel = vec3(texel, max(position.z, 0.0));\n"
     "    hd = hdIn;\n"
     "    hdTexels = hdTexelsIn;\n"
     META_FIELDS(META_WRITE)
@@ -109,6 +109,9 @@ static const char gameFragment[] =
     "}\n"
     "void main() {\n"
     META_FIELDS(META_READ)
+    "#ifdef LONG_RANGE_DEPTH\n"
+    "    gl_FragDepth = vTexel.z > 0.0 ? vTexel.z / (vTexel.z + 16384.0) : gl_FragCoord.z;\n"
+    "#endif\n"
     "    vec3 c = vColour.rgb;\n"
     "    float fade = vColour.a;\n"
     "    if (mode.x == 0) {\n"
