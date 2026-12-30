@@ -156,7 +156,8 @@ class TrackTests(unittest.TestCase):
             shoot.keys(script)
             with script.open('a') as out:
                 out.write('4330 down F6\n4334 up F6\n4350 down W\n4390 up W\n'
-                          '4400 down Right\n4410 up Right\n4470 down Return\n4474 up Return\n')
+                          '4400 down Right\n4410 up Right\n4416 down O\n4420 up O\n'
+                          '4430 down End\n4434 up End\n4470 down Return\n4474 up Return\n')
             normal = drive.race(str(source), frames=4870)
             # An empty soundtrack isolates ship effects in the mixed output.
             music = Path(work) / 'music'
@@ -178,6 +179,35 @@ class TrackTests(unittest.TestCase):
             self.assertEqual(len(normal), len(flight))
             for a, b in zip(normal, flight):
                 self.assertEqual(a, b)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_animation_workspace(self):
+        # Preview a dormant race event, freeze and step, then pick a live
+        # model from the original camera. Neither clip should arm a trigger.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shoot.keys(keys)
+            events = keys.read_text().splitlines() + [
+                '2560 down F6', '2564 up F6', '3900 down O', '3904 up O',
+                '3930 down Space', '3934 up Space', '3950 down Home', '3954 up Home',
+                '3970 down Right', '3974 up Right', '3990 click .64 .80',
+                '4010 down Escape', '4014 up Escape', '4030 click .52 .224',
+                '4050 down O', '4054 up O', '4070 down End', '4074 up End',
+                '4090 down Return', '4094 up Return']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 4150, every=0, size='960x600', wide=True, scale=1,
+                                  more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
+                                        'WIPEOUT_TRACK_EVENTS': '1'})
+            clips = [line.split()[2:] for line in log.splitlines() if line.startswith('studio-open ')]
+            self.assertEqual(clips, [['103', '3'], ['655', '0']])
+            held = [float(line.split()[-1]) for line in log.splitlines() if line.startswith('studio-hold ')]
+            self.assertTrue(held and 0 < held[0] < 103)
+            self.assertGreaterEqual(held.count(held[0]), 5)
+            self.assertIn(0, held)
+            self.assertIn(1, held)
+            self.assertTrue(any(55 <= frame <= 75 for frame in held))
+            self.assertEqual(held[-1], 655)
+            self.assertNotIn('track-event ', log)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_free_camera_pick(self):

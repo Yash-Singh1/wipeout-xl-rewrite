@@ -8,6 +8,9 @@ static int guest = 11, guestClass = 2;
 static const char *guestModel = "silverstream";
 int PortOriginalTrack(void) { return guest; }
 int PortOriginalTrackIs64(void) { return 0; }
+int PortOriginalTrackIsNew(void) { return 0; }
+void PortNewSceneInit(Object **prm, int count) { (void)prm; (void)count; }
+void PortNewSceneUpdate(int tick) { assert(0); }
 int PortOriginalTrackClass(int i) { (void)i; return guestClass; }
 const char *PortOriginalTrackModel(int i) { (void)i; return guestModel; }
 void PortOriginalAnimate(int tick) { (void)tick; assert(0); }

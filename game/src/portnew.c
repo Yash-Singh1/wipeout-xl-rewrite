@@ -8,6 +8,7 @@
 #include "../../platform/flight.h"
 #include "../../platform/psx/psx_io.h"
 #include "portnew.h"
+#include "portfar.h"
 #include "track.h"
 #include <math.h>
 #include <stdio.h>
@@ -27,13 +28,13 @@ typedef struct Mover {
     int     trigger;            /* the section that starts it, or -1 */
     int     started;            /* the tick it started at, or -1 */
     int     passed;             /* the player was in that section already at the last tick */
-    int     keyCount, frame;
+    int     keyCount;
     const unsigned char *keys, *palette;
     Object *object;
     short   primitives;         /* the model's own count (0 in it hides the model) */
 } Mover;
 
-#define MAX_MOVERS 128
+#define MAX_MOVERS FLIGHT_CLIPS
 static Mover movers[MAX_MOVERS];
 static int   moverCount, logEvents, sceneTick, sceneCount;
 static Object **scene;
@@ -153,10 +154,35 @@ static int AtTrigger(const Mover *m, const ShipData *player)
            ((m->c & KEY_BOTH_ROUTES) && player->nearTrkSect->secNo == m->b));
 }
 
-static void FollowKeys(Mover *m, int tick)
+/* Preview and racing evaluate the same curve, including held visibility. */
+static FlightPose SampleKeys(const Mover *m, double t)
 {
     MotionKey k[4];
-    int last = Key(m, m->keyCount - 1).frame, first = Key(m, 0).frame, at, i, smooth;
+    int at, i, smooth;
+    for (at = 0; at < m->keyCount - 2 && Key(m, at + 1).frame <= t; at++) {
+    }
+    for (i = 0; i < 4; i++) {
+        int n = at - 1 + i;
+
+        k[i] = Key(m, n < 0 ? 0 : n >= m->keyCount ? m->keyCount - 1 : n);
+    }
+    smooth = m->a;
+#define AT(field) Between(k[0].field, k[1].field, k[2].field, k[3].field, k[0].frame, k[1].frame, k[2].frame, k[3].frame, t, smooth)
+    FlightPose pose = {{AT(x), AT(y), AT(z)}, {AT(pitch), AT(heading), AT(roll)}, k[1].seen};
+#undef AT
+    return pose;
+}
+
+static void ApplyPose(Mover *m, FlightPose p)
+{
+    SetSkeletonPosition(m->object->skeleton, (int)lround(p.position[0]), (int)lround(p.position[1]), (int)lround(p.position[2]));
+    Turn(m->object->skeleton, p.rotation[1], p.rotation[0], p.rotation[2]);
+    Show(m, p.visible);
+}
+
+static void FollowKeys(Mover *m, int tick)
+{
+    int last = Key(m, m->keyCount - 1).frame, first = Key(m, 0).frame;
     double t;
 
     if (m->trigger >= 0 || (m->c & KEY_RADIUS)) {
@@ -185,24 +211,11 @@ static void FollowKeys(Mover *m, int tick)
         t = tick + m->b;
         t = (m->c & KEY_LOOP) && last > 0 ? fmod(t, last) : t < last ? t : last;
     }
-    m->frame = (int)t;
     if (t < first) {
         Show(m, 0);
         return;
     }
-    for (at = 0; at < m->keyCount - 2 && Key(m, at + 1).frame <= t; at++) {
-    }
-    for (i = 0; i < 4; i++) {
-        int n = at - 1 + i;
-
-        k[i] = Key(m, n < 0 ? 0 : n >= m->keyCount ? m->keyCount - 1 : n);
-    }
-    smooth = m->a;
-#define AT(field) Between(k[0].field, k[1].field, k[2].field, k[3].field, k[0].frame, k[1].frame, k[2].frame, k[3].frame, t, smooth)
-    SetSkeletonPosition(m->object->skeleton, (int)lround(AT(x)), (int)lround(AT(y)), (int)lround(AT(z)));
-    Turn(m->object->skeleton, AT(heading), AT(pitch), AT(roll));
-#undef AT
-    Show(m, k[1].seen);
+    ApplyPose(m, SampleKeys(m, t));
 }
 
 /* Restart reuses the loaded scene. Rearm the race events without
@@ -338,14 +351,10 @@ static void FlightMotion(FlightSelection *s, Object *object)
             if ((unsigned)m->a >= 3 || !m->b) continue;
             snprintf(s->motion, sizeof(s->motion), "Spin around %c   %+.1f deg/s",
                      "XYZ"[m->a], 10800.0 / m->b);
-            s->duration = fabs((double)m->b) / 30;
-            s->phase = fmod(sceneTick, fabs((double)m->b)) / 30;
         } else if (m->kind == MOVE_BLINK) {
             snprintf(s->motion, sizeof(s->motion), "Blink   %.2fs on / %.2fs off", m->a / 30., m->b / 30.);
-            s->duration = (m->a + m->b) / 30.f;
-            s->phase = (sceneTick + m->c) % (m->a + m->b) / 30.f;
         } else if (m->kind == MOVE_KEYS) {
-            int last = Key(m, m->keyCount - 1).frame, lap = m->c >> KEY_LAP_SHIFT;
+            int lap = m->c >> KEY_LAP_SHIFT;
             int event = m->trigger >= 0 || (m->c & KEY_RADIUS);
             snprintf(s->motion, sizeof(s->motion), "%d keys   %s   %s", m->keyCount,
                      m->a ? "Spline" : "Linear", event ? (m->started < 0 ? "Waiting" : "Paused") :
@@ -358,8 +367,6 @@ static void FlightMotion(FlightSelection *s, Object *object)
                     n += snprintf(s->trigger + n, sizeof(s->trigger) - n, " or %d", m->b);
                 if (lap) snprintf(s->trigger + n, sizeof(s->trigger) - n, " on lap %d", lap);
             }
-            s->duration = last / 30.f;
-            s->phase = m->frame / 30.f;
         }
     }
 }
@@ -444,6 +451,229 @@ static void FlightInspect(PortFlight *f, TrackData *road)
     f->focus = 0;
 }
 
+/* The library includes dormant race events. Use instance identity throughout,
+   so a repeated scenery name still opens the object under the pointer. */
+static void FlightLibrary(PortFlight *f)
+{
+    int i;
+    f->clipCount = 0;
+    for (i = 0; i < moverCount; i++) {
+        Mover *m = &movers[i];
+        if (m->object && m->kind <= MOVE_BLINK) {
+            int event = m->kind == MOVE_KEYS && (m->trigger >= 0 || (m->c & KEY_RADIUS));
+            int order = event ? m->c >> KEY_LAP_SHIFT : 256;
+            int at = f->clipCount++;
+            while (at && order < f->clips[at-1].order) {
+                f->clips[at] = f->clips[at-1];
+                --at;
+            }
+            FlightClip *item = &f->clips[at];
+            item->order = order;
+            item->model = m->object->name;
+            if (event && order)
+                snprintf(item->label, sizeof(item->label), "Lap %d     %.16s", order, item->model);
+            else
+                snprintf(item->label, sizeof(item->label), "%s     %.16s", event ? "Event" :
+                         m->kind == MOVE_SPIN ? "Rotation" : m->kind == MOVE_BLINK ? "Visibility" : "Keyframes", item->model);
+        }
+    }
+}
+
+static Object preview;
+static Mover *clip;
+
+static FlightPose PreviewPose(double t)
+{
+    FlightPose pose = { .visible = 1 };
+    int i;
+    for (i = 0; i < 3; i++) pose.position[i] = preview.skeleton->relative.t[i];
+    if (!clip) return pose;
+    if (clip->kind == MOVE_KEYS) {
+        pose = SampleKeys(clip, t);
+        for (i = 0; i < 3; i++) pose.rotation[i] *= 360.0 / 4096;
+        if (t < Key(clip, 0).frame) pose.visible = 0;
+        if (t >= Key(clip, clip->keyCount-1).frame) pose.visible = Key(clip, clip->keyCount-1).seen;
+    } else if (clip->kind == MOVE_SPIN && (unsigned)clip->a < 3 && clip->b) {
+        pose.rotation[clip->a] = 360 * (t / clip->b + clip->c / 4096.);
+    } else if (clip->kind == MOVE_BLINK) {
+        pose.visible = t < clip->a;
+    }
+    return pose;
+}
+
+/* Palette writes are shared by every instance. Seek to the start of the
+   current step for arbitrary scrubs, and restore the parked scene on exit. */
+static void StudioPalettes(int frame)
+{
+    for (int i = 0; i < moverCount; i++) {
+        const Mover *m = &movers[i];
+        if (m->kind == MOVE_CYCLE) CyclePalette(m, frame - frame % m->b);
+        if (m->kind == MOVE_FLASH) FlashPalette(m, frame - frame % m->b);
+    }
+}
+
+static void CloseStudio(FlightStudio *s)
+{
+    if (s->model) StudioPalettes(sceneTick);
+    free(s->keys);
+    *s = (FlightStudio){0};
+    clip = NULL;
+}
+
+static void OpenStudio(FlightStudio *s)
+{
+    const char *name = s->request;
+    FlightSelection info = {0};
+    Object *object = NULL;
+    double lo[3], hi[3];
+    int i, j;
+
+    CloseStudio(s);
+    PortFlightRelease();
+    if (!name) return;
+    for (i = 0; i < sceneCount && !object; i++) {
+        for (object = scene[i]; object && object->name != name; object = object->next) {}
+    }
+    if (!object) return;
+    preview = *object;
+    s->model = s->request = name;
+    s->speed = s->zoom = 1;
+    PortFlightResetView();
+    s->loop = 1;
+    for (i = 0; i < moverCount; i++) {
+        if (movers[i].object == object) clip = &movers[i];
+    }
+    if (clip) {
+        preview.primitiveCount = clip->primitives;
+        FlightMotion(&info, object);
+        snprintf(s->trigger, sizeof(s->trigger), "%s", info.trigger);
+        if (clip->kind == MOVE_KEYS) {
+            s->length = Key(clip, clip->keyCount - 1).frame;
+            s->keys = calloc(clip->keyCount, sizeof(int));
+            if (s->keys) {
+                s->count = clip->keyCount;
+                for (i = 0; i < s->count; i++) s->keys[i] = Key(clip, i).frame;
+            }
+            snprintf(s->motion, sizeof(s->motion), "%d keys    %s", clip->keyCount, clip->a ? "Catmull-Rom" : "Linear");
+        } else {
+            s->length = clip->kind == MOVE_BLINK ? clip->a + clip->b : (int)fmin(2147483647., fabs((double)clip->b));
+            snprintf(s->motion, sizeof(s->motion), "%s", info.motion);
+        }
+    }
+    if (!clip && portFlight.selected.hit.model == name) {
+        FlightSelection *selection = &portFlight.selected;
+        for (i = 0; i < moverCount; i++) {
+            const Mover *m = &movers[i];
+            if (m->kind < MOVE_CYCLE || selection->hit.palette != m->a) continue;
+            int steps = m->kind == MOVE_FLASH ? m->keyCount : (m->c >> 8) - (m->c & 255) + 1;
+            s->length = (int)fmin(2147483647., (double)steps * m->b);
+            snprintf(s->motion, sizeof(s->motion), "%s    %d steps", m->kind == MOVE_FLASH ? "Light sequence" : "Palette cycle", steps);
+        }
+    }
+    s->vertices = preview.vertexCount;
+    s->faces = preview.primitiveCount;
+    /* A hinge or engine nozzle may be far from the middle of the
+       geometry. Frame the mesh in follow mode, retaining its real pivot
+       when viewing the whole path. */
+    for (i = 0; i < preview.vertexCount; i++) {
+        SVECTOR v = preview.vertices[i];
+        double xyz[] = {v.vx, v.vy, v.vz};
+        for (j = 0; j < 3; j++) {
+            if (!i || xyz[j] < lo[j]) lo[j] = xyz[j];
+            if (!i || xyz[j] > hi[j]) hi[j] = xyz[j];
+            s->meshCentre[j] = (lo[j] + hi[j]) * .5;
+        }
+    }
+    for (i = 0; i < preview.vertexCount; i++) {
+        SVECTOR v = preview.vertices[i];
+        double x = v.vx-s->meshCentre[0], y = v.vy-s->meshCentre[1], z = v.vz-s->meshCentre[2];
+        s->meshRadius = fmax(s->meshRadius, sqrt(x*x+y*y+z*z));
+    }
+    s->playing = s->length > 0;
+    for (i = 0; i < FLIGHT_SAMPLES; i++) {
+        FlightPose p = PreviewPose(s->length * (double)i / (FLIGHT_SAMPLES-1));
+        s->samples[i] = p;
+        for (j = 0; j < 3; j++) {
+            if (!i || p.position[j] < lo[j]) lo[j] = p.position[j];
+            if (!i || p.position[j] > hi[j]) hi[j] = p.position[j];
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        s->centre[i] = (lo[i] + hi[i]) * .5;
+        s->radius = hypot(s->radius, (hi[i] - lo[i]) * .5);
+    }
+    /* Following a translating object with no angular motion can make a
+       playing clip look frozen. Show the movement when browsing the library,
+       but always start close up on an object picked from the track. */
+    if (name != portFlight.selected.hit.model && s->radius > 1 && s->length > 0) {
+        s->path = 1;
+        for (i = 1; i < FLIGHT_SAMPLES; i++)
+            for (j = 0; j < 3; j++)
+                if (fabs(s->samples[i].rotation[j] - s->samples[0].rotation[j]) > .01) s->path = 0;
+    }
+    if (logEvents) fprintf(stderr, "studio-open %.16s %d %d\n", name, s->length, s->count);
+}
+
+/* Draw a private transform through the game's full precision projector.
+   No writes to the live skeleton, trigger state, or race camera. */
+void PortFlightDrawModel(void)
+{
+    FlightStudio *s = &portFlight.studio;
+    double a = s->yaw, b = s->pitch, ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
+    double orbit[3][3] = {{ca, 0, -sa}, {-sa*sb, cb, -ca*sb}, {sa*cb, sb, ca*cb}};
+    Skeleton local = {0};
+    PortView view = {0};
+    double distance = fmax(64., s->meshRadius) * 2.85 / s->zoom;
+    int i, j, k;
+
+    /* The game inflates object->extent by the entire route for culling.
+       Fit the actual mesh and projected path, counting each only once. */
+    if (s->path) {
+        double fit = 64;
+        for (i = 0; i < FLIGHT_SAMPLES; i++) {
+            double q[3] = {0};
+            for (j = 0; j < 3; j++)
+                for (k = 0; k < 3; k++) q[j] += orbit[j][k] * (s->samples[i].position[k] - s->centre[k]);
+            fit = fmax(fit, fmax((fabs(q[0])+s->meshRadius)*1.35, (fabs(q[1])+s->meshRadius)*2.55) - q[2]);
+        }
+        distance = fit / s->zoom;
+    }
+    StudioPalettes((int)s->frame);
+    s->pose = PreviewPose(s->frame);
+    if (clip && clip->kind != MOVE_BLINK) {
+        double units = 4096. / 360;
+        Turn(&local, s->pose.rotation[1]*units, s->pose.rotation[0]*units, s->pose.rotation[2]*units);
+    } else {
+        local.relative = preview.skeleton->relative;
+    }
+    for (i = 0; i < 3; i++) {
+        for (k = 0; k < 3; k++) {
+            if (s->path) view.t[i] += orbit[i][k] * (s->pose.position[k] - s->centre[k]);
+            for (j = 0; j < 3; j++) view.m[i][j] += orbit[i][k] * local.relative.m[k][j] / 4096.;
+        }
+    }
+    if (!s->path) {
+        for (i = 0; i < 3; i++)
+            for (j = 0; j < 3; j++) view.t[i] -= view.m[i][j] * s->meshCentre[j];
+    } else {
+        for (i = 0; i <= FLIGHT_SAMPLES; i++) {
+            const FlightPose *p = i == FLIGHT_SAMPLES ? &s->pose : &s->samples[i];
+            double q[3] = {0, 0, distance};
+            for (j = 0; j < 3; j++)
+                for (k = 0; k < 3; k++) q[j] += orbit[j][k] * (p->position[k] - s->centre[k]);
+            s->route[i][0] = (float)(q[0] / fmax(q[2], 16));
+            s->route[i][1] = (float)(q[1] / fmax(q[2], 16) - s->shift);
+        }
+    }
+    view.t[2] += distance;
+    view.t[1] -= view.t[2] * s->shift;
+    if (s->pose.visible) {
+        PortExactDepth(1);
+        PortDrawObjectFar(&preview, &view, NULL);
+        PortExactDepth(0);
+    }
+}
+
 static void FlightMap(PortFlight *f, TrackData *road)
 {
     int i;
@@ -489,6 +719,8 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
             *camera->camPos = position;
             *camera->camPos->super = rotation;
             camera->camPos->update = camera->camPos->super->update = 1;
+            CloseStudio(&f->studio);
+            f->clipCount = 0;
             free(f->map);
             f->map = NULL;
             f->active = 0;
@@ -507,13 +739,31 @@ int PortFlightFrame(TrackCamera *camera, TrackData *road, TrackSection *home)
         PsxAudioPause(1);
         f->hidden = 0;
         f->hideScene = f->hideRoad = f->hideSky = 0;
-        f->inspector = f->opening;
+        f->inspector = 0;
         FlightMap(f, road);
+        FlightLibrary(f);
         f->speed = 1;
         f->name = PortOriginalTrackName(PortOriginalTrack());
         f->count = road->sectionCount;
         f->seek = f->opening ? FLIGHT_OPENING : FLIGHT_HOME;
         f->opening = 0;
+    }
+    FlightStudio *studio = &f->studio;
+    if (studio->request != studio->model) {
+        OpenStudio(studio);
+        f->pick = f->picking = f->outlined = 0;
+    } else if (studio->model && studio->playing && studio->length > 0) {
+        studio->frame += studio->speed * 30.0 / (portPal ? 25 : 30);
+        if (studio->frame > studio->length) {
+            studio->frame = studio->loop ? fmod(studio->frame, studio->length) : studio->length;
+            studio->playing = studio->loop;
+        }
+    }
+    if (studio->model) {
+        if (f->hidden) studio->shift = 0;
+        if (logEvents && !studio->playing)
+            fprintf(stderr, "studio-hold %.16s %.2f\n", studio->model, studio->frame);
+        return 1;
     }
     FlightInspect(f, road);
     if (f->seek == FLIGHT_OPENING) {

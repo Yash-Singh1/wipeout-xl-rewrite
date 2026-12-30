@@ -26,11 +26,41 @@ typedef struct FlightSelection {
     FlightHit hit;
     char name[32], detail[80], motion[80], trigger[96], material[80];
     int vertices, faces, section, visible;
-    float centre[3], radius, phase, duration;
+    float centre[3], radius;
 } FlightSelection;
+
+enum { FLIGHT_CLIPS = 128, FLIGHT_SAMPLES = 129 };
+
+typedef struct FlightClip {
+    const char *model;
+    char label[48];
+    int order;
+} FlightClip;
+
+typedef struct FlightPose {
+    double position[3], rotation[3]; /* XYZ, rotation converted to degrees for the UI */
+    int visible;
+} FlightPose;
+
+/* Only the preview clock and orbit camera belong to this workspace.
+   The live race, its triggers and the free camera stay where they were. */
+typedef struct FlightStudio {
+    const char *request, *model;
+    int playing, loop, path, length, count, vertices, faces;
+    double frame, speed;
+    float yaw, pitch, zoom, shift;
+    char motion[80], trigger[96];
+    int *keys;
+    FlightPose samples[FLIGHT_SAMPLES], pose;
+    double centre[3], radius, meshCentre[3], meshRadius;
+    float route[FLIGHT_SAMPLES+1][2]; /* projected path and live pivot */
+} FlightStudio;
 
 typedef struct PortFlight {
     FlightSegment *map;
+    FlightStudio studio;
+    FlightClip clips[FLIGHT_CLIPS];
+    int clipCount;
     float midX, midZ, span;
     int inspector, hideScene, hideSky, hideRoad;
     int menu, available, request, active, hidden, opening;
@@ -52,6 +82,9 @@ typedef struct PortFlight {
 
 extern PortFlight portFlight;
 void PortFlightRelease(void);
+void PortFlightStep(int direction, int key);
+void PortFlightToggle(void);
+void PortFlightResetView(void);
 
 #ifdef __cplusplus
 }

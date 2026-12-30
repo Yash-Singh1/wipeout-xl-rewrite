@@ -741,8 +741,8 @@ void PortFarDraw(TrackCamera *camera, ShipData *ships, Object **shipShapes)
     }
     BeginFarFrame();
     farShips = 0;
-    if (ships || !portFlight.hideRoad) DrawFarTrack(camera);
-    if (ships || !portFlight.hideScene) DrawFarScenery();
+    if (ships || (!portFlight.studio.model && !portFlight.hideRoad)) DrawFarTrack(camera);
+    if (ships || (!portFlight.studio.model && !portFlight.hideScene)) DrawFarScenery();
     if (ships) {
         DrawFarShips(ships, shipShapes);
         DrawFarShadows(camera, ships);

@@ -7,6 +7,7 @@
 #include "render/imgui.h"
 
 #include <stdio.h>
+#include <initializer_list>
 #include <string.h>
 
 #include "imgui.h"
@@ -40,6 +41,7 @@ extern "C" {
 static SDL_Window *window;
 static ImGuiStyle baseStyle; /* the style at a scale of 1 (FitToWindow) */
 static bool ready, consoleOpen;
+static ImFont *viewportFont;
 static char saveDirEdit[1024];
 static char discDirEdit[1024];
 static char discDirMessage[1100];   // why the folder typed is not used
@@ -75,6 +77,19 @@ extern "C" void DebugUiInit(SDL_Window *w, void *context)
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
+    io.Fonts->AddFontDefault();
+    // Use the platform typeface when installed. Keep the debug console's
+    // bitmap face and use the embedded scalable face on other platforms.
+    const char *typefaces[] = {"/System/Library/Fonts/Supplemental/Arial.ttf",
+                              "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"};
+    viewportFont = nullptr;
+    for (const char *path : typefaces) {
+        if (SDL_GetPathInfo(path, nullptr)) {
+            viewportFont = io.Fonts->AddFontFromFileTTF(path, 15);
+            if (viewportFont) break;
+        }
+    }
+    if (!viewportFont) viewportFont = io.Fonts->AddFontDefaultVector();
     io.IniFilename = nullptr; // the console keeps no layout file
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
@@ -162,7 +177,10 @@ extern "C" int DebugUiEvent(const SDL_Event *event)
         return 1;
     }
     if (!consoleOpen && !PortUpdateAvailable()) {
-        if (portFlight.active && !portFlight.hidden) ImGui_ImplSDL3_ProcessEvent(event);
+        if (portFlight.active && !portFlight.hidden) {
+            ImGui_ImplSDL3_ProcessEvent(event);
+            if (ImGui::GetIO().WantTextInput && event->type == SDL_EVENT_KEY_DOWN) return 1;
+        }
         return 0;
     }
     ImGui_ImplSDL3_ProcessEvent(event);
@@ -2253,19 +2271,11 @@ static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
         ImGui::TextColored(muted, "Z %7.0f   %s", s.centre[2], s.visible ? "" : "Hidden");
     }
     ImGui::Spacing();
-    ImGui::TextColored(muted, "ANIMATION");
-    ImGui::Separator();
-    if (*s.motion) ImGui::TextWrapped("%s", s.motion);
-    if (*s.trigger) TextWrappedColored(muted, "%s", s.trigger);
-    if (s.duration > 0) {
-        ImGui::Text("%.2f / %.2f s", s.phase, s.duration);
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accent);
-        ImGui::ProgressBar(s.phase / s.duration, ImVec2(-1, em * .25f), "");
-        ImGui::PopStyleColor();
+    if (s.hit.model && !s.hit.sky) {
+        if (ImGui::Button(*s.motion || *s.material ? "Open animation" : "Open model", ImVec2(-1,0))) f.studio.request = s.hit.model;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Isolate this object    O");
     }
     if (*s.material) ImGui::TextWrapped("%s", s.material);
-    if (!*s.motion && !*s.material) ImGui::TextUnformatted("Static");
-    ImGui::Spacing();
     if (!s.hit.sky) {
         if (ImGui::Button(s.hit.model ? "Frame object" : "Go to section", ImVec2(em*9, 0))) f.focus = 1;
         ImGui::SameLine();
@@ -2276,7 +2286,7 @@ static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
 
 static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
 {
-    if (f.selected.hit.depth) FlightDetails(f, em, accent, muted);
+    if (f.selected.hit.depth) { FlightDetails(f, em, accent, muted); return; }
     ImGui::TextColored(muted, "SCENE");
     ImGui::Separator();
     auto layer = [](const char *name, int &hidden) {
@@ -2333,11 +2343,250 @@ static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to jump to a section");
 }
 
+// The stage uses the entire viewport. Its transport stays at the bottom,
+// with the ruler, curve lanes and all key markers sharing one time scale.
+static bool Transport(int direction, bool key, bool playing, const char *hint)
+{
+    float em = ImGui::GetFontSize();
+    ImGui::InvisibleButton(hint, ImVec2(em*2.1f, em*1.9f));
+    bool hover = ImGui::IsItemHovered();
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    float x = (a.x+b.x)/2, y = (a.y+b.y)/2, r = em*.36f;
+    ImDrawList *d = ImGui::GetWindowDrawList();
+    ImU32 ink = direction ? IM_COL32(213,220,232,255) : IM_COL32(15,25,37,255);
+    if (hover || !direction)
+        d->AddRectFilled(a,b,direction ? IM_COL32(66,73,84,255) : hover ? IM_COL32(144,204,255,255) : IM_COL32(106,183,255,255),em*.22f);
+    if (direction == 0 && playing) {
+        for (int i : {-1, 1}) d->AddRectFilled({x+i*r*.48f-r*.23f,y-r},{x+i*r*.48f+r*.23f,y+r},ink);
+    } else {
+        float step = direction ? direction*r*.8f : r;
+        if (key) d->AddQuadFilled({x-step*.9f,y},{x,y-r},{x+step*.9f,y},{x,y+r},ink);
+        else d->AddTriangleFilled({x-step*.65f,y-r},{x+step*.85f,y},{x-step*.65f,y+r},ink);
+        if (direction) d->AddLine({x+step*1.35f,y-r},{x+step*1.35f,y+r},ink,em*.12f);
+    }
+    if (hover) ImGui::SetTooltip("%s",hint);
+    return ImGui::IsItemClicked();
+}
+
+static void FlightTimeline(FlightStudio &s, float em)
+{
+    if (Transport(-1,true,false,"Previous key   Shift + Left")) PortFlightStep(-1,1);
+    ImGui::SameLine();
+    if (Transport(-1,false,false,"Previous frame   Left")) PortFlightStep(-1,0);
+    ImGui::SameLine();
+    if (Transport(0,false,s.playing,"Play / pause   Space")) PortFlightToggle();
+    ImGui::SameLine();
+    if (Transport(1,false,false,"Next frame   Right")) PortFlightStep(1,0);
+    ImGui::SameLine();
+    if (Transport(1,true,false,"Next key   Shift + Right")) PortFlightStep(1,1);
+    ImGui::SameLine(0,em);
+    ImGui::AlignTextToFramePadding();
+    ImGui::SetNextItemWidth(em*4.5f);
+    int frame = (int)s.frame;
+    if (ImGui::DragInt("##frame",&frame,1,0,s.length,"%d",ImGuiSliderFlags_AlwaysClamp)) {
+        s.frame = frame;
+        s.playing = 0;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to scrub    Ctrl + click to enter a frame");
+    ImGui::SameLine();
+    ImGui::Text("/ %d frames",s.length);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%.2f s", s.frame/30.);
+    float width = ImGui::GetWindowSize().x;
+    ImGui::SameLine(width-em*12);
+    bool loop = s.loop;
+    if (ImGui::Checkbox("Loop",&loop)) s.loop = loop;
+    ImGui::SameLine();
+    char label[32];
+    SDL_snprintf(label,sizeof(label),"%.2gx",s.speed);
+    ImGui::SetNextItemWidth(em*5.5f);
+    if (ImGui::BeginCombo("##rate",label)) {
+        for (double rate : {.1,.25,.5,1.,2.}) {
+            SDL_snprintf(label,sizeof(label),"%.2gx",rate);
+            if (ImGui::Selectable(label,s.speed == rate)) s.speed = rate;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Separator();
+    ImDrawList *d = ImGui::GetWindowDrawList();
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    float left = origin.x+em*7, right = origin.x+ImGui::GetContentRegionAvail().x-em*1.5f;
+    float top = origin.y, bottom = top+ImGui::GetContentRegionAvail().y;
+    float row = (bottom-top-em*2.5f)/3;
+    if (right <= left || row < 1) return;
+    ImGui::InvisibleButton("##scrub",{right-origin.x+em, bottom-top});
+    const ImU32 playhead = IM_COL32(104,187,255,255), key = IM_COL32(255,192,96,255);
+    auto x = [&](double frame) { return left+(right-left)*(float)(frame/s.length); };
+    float mouse = ImGui::GetMousePos().x;
+    double target = SDL_round(SDL_clamp((mouse-left)/(right-left),0.f,1.f)*(double)s.length);
+    int snap = -1;
+    float best = em*.55f;
+    for (int i=0; i<s.count; ++i) {
+        float delta = SDL_fabsf(mouse-x(s.keys[i]));
+        if (delta < best) { best = delta; snap = i; }
+    }
+    if (snap >= 0 && ImGui::GetMousePos().y < top+em*2.5f) target = s.keys[snap];
+    if (ImGui::IsItemActive()) {
+        s.playing = 0;
+        s.frame = SDL_clamp(target,0,s.length);
+    }
+    if (ImGui::IsItemHovered() && mouse >= left-em) {
+        d->AddLine({mouse,top},{mouse,bottom},IM_COL32(255,255,255,70));
+        if (snap >= 0) ImGui::SetTooltip("Key %d    Frame %d    %.2f s",snap+1,s.keys[snap],s.keys[snap]/30.);
+        else ImGui::SetTooltip("Frame %.0f    %.2f s",target,target/30.);
+    }
+    ImU32 muted = IM_COL32(155,166,183,255);
+    for (int i=0; i<3; ++i) {
+        float y = top+2.5f*em+i*row;
+        d->AddRectFilled({left,y},{right,y+row-1},IM_COL32(34,39,47,255));
+        d->AddText({origin.x+em*.35f,y+row*.5f-em*.5f},muted,i == 0 ? "Position" : i == 1 ? "Rotation" : "Visibility");
+    }
+    double step = 1;
+    while (step*(right-left)/s.length < 4*em) step *= 2;
+    for (double tick=0; tick<s.length; tick+=step*.25) {
+        bool major = SDL_fmod(tick,step)==0;
+        float px=x(tick);
+        d->AddLine({px,top+em*(major ? 1.1f : 1.45f)},{px,major ? bottom : top+em*1.8f},IM_COL32(135,156,177,66));
+        if (major && px < right-2.5f*em) {
+            SDL_snprintf(label,sizeof(label),"%.0f",tick);
+            d->AddText({px-em*.2f,top},muted,label);
+        }
+    }
+    SDL_snprintf(label,sizeof(label),"%d",s.length);
+    d->AddText({right-ImGui::CalcTextSize(label).x*.5f,top},muted,label);
+    const ImU32 axes[] = {IM_COL32(246,125,125,255),IM_COL32(112,209,154,255),IM_COL32(112,170,255,255)};
+    for (int lane=0; lane<3; ++lane) {
+        float y = top+2.5f*em+row*lane;
+        bool varying = false;
+        for (int axis=0; axis<(lane==2 ? 1 : 3); ++axis) {
+            auto value = [&](const FlightPose &p) {
+                return lane==2 ? (double)p.visible : lane==1 ? p.rotation[axis] : p.position[axis]*(axis==1 ? -1 : 1);
+            };
+            double lo=value(s.samples[0]),hi=lo;
+            for (auto &p : s.samples) { lo=SDL_min(lo,value(p)); hi=SDL_max(hi,value(p)); }
+            if (hi-lo < .001) continue;
+            varying = true;
+            ImVec2 points[FLIGHT_SAMPLES];
+            for (int i=0; i<FLIGHT_SAMPLES; ++i) {
+                float u=(float)i/(FLIGHT_SAMPLES-1), v=(float)((value(s.samples[i])-lo)/(hi-lo));
+                points[i]={left+u*(right-left),y+row*(.83f-.66f*v)};
+            }
+            d->AddPolyline(points,FLIGHT_SAMPLES,lane==2 ? muted : axes[axis],0,em*.11f);
+        }
+        if (!varying) {
+            if (lane!=2) d->AddLine({left,y+row*.5f},{right,y+row*.5f},IM_COL32(95,108,128,175));
+            if (lane==2) d->AddText({left+em*.5f,y+row*.5f-em*.5f},muted,s.pose.visible ? "Shown" : "Hidden");
+        }
+    }
+    if (s.count) {
+        d->AddText({origin.x+em*.35f,top+1.32f*em},muted,"Keys");
+        for (int i=0; i<s.count; ++i) {
+            float px=x(s.keys[i]), y=top+em*1.82f,r=em*.34f;
+            d->AddLine({px,y},{px,bottom},IM_COL32(255,192,96,54));
+            d->AddQuadFilled({px-r,y},{px,y-r},{px+r,y},{px,y+r},key);
+        }
+    }
+    float now=x(s.frame);
+    d->AddLine({now,top+em*.9f},{now,bottom},playhead,em*.13f);
+    d->AddTriangleFilled({now-em*.39f,top+em},{now+em*.39f,top+em},{now,top+em*1.5f},playhead);
+}
+
+static void FlightStudioView(PortFlight &f, const ImGuiViewport *v, float em, float bar, ImGuiWindowFlags flags, ImVec4 muted)
+{
+    FlightStudio &s = f.studio;
+    float width = v->Size.x, height = v->Size.y;
+    float timeline = s.length > 0 ? SDL_min(em*12, height*.34f) : bar;
+    s.shift = (f.lines ? f.lines : 240) * (timeline-bar) / (320*height);
+    ImGui::SetNextWindowPos(v->Pos);
+    ImGui::SetNextWindowSize({width,bar});
+    ImGui::Begin("##animation-bar",nullptr,flags);
+    if (ImGui::Button("<  Track")) s.request = nullptr;
+    ImGui::SameLine(0,em);
+    ImGui::TextColored(muted,"Animation");
+    ImGui::SameLine();
+    char name[32];
+    SDL_snprintf(name,sizeof(name),"%.16s",s.model);
+    ImGui::SetNextItemWidth(SDL_min(width*.36f,em*20));
+    if (ImGui::BeginCombo("##models",name,ImGuiComboFlags_HeightLarge)) {
+        if (f.selected.hit.model && !f.selected.hit.sky && ImGui::Selectable("Track selection")) s.request = f.selected.hit.model;
+        for (int i=0; i<f.clipCount; ++i) {
+            auto &c = f.clips[i];
+            ImGui::PushID(i);
+            if (ImGui::Selectable(c.label,c.model == s.model)) s.request = c.model;
+            if (c.model == s.model) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(width-em*(s.radius > 1 ? 15.5f : 7.f));
+    if (s.radius > 1 && s.length > 0) {
+        bool path=s.path;
+        if (ImGui::Checkbox("Show path",&path)) { s.path=path; s.zoom=1; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frame the entire trajectory");
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Reset view")) PortFlightResetView();
+    ImGui::End();
+    ImGui::SetNextWindowPos({v->Pos.x,v->Pos.y+height-timeline});
+    ImGui::SetNextWindowSize({width,timeline});
+    ImGui::Begin("##animation-time",nullptr,flags);
+    if (s.length > 0) FlightTimeline(s,em);
+    else ImGui::TextColored(muted,"Static mesh     %d vertices     %d faces",s.vertices,s.faces);
+    ImGui::End();
+
+    ImDrawList *d = ImGui::GetBackgroundDrawList();
+    float top = v->Pos.y+bar, bottom = v->Pos.y+height-timeline;
+    d->PushClipRect({v->Pos.x,top},{v->Pos.x+width,bottom},true);
+    if (s.path && s.length > 0 && f.lines > 0 && f.columns > 0) {
+        auto project = [&](int i) {
+            return ImVec2(v->Pos.x+width*(.5f+s.route[i][0]*160*f.width/f.columns),
+                          v->Pos.y+height*(.5f+s.route[i][1]*160*f.height/f.lines));
+        };
+        for (int i=1; i<FLIGHT_SAMPLES; ++i)
+            d->AddLine(project(i-1),project(i),IM_COL32(137,194,251,170),em*.12f);
+        for (int i=0; i<s.count; ++i)
+            d->AddCircleFilled(project(SDL_clamp((int)SDL_round(s.keys[i]*(FLIGHT_SAMPLES-1.)/s.length),0,FLIGHT_SAMPLES-1)),em*.25f,IM_COL32(255,192,96,255));
+        d->AddCircle(project(FLIGHT_SAMPLES),em*.5f,IM_COL32(240,246,255,240),0,em*.1f);
+    }
+    float x=v->Pos.x+em*1.35f;
+    ImU32 grey=IM_COL32(183,193,208,255);
+    d->AddText({x,top+em},IM_COL32_WHITE,*s.motion ? s.motion : "Static mesh");
+    if (*s.trigger) d->AddText({x,top+em*2.45f},grey,s.trigger);
+    if (!s.pose.visible) d->AddText({x,top+em*4},IM_COL32(255,192,96,255),"Hidden at this frame");
+    d->AddText({x,bottom-2*em},grey,"Drag to orbit     Wheel to zoom     F  Reset     Esc  Track");
+    if (s.length > 0 && width > 50*em)
+        d->AddText({v->Pos.x+width-20*em,bottom-2*em},grey,"Space  Play / pause     Left / right  Step");
+    if (s.length && width>em*48) {
+        const ImU32 axes[] = {IM_COL32(246,125,125,255),IM_COL32(112,209,154,255),IM_COL32(112,170,255,255)};
+        for (int i=0; i<3; ++i) {
+            char line[64];
+            float y=top+(1+i*1.35f)*em, right=v->Pos.x+width-1.3f*em;
+            SDL_snprintf(line,sizeof(line),"%c","XYZ"[i]);
+            d->AddText({right-11.5f*em,y},axes[i],line);
+            SDL_snprintf(line,sizeof(line),"%.0f",s.pose.position[i]*(i==1 ? -1 : 1));
+            d->AddText({right-6.2f*em-ImGui::CalcTextSize(line).x,y},grey,line);
+            SDL_snprintf(line,sizeof(line),"%+.1f deg",s.pose.rotation[i]);
+            d->AddText({right-ImGui::CalcTextSize(line).x,y},grey,line);
+        }
+    }
+    d->PopClipRect();
+    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) && !ImGui::IsAnyItemActive() &&
+        !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)) {
+        auto &io = ImGui::GetIO();
+        s.zoom=SDL_clamp(s.zoom*SDL_powf(1.13f,io.MouseWheel),.2f,8.f);
+        if (ImGui::IsMouseDragging(0) || ImGui::IsMouseDragging(1)) {
+            s.yaw -= io.MouseDelta.x*.008f;
+            s.pitch = SDL_clamp(s.pitch+io.MouseDelta.y*.008f,-1.56f,1.56f);
+        }
+    }
+}
+
 static void FlightViewport(void)
 {
     PortFlight &f = portFlight;
     const ImGuiViewport *v = ImGui::GetMainViewport();
-    const ImVec4 accent(.35f, .91f, .73f, 1), muted(.60f, .65f, .71f, 1);
+    ImGui::PushFont(viewportFont, SDL_min(15.f, v->Size.x/(50*ImGui::GetIO().FontGlobalScale)));
+    const ImVec4 accent(.41f, .72f, 1.f, 1), muted(.60f, .65f, .71f, 1);
     const float em = ImGui::GetFontSize(), bar = em * 2.9f, width = v->Size.x;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse;
@@ -2349,22 +2598,34 @@ static void FlightViewport(void)
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.16f,.18f,.21f,1));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.24f,.27f,.31f,1));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.12f,.14f,.17f,1));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(.18f,.52f,.45f,1));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(.21f,.43f,.68f,1));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0);
+    ImGui::PushStyleColor(ImGuiCol_CheckMark,accent);
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled,muted);
+    if (f.studio.model) {
+        FlightStudioView(f,v,em,bar,flags,muted);
+        ImGui::PopStyleColor(7);
+        ImGui::PopStyleVar(5);
+        ImGui::PopFont();
+        return;
+    }
     ImGui::SetNextWindowPos(v->Pos);
     ImGui::SetNextWindowSize(ImVec2(width, bar));
     ImGui::Begin("##circuit-camera", nullptr, flags);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(accent,"FREE CAM");
-    if (width > em*46) {
-        ImGui::SameLine();
-        ImGui::TextColored(muted," / ");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(f.name);
+    if (width > em*44) {
+        ImGui::TextColored(accent,"%.16s",f.name);
+        ImGui::SameLine(0,em);
     }
-    ImGui::SameLine(width - em*28);
+    if (f.clipCount || (f.selected.hit.model && !f.selected.hit.sky)) {
+        if (ImGui::Button("Animation")) f.studio.request = f.selected.hit.model && !f.selected.hit.sky ?
+            f.selected.hit.model : f.clips[0].model;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the animation workspace    O");
+    }
+    ImGui::SameLine(width - em*26);
     if (ImGui::Button("Inspector")) f.inspector = !f.inspector;
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(em*8);
+    ImGui::SetNextItemWidth(em*7.5f);
     ImGui::SliderFloat("##speed", &f.speed, .1f, 12, "%.1fx", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Camera speed  /  scroll wheel");
     ImGui::SameLine();
@@ -2374,7 +2635,7 @@ static void FlightViewport(void)
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("H  /  show or hide viewport tools");
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.6f,1,.84f,1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.62f,.82f,1,1));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.03f,.07f,.08f,1));
     if (ImGui::Button("Play", ImVec2(em*4.6f,0))) f.request = 0;
     ImGui::PopStyleColor(3);
@@ -2382,7 +2643,7 @@ static void FlightViewport(void)
     if (f.inspector) {
         const float panel = em*17.5f;
         ImGui::SetNextWindowPos(ImVec2(v->Pos.x + width - panel, v->Pos.y + bar));
-        ImGui::SetNextWindowSize(ImVec2(panel, v->Size.y - bar*2.65f));
+        ImGui::SetNextWindowSize(ImVec2(panel, f.selected.hit.depth ? 0 : v->Size.y - bar*2.65f));
         ImGui::Begin("##circuit-inspector", nullptr, flags);
         FlightInspector(f, em, accent, muted);
         ImGui::End();
@@ -2401,11 +2662,12 @@ static void FlightViewport(void)
         ImGui::SameLine(); ImGui::TextColored(accent,"Y"); ImGui::SameLine(); ImGui::Text("%7.0f",-f.y);
         ImGui::SameLine(); ImGui::TextColored(ImVec4(.42f,.68f,1,1),"Z"); ImGui::SameLine(); ImGui::Text("%7.0f",f.z);
     }
-    ImGui::TextColored(muted, "LMB  Inspect   RMB  Look   WASD  Move   Q/E  Lift   Shift  Boost   I  Inspector   H  Hide   Enter  Play");
+    ImGui::TextColored(muted, "Click to inspect     O  Isolate     Right drag  Look     WASD  Move     Q/E  Lift     H  Hide     Enter  Play");
     ImGui::End();
     FlightPicking(f, v, em, accent);
-    ImGui::PopStyleColor(5);
-    ImGui::PopStyleVar(4);
+    ImGui::PopStyleColor(7);
+    ImGui::PopStyleVar(5);
+    ImGui::PopFont();
 }
 
 extern "C" void DebugUiRender(void)

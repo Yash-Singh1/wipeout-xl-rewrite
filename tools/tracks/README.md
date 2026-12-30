@@ -35,14 +35,33 @@ return to the race. Your race graphics settings stay unchanged.
 * **Left-click** scenery, sky or track to inspect it. The brackets follow the
   selection. **Frame object** moves the camera to the selected model. For
   track faces, **Go to section** returns to the road.
-* The inspector shows the model name, geometry and position, plus live
-  animation timing and any lap, section or proximity trigger. Click a
-  surface with animated lights or colours to see its palette animation.
-  Race events stay suspended until you press **Play**.
-* **I** toggles the inspector. Click the map or drag the section slider to
-  jump. **F** frames the nearest section and **Home** returns to your ship.
-* Hide the track, scenery or skybox independently in the inspector.
-  **H** hides or restores the entire interface.
+* **I** opens the inspector. Clear a selection to see the layer controls
+  and map. Click the map or drag the section slider to jump. **F** frames
+  the nearest section and **Home** returns to your ship.
+* **H** hides or restores the interface. While viewing, the renderer uses
+  high-precision depth testing even with console ordering selected for races.
+
+### Animation workspace in the game
+
+Choose **Animation** or press **O**. With a scenery model selected, this
+opens that model alone. The dropdown also lists the circuit's moving
+objects, including events that are hidden until a particular lap.
+The track camera and scene stay parked while the preview runs.
+
+* Drag to orbit, scroll to zoom and press **F** to reset the view. For
+  moving models, **Show path** switches between a close-up and the
+  whole route. Gold dots mark keys along the path.
+* **Space** pauses or resumes. Drag the playhead or the frame number to
+  scrub. **Left** and **Right** step a frame. Hold **Shift** to jump
+  between keys. **Home** and **End** go to the first and last frames.
+* Gold diamonds on the ruler mark authored keys. Click one to inspect that
+  pose. Red, green and blue curves show changes along X, Y and Z, each
+  scaled to its own range. The readout gives the actual position and
+  rotation. Continuous spins and blinks have no authored keys.
+* **Loop** repeats the preview independently of any race trigger. Playback
+  speed ranges from 0.1× to 2×. Select a surface in the track view to
+  inspect animated colours or lighting on that material.
+* **Esc** or **O** returns to the track camera. **Enter** resumes the race.
 
 ### Opening view for authors
 

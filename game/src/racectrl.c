@@ -364,19 +364,30 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                 quadIndex = CurrentScreen * 300;
                 ClearOTagR(OT[CurrentScreen],8192);
                 ClearOTagR(OT2[CurrentScreen],1600);
-                PortFade(1);
-                if (!portFlight.hideRoad) {
-                    DrawAllTrack(&raceCamera,trackCache);
-                    PortTrackPools();
+                BLK_FILL *back = locals.clearPolys[CurrentScreen];
+                if (portFlight.studio.model) {
+                    static BLK_FILL slate[2];
+                    slate[CurrentScreen] = *back;
+                    back = &slate[CurrentScreen];
+                    back->r0 = 36; back->g0 = 40; back->b0 = 48;
+                    PortFlightDrawModel();
+                } else {
+                    PortFade(1);
+                    if (!portFlight.hideRoad) {
+                        DrawAllTrack(&raceCamera,trackCache);
+                        PortTrackPools();
+                    }
+                    if (!portFlight.hideScene) DrawLandscape(&shipIndex[ownShip],&raceCamera);
                 }
-                if (!portFlight.hideScene) DrawLandscape(&shipIndex[ownShip],&raceCamera);
                 PortFarDraw(&raceCamera,NULL,NULL);
                 PortWideScene();
-                prmObjects[(short)locals.skyIndex]->skeleton->update=1;
                 PortFade(0);
-                if (!portFlight.hideSky) AsmDrawObjectFixed(prmObjects[(short)locals.skyIndex],raceCamera.camPos,8191);
-                PortOriginalSceneUpdate(0);
-                AddPrim(OT[CurrentScreen]+8191,locals.clearPolys[CurrentScreen]);
+                if (!portFlight.studio.model) {
+                    prmObjects[(short)locals.skyIndex]->skeleton->update=1;
+                    if (!portFlight.hideSky) AsmDrawObjectFixed(prmObjects[(short)locals.skyIndex],raceCamera.camPos,8191);
+                    PortOriginalSceneUpdate(0);
+                }
+                AddPrim(OT[CurrentScreen]+8191,back);
                 Swap();
                 continue;
             }

@@ -6,6 +6,8 @@ int portPal;
 static int guest64 = 1;
 int PortOriginalTrack(void) { return 1; }
 int PortOriginalTrackIs64(void) { return guest64; }
+int PortOriginalTrackIsNew(void) { return 0; }
+void PortNewSceneUpdate(int tick) { assert(0); }
 static int rotorAngle, animationTick, animationCalls;
 void PortOriginalAnimate(int tick) { animationTick = tick; animationCalls++; }
 int rsin(int angle) { (void)angle; return 0; }

@@ -36,6 +36,38 @@ void PortFlightRelease(void)
     looking = false;
 }
 
+void PortFlightStep(int direction, int key)
+{
+    FlightStudio *s = &portFlight.studio;
+    int i;
+    double frame = direction > 0 ? SDL_floor(s->frame)+1 : SDL_ceil(s->frame)-1;
+    if (key) {
+        frame = direction > 0 ? s->length : 0;
+        for (i = 0; i < s->count; i++) {
+            int at = s->keys[i];
+            if (direction > 0 ? at > s->frame && at < frame : at < s->frame && at > frame) frame = at;
+        }
+    }
+    s->playing = 0;
+    s->frame = SDL_clamp(frame, 0, s->length);
+}
+
+void PortFlightToggle(void)
+{
+    FlightStudio *s = &portFlight.studio;
+    if (s->length <= 0) return;
+    if (!s->playing && s->frame >= s->length) s->frame = 0;
+    s->playing = !s->playing;
+}
+
+void PortFlightResetView(void)
+{
+    FlightStudio *s = &portFlight.studio;
+    s->yaw = 2.17f;
+    s->pitch = .24f;
+    s->zoom = 1;
+}
+
 /* Releases still go to the pad, including any held when the camera detached. */
 static int FlightEvent(const SDL_Event *event)
 {
@@ -50,6 +82,35 @@ static int FlightEvent(const SDL_Event *event)
         return 1;
     }
     if (!f->active) return 0;
+    FlightStudio *s = &f->studio;
+    if (s->model) {
+        /* Let the timeline's numeric editor receive modifiers and Enter. */
+        if (!down || SDL_TextInputActive(window) || event->key.scancode == SDL_SCANCODE_LCTRL ||
+            event->key.scancode == SDL_SCANCODE_RCTRL) return 0;
+        switch (event->key.scancode) {
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_RIGHT:
+            PortFlightStep(event->key.scancode == SDL_SCANCODE_LEFT ? -1 : 1, event->key.mod & SDL_KMOD_SHIFT);
+            break;
+        case SDL_SCANCODE_SPACE: if (!event->key.repeat) PortFlightToggle(); break;
+        case SDL_SCANCODE_HOME: s->frame = 0; s->playing = 0; break;
+        case SDL_SCANCODE_END: s->frame = s->length; s->playing = 0; break;
+        case SDL_SCANCODE_F: PortFlightResetView(); break;
+        case SDL_SCANCODE_H: if (!event->key.repeat) f->hidden = !f->hidden; break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_O:
+            if (!event->key.repeat) { s->request = NULL; f->hidden = 0; }
+            break;
+        case SDL_SCANCODE_RETURN: if (!event->key.repeat) f->request = 0; break;
+        case SDL_SCANCODE_GRAVE: case SDL_SCANCODE_TAB: return 0;
+        default: break;
+        }
+        return 1;
+    }
+    if (down && !event->key.repeat && event->key.scancode == SDL_SCANCODE_O) {
+        if (f->selected.hit.model && !f->selected.hit.sky) s->request = f->selected.hit.model;
+        else if (f->clipCount) s->request = f->clips[0].model;
+        f->hidden = 0;
+        return 1;
+    }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         if (event->button.button == SDL_BUTTON_RIGHT) {
             looking = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;

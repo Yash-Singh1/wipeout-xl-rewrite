@@ -5,6 +5,7 @@ int portPal;
 static int guest64, guestTrack = -1;
 int PortOriginalTrack(void) { return guestTrack; }
 int PortOriginalTrackIs64(void) { return guest64; }
+int PortOriginalTrackIsNew(void) { return 0; }
 int main(void)
 {
     VECTOR points[4] = {{-1000, -2400, -1000}, {1000, -2400, -1000},
