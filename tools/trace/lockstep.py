@@ -300,8 +300,11 @@ def bounded_race(console, port, head):
 
 
 def colours_only(a, b):
-    """The frames differ only in the colours of some vertices (e.g. a colour
-    computed from memory the game never initialised)."""
+    """Compare packet contents ignoring primitive and vertex colours."""
+    # In arcade-track01-weapons-manual (2026-10-20), 812 of 3,225 frames differed only in
+    # pickup pad colours. SetTrackAttributes leaves WeaponGridZone.angle uninitialised,
+    # so CycleWeaponGrids starts at a heap-dependent phase. Check which packets differ
+    # before attributing a mismatch to this cause.
     if len(a.packets) != len(b.packets):
         return False
     def strip(p):

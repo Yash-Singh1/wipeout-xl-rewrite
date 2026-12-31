@@ -1,4 +1,4 @@
-/* The PC CD-ROM version's front end (docs/PC.md): with its data in use (PortPcData), the game runs the PC version's
+/* The PC CD-ROM version's front end: with its data in use (PortPcData), the game runs the PC version's
    title, menus, HUD and text, taken from the PC decompilation, over the race every disc plays.
 
    The PC version draws its 2D from 256x256 texture pages addressed by number, loaded from its atlases

@@ -296,7 +296,8 @@ void PortDumpVram(void)
     fclose(file);
 }
 
-/* Optional local benchmark output: measured presentations and game updates, independent of each other. */
+/* For real-time intervals in hidden runs, set WIPEOUT_INTERPOLATE=1 and leave WIPEOUT_FIXED_STEP
+   and WIPEOUT_FRAMECAP unset. Even WIPEOUT_FRAMECAP=0 turns recording on. */
 static void TimingLog(void)
 {
     static int opened, wasRacing;

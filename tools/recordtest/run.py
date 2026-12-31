@@ -2,7 +2,7 @@
 """Record tests: the game's widening of 32-bit file records against an independent reader.
 
 For every relevant data file of the PlayStation game (all PRMs, standalone and inside every WAD, the track
-sections, vertices and faces of every track, CONFIG.DAT, SAVEGAME.BIN and MENU.DAT) and for random
+sections, vertices and faces of every track) and for random
 records, this builds with the layouts clang reports for the PlayStation (MIPS o32) target and the native
 target:
   expected  = what the native record must contain, computed here from the two layout dumps
@@ -460,7 +460,7 @@ def expected_dump(entries, track, sky):
 
 LOADTEST_HEADERS = ["functions.h", "track.h", "hud.h", "ayrace.h", "hiscores.h", "effects.h", "weapon.h", "sparks.h", "trails.h", "dynam.h"]
 
-# Findings in the game itself that the sanitizers report and that are documented (docs/RECORDS.md).
+# Known sanitizer findings in the game itself.
 # (kind, function that must be on the stack, what it is)
 KNOWN_FINDINGS = [
     ("stack-buffer-overflow", "loadShipData",

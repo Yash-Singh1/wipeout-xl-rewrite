@@ -1591,7 +1591,7 @@ static void BindPictureBuffer(PictureBuffer *buffer, int w, int h)
 static RgHandle PictureProgram(RenderShader kind) { return RgProgram(kind); }
 
 /* Adaptive downsampling is inspired by DuckStation (https://github.com/stenzek/duckstation).
-   These are independent variance-guided shaders, not DuckStation source. See docs/THIRD_PARTY.md.
+   These are independent variance-guided shaders, not DuckStation source. See licenses/THIRD_PARTY.md.
    Spread detail weights over neighbouring target pixels before reconstruction, so a fine feature
    cannot disappear where it meets a flat cell. Only low-detail regions use the reduced image. */
 static RgHandle AdaptivePicture(RgHandle source, PictureBuffer *average, int left, int top, int w, int h, int targetScale)

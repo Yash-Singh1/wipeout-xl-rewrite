@@ -2228,7 +2228,7 @@ def externalize(g, dry=False, root=ROOT):
 
 
 def decisions_markdown(env, g):
-    """docs/GENDATA_DECISIONS.md: the decisions table, with the addresses of the executable."""
+    """The decisions table, with the addresses of the executable."""
     def addr(n):
         return '0x%08X' % env.by_name[n][0] if n in env.by_name else '-'
     out = ['# Decisions about the executable\'s globals', '',
@@ -2682,7 +2682,7 @@ def report(env, g):
     names = '|'.join(re.escape(s.name) for s in gen)
     hint = re.compile(r'past the|bytes past|follows it in memory|adjacent|overrun|writes index|reads entries|beyond the end|next global', re.I)
     files = glob.glob(os.path.join(ROOT, 'game', 'src', '*.c')) + glob.glob(os.path.join(ROOT, 'game', 'include', '*.h'))
-    files += glob.glob(os.path.join(env.decomp, 'notes', '*.md')) + glob.glob(os.path.join(ROOT, 'docs', 'port-notes', '*.md'))
+    files += glob.glob(os.path.join(env.decomp, 'notes', '*.md'))
     for f in sorted(files):
         for ln, line in enumerate(open(f, encoding='latin-1'), 1):
             if hint.search(line) and re.search(r'\b(%s)\b' % names, line):
@@ -2707,7 +2707,7 @@ def main():
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--conform', action='store_true', help='lay the code\'s accesses over the chosen types')
     ap.add_argument('--only', nargs='*', default=None)
-    ap.add_argument('--decisions', action='store_true', help='write docs/GENDATA_DECISIONS.md')
+    ap.add_argument('--decisions', action='store_true', help='write build/GENDATA_DECISIONS.md')
     ap.add_argument('--hazards', action='store_true', help='declarations whose native size differs from the definition')
     ap.add_argument('--evidence', nargs='+', default=None, help='names or 0xADDRESSes: declarations, labels, accesses, uses')
     ap.add_argument('--span', type=int, default=None)
@@ -2725,7 +2725,10 @@ def main():
         print(report(env, g))
         return 0
     if a.decisions:
-        open(os.path.join(ROOT, 'docs', 'GENDATA_DECISIONS.md'), 'w').write(decisions_markdown(env, g))
+        build = os.path.join(ROOT, 'build')
+        os.makedirs(build, exist_ok=True)
+        with open(os.path.join(build, 'GENDATA_DECISIONS.md'), 'w') as f:
+            f.write(decisions_markdown(env, g))
         return 0
     if a.externalize:
         done, bad = externalize(g, a.dry_run)

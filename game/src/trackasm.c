@@ -9,8 +9,8 @@ extern Texture     *textureTable[];
 extern void       *frameValues;
 
 /* Double-buffered polygon pools for the three tile levels: one pool per screen buffer.
-   Port: these were the adjacent symbols TrackLoPolys/TrackLoPolysAlt, TrackMedPolys/...Alt and
-   TrackHiPolys/...Alt, indexed by CurrentScreen in the assembly tile drawers. */
+   Port: CurrentScreen indexed adjacent pointers such as TrackLoPolys and TrackLoPolysAlt.
+   The medium and high detail drawers used the same arrangement. */
 extern POLY_FT4 *TrackLoPolys[2];
 extern POLY_FT4 *TrackMedPolys[2];
 extern POLY_FT4 *TrackHiPolys[2];

@@ -114,8 +114,8 @@ short WADInitScene(Object **objects, u_short *objectCount, Skeleton *camera, Con
 
 void getPath(char *trackPath, unsigned char trackNo, char *name)
 {
-    /* Port: the console's buffer had two bytes, but "%02d" writes three (digits and terminator)
-       and a track number can have three digits; sized for the longest result. */
+    /* Port: the terminator of fmtTrackNumPadded ("%02d") fell past the console's two-byte buffer.
+       Allow three digits and a terminator. */
     char trackNumText[4];
 
     __builtin_memcpy(trackPath, "c:\\wipeout2\\track", 18);

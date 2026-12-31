@@ -68,8 +68,8 @@ extern void *RealDAlloc(HeapBlock *head, int size);
 extern void RealDFree(HeapBlock *head, char *ptr);
 extern void RealInitDynamicMem(HeapBlock *head, int size);
 
-/* The console's heaps: main() computed 0x18F04 bytes for the main heap from the program's size (see
-   docs/RECORDS.md) and InitDynamicMem(reserveHeap, 0xE1000). */
+/* The console's heaps: main() computed 0x18F04 bytes for the main heap from the program's size
+   and called InitDynamicMem(reserveHeap, 0xE1000). */
 #define CONSOLE_MAIN_HEAP    0x18F04
 #define CONSOLE_RESERVE_HEAP 0xE1000
 #define NATIVE_HEADER        ((int)sizeof(HeapBlock))
@@ -1444,7 +1444,7 @@ int main(int argc, char **argv)
     }
     LoadSizes(sizes);
     /* InitSystem calls PutDispEnv(doubleBuffer[0].disp) before it fills doubleBuffer in: the console read its low
-       memory through the null pointer, natively that is a crash (reported in docs/RECORDS.md). */
+       memory through the null pointer, which would crash natively. */
     doubleBuffer[0].disp = &DispEnv0;
     doubleBuffer[1].disp = &DispEnv1;
     /* InitResident reads track->sections (to pass to loadShipData, which ignores it) while track is still null. */

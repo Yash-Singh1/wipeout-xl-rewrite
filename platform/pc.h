@@ -1,4 +1,4 @@
-/* The PC CD-ROM version's data in place of the PlayStation disc (pc.c; docs/PC.md). The game's side (its file layer's
+/* The PC CD-ROM version's data in place of the PlayStation disc (pc.c). The game's side (its file layer's
    PortPcFileInfo and PortPcRead, PortPcData) is in game/include/port_platform.h. */
 #ifndef PORT_PC_H
 #define PORT_PC_H

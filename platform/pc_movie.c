@@ -1,4 +1,4 @@
-/* The PC CD-ROM version's movies (MPEG\WXLINTR.MPG, XTRO1-4.MPG; docs/PC.md), played where the PlayStation's are
+/* The PC CD-ROM version's movies (MPEG\WXLINTR.MPG, XTRO1-4.MPG), played where the PlayStation's are
    (movie.c).
 
    Each file is an MPEG-1 video stream with nothing around it, decoded with pl_mpeg. The sound is in the stream too:

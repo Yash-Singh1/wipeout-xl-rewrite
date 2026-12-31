@@ -1,5 +1,5 @@
 /* The PC CD-ROM version of Wipeout XL / WipEout 2097 (Psygnosis, 1997): its files in place of the PlayStation
-   disc's (docs/PC.md).
+   disc's.
 
    The PC CD holds the game's data at its root (COMMON, TEXTURES, SOUND, TRACKnn), where the PlayStation disc has it
    in \WIPEOUT2, much of it byte for byte the PlayStation's; the rest of the CD is the PC version's own (its texture

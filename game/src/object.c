@@ -319,6 +319,7 @@ void PreCalcNormals(Object *object, SVECTOR *normals)
 
 
 extern int primsDrawn;
+/* More than 140 vertices overrun StaticScreen, StaticFlags and StaticRVert. StaticDepth holds 148. */
 extern DVECTOR StaticScreen[];
 extern unsigned short StaticDepth[];
 extern unsigned short StaticFlags[];

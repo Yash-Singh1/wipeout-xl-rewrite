@@ -33,9 +33,7 @@ check_c_compiler_flag(-fno-aggressive-loop-optimizations HAVE_NO_AGGRESSIVE_LOOP
 if(HAVE_NO_AGGRESSIVE_LOOPS)
     target_compile_options(game PRIVATE -fno-aggressive-loop-optimizations)
 endif()
-# Locals the game reads before writing them: every reachable one is resolved to what the console
-# reads (docs/LOCKSTEP.md); any one still unknown reads zero, as the console's untouched stack, and
-# never host garbage.
+# Use zero for uninitialised locals to match the console's untouched stack.
 check_c_compiler_flag(-ftrivial-auto-var-init=zero HAVE_AUTO_VAR_INIT_ZERO)
 if(HAVE_AUTO_VAR_INIT_ZERO)
     target_compile_options(game PRIVATE -ftrivial-auto-var-init=zero)
@@ -335,7 +333,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES platform/linux/wipeoutxl.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT wipeoutxl)
     install(FILES platform/linux/wipeoutxl.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
             COMPONENT wipeoutxl)
-    install(FILES docs/THIRD_PARTY.md docs/licenses/libjpeg-turbo.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}
+    install(FILES licenses/THIRD_PARTY.md licenses/libjpeg-turbo.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}
             COMPONENT wipeoutxl)
 endif()
 
@@ -349,7 +347,7 @@ if(APPLE AND NOT IOS)
                 ${CMAKE_SOURCE_DIR}/platform/macos/Info.plist ${CMAKE_SOURCE_DIR}/platform/macos/wipeoutxl.icns ${METAL_LIBRARY}
         DEPENDS wipeoutxl ${CMAKE_SOURCE_DIR}/tools/macos_app.py ${CMAKE_SOURCE_DIR}/platform/macos/Info.plist
                 ${CMAKE_SOURCE_DIR}/platform/macos/wipeoutxl.icns ${METAL_LIBRARY}
-                ${CMAKE_SOURCE_DIR}/docs/licenses/libjpeg-turbo.txt
+                ${CMAKE_SOURCE_DIR}/licenses/libjpeg-turbo.txt
         COMMENT "Wipeout XL.app"
         VERBATIM)
     add_custom_target(macos_app ALL DEPENDS "${MAC_APP}/Contents/Info.plist")
@@ -473,10 +471,9 @@ if(EMSCRIPTEN)
 endif()
 
 # ---- Link check: which symbols does the game still need from the platform and the data? ----
-# tools/linkstub.py writes linkstub.c in the build folder: weak definitions for every symbol that the game
-# (plus whatever platform and data sources exist) leaves undefined, and prints the list.  The
-# `linkcheck` executable links with those stubs, so the toolchain's link step itself proves what
-# is left.  Build it with:  cmake --build build/mac --target linkcheck
+# tools/linkstub.py writes weak definitions to tools/linkstub.c and lists the missing symbols
+# in the build directory's LINKSTUB.md. Build with the stubs using
+# cmake --build build/mac --target linkcheck
 add_custom_target(linkstub
     COMMAND ${CMAKE_COMMAND} -E env python3 ${CMAKE_SOURCE_DIR}/tools/linkstub.py
             --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR}

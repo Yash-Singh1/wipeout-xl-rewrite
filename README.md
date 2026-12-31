@@ -34,7 +34,7 @@ edges at 640×480. Targets above the rendering resolution use the rendering reso
   It detects detail from the image, so it cannot always distinguish 2D from 3D.
 
 The adaptive approach is inspired by [DuckStation](https://github.com/stenzek/duckstation), with independently
-written shaders. See [the attribution](docs/THIRD_PARTY.md#adaptive-downsampling).
+written shaders. See [the attribution](licenses/THIRD_PARTY.md#adaptive-downsampling).
 
 The settings file stores the target as `downsample` and the style as `downsample_style`, with 0 for Box
 and 1 for Adaptive. `WIPEOUT_DOWNSAMPLE=2` selects a 2× target for one run; `WIPEOUT_DOWNSAMPLE_STYLE=1`
@@ -56,9 +56,8 @@ Windows, and in a web browser. One code base builds all four (the same game, the
 same platform layer over SDL3 and OpenGL; the web uses WebGL 2). The game is the console's own code: the decompiled C of the retail
 executable, compiled for the PC, with the PlayStation libraries replaced by the
 platform layer (OpenGL drawing at any resolution, the sound chip, the CD drive,
-pads and memory cards). It plays like the console, frame for frame: see
-[docs/LOCKSTEP.md](docs/LOCKSTEP.md) for the comparison with recordings of the
-real game.
+pads and memory cards). [The lockstep test](tools/trace/lockstep.sh) compares
+the port's drawing with a recording of the PlayStation game.
 
 ## What you need
 
@@ -99,7 +98,7 @@ The recorder uses the static libjpeg-turbo library when its CMake package is ava
 It preserves quality 95 and full 4:4:4 chroma. Minimal builds can use the slower portable
 encoder with `-DWIPEOUT_FAST_JPEG=OFF`; release builds require the SIMD codec.
 This software is based in part on the work of the Independent JPEG Group.
-See [JPEG notices](docs/licenses/libjpeg-turbo.txt).
+See [JPEG notices](licenses/libjpeg-turbo.txt).
 
 
 Linux (for example Debian 13 or Ubuntu 25.04: `libsdl3-dev libgl-dev
@@ -294,10 +293,6 @@ Finder: until then macOS may run it from a hidden copy, which does not see the f
 
 To move only the unpacked discs, set **Unpacked discs folder** in the console's Files tab (`disc_dir`).
 
-## How it is built
+## Credits
 
-[docs/PLAN.md](docs/PLAN.md) describes the design; [docs/IO.md](docs/IO.md)
-the sound, CD, pad and card side. [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) has the licenses of code adapted
-from others (Monkey's Audio's decoder).
-
-Graphics devices and live switching in the debug console are described in [Graphics backends](docs/RENDER_BACKENDS.md).
+[Third-party notices](licenses/THIRD_PARTY.md) include the Monkey's Audio decoder license and DuckStation attribution.
