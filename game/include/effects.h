@@ -4,6 +4,9 @@
 #include "functions.h"
 #include "tim.h"
 
+/* Retail scenery rotation in 4096ths of a turn per game update. */
+enum { CAMERA_BOB_STEP = 0xC8, FAN_STEP = 0x64, ADVERT_STEP = 0x14, RADAR_STEP = 0x50 };
+
 /* Mono-rail carriage: the player's last lap and per-frame deltas along the rail. */
 struct MonoRailData {
     short index;                  /* 0x00: the player ship's lap when the carriage last set off */

@@ -1,3 +1,4 @@
+#include "../../platform/flight.h"
 #include "effects.h"
 #include "pc/pc.h"
 #include "weapon.h"
@@ -821,7 +822,7 @@ void MoveAdvert(Object **objects, int count)
             index++;
         }
     }
-    advertAngle[0] = ((u_short)advertAngle[0]) + 0x14;
+    advertAngle[0] = ((u_short)advertAngle[0]) + ADVERT_STEP;
 }
 
 
@@ -841,7 +842,7 @@ void MoveFan(Object **objects, int count)
             index++;
         }
     }
-    advertAngle[1] = ((u_short)advertAngle[1]) + 0x64;
+    advertAngle[1] = ((u_short)advertAngle[1]) + FAN_STEP;
 }
 
 
@@ -1365,9 +1366,22 @@ void MoveCameraDroid(Object **objects, short count, ShipData *ships, int *bobCou
     for (i = 0; i < count; i++) {
         obj = objects[i];
 
-        delta.vx = obj->skeleton->relative.t[0] - ships[ownShip].ppivot.vx;
-        delta.vy = obj->skeleton->relative.t[1] - ships[ownShip].ppivot.vy;
-        delta.vz = obj->skeleton->relative.t[2] - ships[ownShip].ppivot.vz;
+        if (portFlight.active) {
+            /* Follow the free camera. Scale long vectors before the
+               fixed-point distance calculation can overflow. */
+            delta.vx = obj->skeleton->relative.t[0] - (int)portFlight.x;
+            delta.vy = obj->skeleton->relative.t[1] - (int)portFlight.y;
+            delta.vz = obj->skeleton->relative.t[2] - (int)portFlight.z;
+            while (delta.vx <= -32768 || delta.vx >= 32768 || delta.vz <= -32768 || delta.vz >= 32768) {
+                delta.vx >>= 1;
+                delta.vy >>= 1;
+                delta.vz >>= 1;
+            }
+        } else {
+            delta.vx = obj->skeleton->relative.t[0] - ships[ownShip].ppivot.vx;
+            delta.vy = obj->skeleton->relative.t[1] - ships[ownShip].ppivot.vy;
+            delta.vz = obj->skeleton->relative.t[2] - ships[ownShip].ppivot.vz;
+        }
         heading = ratan2(delta.vx, delta.vz);
         pitch = ratan2(delta.vy, SquareRoot0(delta.vx * delta.vx + delta.vz * delta.vz));
         if (ships[ownShip].attr & 8) {
@@ -1384,7 +1398,7 @@ void MoveCameraDroid(Object **objects, short count, ShipData *ships, int *bobCou
         SetSkeletonPosition(obj->skeleton, obj->skeleton->relative.t[0],
                             cameraDroidHeight[i] + (rsin(*bobCount) >> 6), obj->skeleton->relative.t[2]);
     }
-    *bobCount += 0xC8;
+    *bobCount += CAMERA_BOB_STEP;
 }
 
 
@@ -1395,7 +1409,7 @@ void MoveRadar(Object **objects, short count)
     for (index = 0; index < count; index++) {
         SetSkeletonDirection(objects[index]->skeleton, 0, radarAngle, 0);
     }
-    radarAngle = (u_short)radarAngle + 0x50;
+    radarAngle = (u_short)radarAngle + RADAR_STEP;
 }
 
 

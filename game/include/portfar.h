@@ -86,6 +86,7 @@ void PortFarRelease(char *end); /* the memory from end on, of the last PortFarAl
 char *PortNearAlloc(int bytes);
 void PortTrackFar(TrackSection *section, const PortView *view);
 void PortDrawObjectFar(Object *object, const PortView *view, const CVECTOR *colour);
+void PortDrawSkyFar(Object *sky, const PortView *view);
 
 /* Frame interpolation (objdraw.c, gte.h): the next model the game draws is drawing number `instance` of it this
    frame (the ships share models: their ship number). */

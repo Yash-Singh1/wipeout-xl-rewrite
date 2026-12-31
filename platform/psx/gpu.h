@@ -87,6 +87,7 @@ int GpuInit(void);
 /* The framebuffer's scale (its pixels per console pixel), the largest it can be, and the window's (the
    settings' resolution 0: what it follows). */
 int GpuScale(void);
+void GpuViewerSample(int x, int y, int size, uint8_t *rgba);
 int GpuMaxScale(void);
 int GpuWindowScale(void);
 /* The drawing area (a rectangle of video memory) the next primitives go to. */

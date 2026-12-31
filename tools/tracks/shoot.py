@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 """Races a track hidden, the player's ship on XL's autopilot, and keeps pictures of it (and times).
 
-    WIPEOUT_XL_DISC=XL.cue tools/tracks/shoot.py assets/tracks/NAME.trk OUT [--every 60] [--laps 1] [--scale 2]
-        [--menu] [--sheet 5] [--ship 0]
+    WIPEOUT_XL_DISC=XL.cue tools/tracks/shoot.py assets/tracks/NAME.trk OUT [--every 60] [--frames 6500] [--scale 2]
+        [--menu] [--across 5] [--wide]
 
 OUT gets the pictures (NNNNNN.png, by game frame), a contact sheet and the times at the gates. --menu keeps pictures
 of the class menu instead. The race goes as fast as the computer can draw it."""
 import argparse
 import glob
+import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
-
-from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -59,51 +57,74 @@ def keys(path, menu_only=False, track=0, row=5, bot_frames=0):
 
 def run(track, out, frames, every=60, first=0, last=None, scale=2, menu=False, size='640x480', wide=False, more=None, index=0,
         game=None, autopilot='all', row=5):
-    """Runs the game; returns the gate passes [(gate, frame, lap)] and the pictures' paths."""
+    """Return gate passes (gate, frame, lap), image paths and game output. Use out=None with every=0 for timing only."""
     if not os.environ.get('WIPEOUT_XL_DISC'):
         sys.exit('set WIPEOUT_XL_DISC to your disc image')
-    os.makedirs(out, exist_ok=True)
-    work = tempfile.mkdtemp()
-    bot_frames = frames if more and more.get('WIPEOUT_BOT') else 0
-    shown = keys(os.path.join(work, 'keys'), menu, index, row, bot_frames)
-    if menu:
-        first, last, frames, every = shown + 40, shown + 100, shown + 130, 30
-    log = os.path.join(work, 'gates')
-    env = dict(os.environ, WIPEOUT_AUTOPILOT=autopilot, WIPEOUT_CHECKPOINT_LOG=log, WIPEOUT_FIXED_STEP='1', WIPEOUT_SKIP_LOGOS='1',
-               WIPEOUT_HIDDEN='1', WIPEOUT_MUTE='1', WIPEOUT_NO_GAMEPAD='1', WIPEOUT_CD_SPEED='8', WIPEOUT_FRAMES=str(frames),
-               WIPEOUT_SAVE_DIR=os.path.join(work, 'saves') + '/', WIPEOUT_KEYS=os.path.join(work, 'keys'),
-               WIPEOUT_RENDER_SCALE=str(scale), WIPEOUT_WIDESCREEN='1' if wide else '0')
-    if track:
-        env['WIPEOUT_TRACK_FILE'] = os.path.abspath(track)
-    if every:
-        env.update(WIPEOUT_CAPTURE_DIR=work, WIPEOUT_CAPTURE_EVERY=str(every), WIPEOUT_CAPTURE_FROM=str(first),
-                   WIPEOUT_CAPTURE_TO=str(last or frames))
-    env.update(more or {})
-    os.makedirs(os.path.join(work, 'saves'))
-    p = subprocess.run([game or os.environ.get('WIPEOUT_GAME') or os.path.join(ROOT, 'build', 'mac', 'wipeoutxl'), '--window', size], env=env, capture_output=True,
-                       timeout=900, cwd=work)
-    text = (p.stdout + p.stderr).decode(errors='replace')
-    if p.returncode:
-        shutil.rmtree(work)
-        raise RuntimeError('the game exited with %s\n%s' % (p.returncode, text[-1000:]))
-    if 'rror' in text:
-        sys.stderr.write('the game ended with %s\n%s\n' % (p.returncode, text[-400:]))
-    passes = []
-    if os.path.exists(log):
-        for line in Path(log).read_text().splitlines():
-            w = line.split()
-            if w[0] == 'gate':
-                passes.append((int(w[1]), int(w[3]), int(w[5])))
-    made = []
-    for f in sorted(glob.glob(os.path.join(work, '*.ppm'))):
-        name = os.path.join(out, ''.join(c for c in os.path.basename(f) if c.isdigit()).zfill(6) + '.png')
-        Image.open(f).save(name)
-        made.append(name)
-    shutil.rmtree(work)
-    return passes, made, text
+    if every or menu:
+        os.makedirs(out, exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        bot_frames = frames if more and more.get('WIPEOUT_BOT') else 0
+        shown = keys(os.path.join(work, 'keys'), menu, index, row, bot_frames)
+        if menu:
+            first, last, frames, every = shown + 40, shown + 100, shown + 130, 30
+        log = os.path.join(work, 'gates')
+        env = dict(os.environ, WIPEOUT_AUTOPILOT=autopilot, WIPEOUT_CHECKPOINT_LOG=log, WIPEOUT_FIXED_STEP='1', WIPEOUT_SKIP_LOGOS='1',
+                   WIPEOUT_HIDDEN='1', WIPEOUT_MUTE='1', WIPEOUT_NO_GAMEPAD='1', WIPEOUT_CD_SPEED='8', WIPEOUT_FRAMES=str(frames),
+                   WIPEOUT_SAVE_DIR=os.path.join(work, 'saves') + '/', WIPEOUT_KEYS=os.path.join(work, 'keys'),
+                   WIPEOUT_RENDER_SCALE=str(scale), WIPEOUT_WIDESCREEN='1' if wide else '0')
+        # Concept tests scroll to the last row. An inherited guest disc would
+        # add a WIPEOUT row below it and silently race a different course.
+        if row == 5:
+            env.pop('WIPEOUT_ORIGINAL', None)
+            env.pop('WIPEOUT_64', None)
+        if track:
+            env['WIPEOUT_TRACK_FILE'] = track
+        if every:
+            env.update(WIPEOUT_CAPTURE_DIR=work, WIPEOUT_CAPTURE_EVERY=str(every), WIPEOUT_CAPTURE_FROM=str(first),
+                       WIPEOUT_CAPTURE_TO=str(last or frames))
+        env.update(more or {})
+        os.makedirs(os.path.join(work, 'saves'))
+        # Resolve caller-relative inputs before running from the temporary save directory.
+        for var in ('WIPEOUT_XL_DISC', 'WIPEOUT_ORIGINAL', 'WIPEOUT_64', 'WIPEOUT_TRACK_DIR', 'WIPEOUT_TRACK_FILE'):
+            if env.get(var):
+                env[var] = os.path.abspath(env[var])
+        game = game or env.get('WIPEOUT_GAME') or os.path.join(ROOT, 'build', 'mac', 'wipeoutxl')
+        if os.path.dirname(game):
+            game = os.path.abspath(game)
+        p = subprocess.run([game, '--window', size], env=env, capture_output=True, timeout=900, cwd=work)
+        text = (p.stdout + p.stderr).decode(errors='replace')
+        if p.returncode:
+            raise RuntimeError('the game exited with %s\n%s' % (p.returncode, text[-1000:]))
+        if 'rror' in text:
+            sys.stderr.write('the game ended with %s\n%s\n' % (p.returncode, text[-400:]))
+        passes = []
+        if os.path.exists(log):
+            for line in Path(log).read_text().splitlines():
+                w = line.split()
+                if w[0] == 'gate':
+                    passes.append((int(w[1]), int(w[3]), int(w[5])))
+        made = []
+        if not every:
+            return passes, made, text
+        from PIL import Image
+        for f in sorted(glob.glob(os.path.join(work, '*.ppm'))):
+            name = os.path.join(out, ''.join(c for c in os.path.basename(f) if c.isdigit()).zfill(6) + '.png')
+            Image.open(f).save(name)
+            made.append(name)
+        return passes, made, text
+
+
+def gate_times(passes, ratio=1.5):
+    """Slowest seconds per sector and suggested bonus, excluding the standing start."""
+    flying = [(gate, frame) for gate, frame, lap in passes if lap >= 2]
+    slowest = {}
+    for (gate, frame), (_, after) in zip(flying, flying[1:]):
+        slowest[gate] = max(slowest.get(gate, 0), (after - frame) / 30)
+    return {gate: (round(t, 1), math.ceil(t * ratio)) for gate, t in sorted(slowest.items())}
 
 
 def sheet(paths, out, across=5, width=400):
+    from PIL import Image
     ims = [Image.open(p) for p in paths]
     if not ims:
         return None

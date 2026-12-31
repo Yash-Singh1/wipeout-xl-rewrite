@@ -106,12 +106,18 @@ int FrameCapPictureReady(int index);
 /* A primitive's triangle that covers a pixel, and what it puts there. */
 typedef struct FrameCapHit {
     int prim, triangle;
+    float depth;          /* camera depth, zero for background and fills */
     float u, v;           /* texture coordinates at the pixel */
     int texel;            /* the 16-bit colour sampled (-1: untextured) */
     float r, g, b, alpha; /* the colour it writes (0-255), alpha the port's fade */
     int transparent;      /* texel 0: nothing written */
     int skipped;          /* the triangle was not drawn (size limit, dropped) */
 } FrameCapHit;
+/* Viewer pixels use the current render target's top-left origin at rendering scale. */
+void FrameCapViewerPresent(int x, int y, int w, int h);
+const FrameCapFrame *FrameCapInspection(void);
+int FrameCapInspectPixel(int x, int y, FrameCapHit *hits, int max);
+
 /* The triangles of frame `frame` covering video-memory pixel (x, y), in drawing order. */
 int FrameCapHits(int frame, int x, int y, FrameCapHit *hits, int max);
 

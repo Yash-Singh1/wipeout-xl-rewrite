@@ -17,7 +17,6 @@ import argparse
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import difflib
 from concurrent.futures import ThreadPoolExecutor
@@ -89,10 +88,6 @@ def split_functions(dis):
             line = re.sub(r'addiu (\$\w+), \$sp, -?0x[0-9a-f]+', r'addiu \1, $sp, SLOT', line)
         funcs[cur].append(line)
     return funcs
-
-
-def reloc_lines(dis):
-    return dis
 
 
 def snapshot(ref, name):

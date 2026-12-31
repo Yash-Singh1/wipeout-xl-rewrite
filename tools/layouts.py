@@ -15,7 +15,6 @@ import argparse
 import json
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -25,7 +24,8 @@ COMMON = ['-std=gnu11', '-fsigned-char', '-w', '-fsyntax-only', '-ferror-limit=0
           '-Wno-error', '-I' + str(ROOT / 'game/include')]
 TARGETS = {
     'ps1': ['-target', 'mipsel-unknown-none-elf', '-march=mips1', '-mabi=o32', '-ffreestanding', '-nostdinc',
-            '-include', str(ROOT / 'tools/oracle32/o32.h')],
+            '-include', str(ROOT / 'tools/oracle32/o32.h'),
+            '-isystem', str(ROOT / 'tools/oracle32/include')],
     'host': ['-include', str(ROOT / 'platform/include/port.h')],
 }
 

@@ -23,6 +23,7 @@ usage: build_loadtest.py OUTPUT
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -48,22 +49,15 @@ PATCHES = {
     ],
     "racectrl": [
         ("sceneTextureCount=TextureTableCount;closewadfile(wad);", "sceneTextureCount=TextureTableCount;closewadfile(wad);LoadtestHook(3);"),
-        ("restart:\n    Restart(&locals.resetData);", "restart:\n    if (LoadtestHook(2)) return; Restart(&locals.resetData);"),
+        ("Restart(&locals.resetData);", "if (LoadtestHook(2)) return; Restart(&locals.resetData);"),
     ],
 }
-
-# Names that the console's symbol table gives to words inside textureTable (textureTable is at 0x800CE468;
-# menuTexturePtrsD 0x800CE470, deleteTextures 0x800CE474, endTextures 0x800CE478, menuTexturePtrsC 0x800CE47C,
-# menuTexturePtrs 0x800CE480, menuTexturePtrsB 0x800CE484). The sources declare them as arrays of their own
-# (the data generator will replace them by the table itself); until then the declaration lines become macros.
-TEXTURE_TABLE_PARTS = {"menuTexturePtrsD": 2, "deleteTextures": 3, "endTextures": 4, "menuTexturePtrsC": 5,
-                       "menuTexturePtrs": 6, "menuTexturePtrsB": 7}
 
 PLATFORM = ["gte", "gte_tables", "libgte", "libgpu"]
 
 SAN = ["-fsanitize=address,undefined", "-fsanitize-recover=address"]
 FLAGS = ["-std=gnu11", "-fsigned-char", "-fno-strict-aliasing", "-fwrapv", "-g", "-O1", "-fcommon",
-         "-I" + os.path.join(ROOT, "game/include"), "-I" + HERE,
+         "-iquote", SRC, "-iquote", os.path.join(ROOT, "game/include"), "-I" + HERE,
          "-Wno-incompatible-pointer-types", "-Wno-int-conversion", "-Wno-pointer-sign",
          "-Wno-implicit-function-declaration", "-w"]
 PORT = ["-include", os.path.join(ROOT, "platform/include/port.h")]
@@ -89,7 +83,6 @@ def function_names():
 
 def patched(name, work):
     text = open(os.path.join(work, "snapshot", name + ".c")).read()
-    text = texture_table_parts(text)
     for anchor, replacement in PATCHES.get(name, []):
         if text.count(anchor) != 1:
             sys.exit("build_loadtest.py: %s.c: the text to patch occurs %d times (expected once):\n%s" % (name, text.count(anchor), anchor))
@@ -99,13 +92,6 @@ def patched(name, work):
     path = os.path.join(work, "snapshot", name + ".c")
     open(path, "w").write(text)
     return path
-
-
-def texture_table_parts(text):
-    """The declaration lines of the names in TEXTURE_TABLE_PARTS become macros (same line count)."""
-    for part, index in TEXTURE_TABLE_PARTS.items():
-        text = re.sub(r"^extern [A-Za-z_ ]+\*\s*%s\[\];[ \t]*$" % part, "#define %s (textureTable + %d)" % (part, index), text, flags=re.M)
-    return text
 
 
 def data_sources(work):
@@ -149,9 +135,10 @@ def main():
     obj = os.path.join(work, "malloc.o")
     run(["clang"] + FLAGS + PORT + ["-DDAlloc=RealDAlloc", "-DDFree=RealDFree", "-DInitDynamicMem=RealInitDynamicMem", "-c", os.path.join(snapshot, "malloc.c"), "-o", obj])
     objects.append(obj)
+    sdl_flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "sdl3"], text=True))
     for name in PLATFORM:
         obj = os.path.join(work, "platform_" + name + ".o")
-        run(["clang", "-std=gnu11", "-g", "-O1", "-fsigned-char", "-fno-strict-aliasing", "-fwrapv", "-w",
+        run(["clang"] + sdl_flags + ["-std=gnu11", "-g", "-O1", "-fsigned-char", "-fno-strict-aliasing", "-fwrapv", "-w",
              "-I" + os.path.join(ROOT, "platform"), "-I" + os.path.join(ROOT, "platform/psx"), "-I" + os.path.join(ROOT, "game/include"),
              "-c", os.path.join(ROOT, "platform/psx", name + ".c"), "-o", obj])
         objects.append(obj)
@@ -164,8 +151,8 @@ def main():
         run(["clang"] + FLAGS + SAN + PORT + ["-c", os.path.join(HERE, name + ".c"), "-o", obj])
         objects.append(obj)
 
-    link = ["clang"] + SAN + ["-lm"]
-    probe = subprocess.run(link[:1] + SAN + objects + ["-lm", "-o", os.path.join(work, "probe")], capture_output=True, text=True)
+    link = ["clang"] + SAN + objects + ["-lm"]
+    probe = subprocess.run(link + ["-o", os.path.join(work, "probe")], capture_output=True, text=True)
     undefined = sorted(set(re.findall(r'^\s+"_(\w+)", referenced from', probe.stderr, re.M)))
     duplicates = sorted(set(re.findall(r'^duplicate symbol \'_(\w+)\'', probe.stderr, re.M)))
     if duplicates:
@@ -180,8 +167,7 @@ def main():
     stub_c = os.path.join(work, "stubs.c")
     open(stub_c, "w").write("\n".join(stubs) + "\n")
     run(["clang", "-c", stub_c, "-o", os.path.join(work, "stubs.o")])
-    objects.append(os.path.join(work, "stubs.o"))
-    result = subprocess.run(["clang"] + SAN + objects + ["-lm", "-o", out], capture_output=True, text=True)
+    result = subprocess.run(link + [os.path.join(work, "stubs.o"), "-o", out], capture_output=True, text=True)
     if result.returncode:
         sys.stderr.write(result.stderr)
         sys.exit(1)

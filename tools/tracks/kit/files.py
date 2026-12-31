@@ -8,7 +8,7 @@ import zlib
 import numpy as np
 
 from . import layout, mesh
-from .paint import Texture, quantize, shrink
+from .paint import quantize, shrink
 
 VIEW_LEVELS = 3
 
@@ -162,12 +162,12 @@ def road_files(road, library, light, gates, radius_objects):
         left = []
         for k in range(len(prof.points) - 1):
             (o0, u0), (o1, u1) = prof.points[k], prof.points[k + 1]
-            pts = [a.at(-1, o0, u0), a.at(-1, o1, u1), b.at(-1, o1, u1), b.at(-1, o0, u0)]
+            pts = [a.wall(-1, o0, u0), a.wall(-1, o1, u1), b.wall(-1, o1, u1), b.wall(-1, o0, u0)]
             left.append((pts, prof.tiles[k]))
         right = []
         for k in range(len(prof.right_points) - 1):
             (o0, u0), (o1, u1) = prof.right_points[k], prof.right_points[k + 1]
-            pts = [a.at(1, o1, u1), a.at(1, o0, u0), b.at(1, o0, u0), b.at(1, o1, u1)]
+            pts = [a.wall(1, o1, u1), a.wall(1, o0, u0), b.wall(1, o0, u0), b.wall(1, o1, u1)]
             right.append((pts, prof.right[k]))
 
         def wall(pts, tile, flags):
@@ -189,7 +189,7 @@ def road_files(road, library, light, gates, radius_objects):
                 wall(pts, tile, 4)
         if prof.roof:
             (o, u), (o1, u1) = prof.points[-1], prof.right_points[-1]
-            pts = [a.at(-1, o, u), a.at(1, o1, u1), b.at(1, o1, u1), b.at(-1, o, u)]
+            pts = [a.wall(-1, o, u), a.wall(1, o1, u1), b.wall(1, o1, u1), b.wall(-1, o, u)]
             f.add(pts, -up, number(prof.tiles[-1]), 0, lit(pts, -up))
         faces = f.faces[first:]
         if len(faces) > 7:
@@ -346,6 +346,14 @@ class Motion:
                     raise ValueError('%s needs a trigger inside one fork or pit lane' % m['name'])
                 b, c = others[0], c | 16
             palette = b''
+            if m['kind'] == 6:
+                # Each key is a packed 4-bit image. The trailer locates its shared VRAM slot.
+                if not hasattr(a, 'place'):
+                    raise ValueError('unused flipbook: ' + a.name)
+                clut = a.palette_place[0] | a.palette_place[1] << 16
+                out += struct.pack('<16siiiiii', b'', 6, clut, b, c, -1, len(keys))
+                out += b''.join(keys) + struct.pack('<HH28x', *a.place)
+                continue
             if m['kind'] in (4, 5):
                 t = a
                 a = t.palette_place[0] | t.palette_place[1] << 16

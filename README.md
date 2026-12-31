@@ -9,7 +9,8 @@ The goal of this project is to keep the original behavior as much as possible wh
 - Widescreen support
 - Split-screen for one on one mode
 - Loading in Wipeout and Wipeout 64 tracks (this won't be perfect but it works pretty well right now)
-- Five [Concept circuits](tools/tracks/README.md) and support for [custom tracks](tools/tracks/README.md#make-a-track). Open **Files → Show tracks folder** in the debug console, add a trusted `.trk` file and restart. Choose **Racing Class → CONCEPT** and use left and right to switch tracks. Press **F6** on Concept or during a single-player race to [explore with the free camera](tools/tracks/README.md#explore-a-course-in-3d). Press **Enter** to race. The [offline inspector](tools/tracks/README.md#offline-inspection) also opens tracks in a browser.
+- Five [Concept circuits](tools/tracks/README.md) and support for [custom tracks](tools/tracks/README.md#make-a-track). Open **Files → Show tracks folder** in the debug console, add a trusted `.trk` file and restart. Choose **Racing Class → CONCEPT** and use left and right to switch tracks.
+- [Track viewer](tools/tracks/README.md#explore-a-course-in-3d) for every single-player circuit. Press **F6** on Racing Class, during the race, in the pause menu or on the results screen. Click the track name for course details. **R** previews a lap, **Space** pauses motion and **P** turns the cursor into a live pixel magnifier in either viewer. **Enter** returns to the race, pause menu or results.
 - Higher render distance (configurable if you prefer older style)
 - Custom music
 - Touch controls for mobile and web (WIP)

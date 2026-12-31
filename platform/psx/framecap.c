@@ -104,7 +104,7 @@ static void TrimRecorderMemory(void)
 typedef struct Tag {
     const char *start, *end;
     const char *model;
-    int face;
+    int face, sprite;
     char text[48];
 } Tag;
 static Tag *tags;
@@ -684,10 +684,52 @@ static FrameCapFrame *NewFrame(void)
     return f;
 }
 
+/* Keep geometry with each of the two screen pages. A field can show
+   the previous page again while the next one is already drawn. */
+static FrameCapFrame pages[2], *collecting, *inspection;
+
+const FrameCapFrame *FrameCapInspection(void)
+{
+    return inspection;
+}
+
+static void BeginInspection(int x, int y, int w, int h)
+{
+    collecting = &pages[y != 0];
+    collecting->count = 0;
+    collecting->areaX = x;
+    collecting->areaY = y;
+    collecting->areaW = w;
+    collecting->areaH = h;
+}
+
+/* Use the page actually presented, including interpolated frames. */
+void FrameCapViewerPresent(int x, int y, int w, int h)
+{
+    int margin = GpuShownMargin(x,w), scale = SDL_max(1,GpuScale());
+    inspection = &pages[y != 0];
+    inspection->pictureX = -margin;
+    inspection->pictureScale = scale;
+    inspection->pictureW = (w+2*margin)*scale;
+    inspection->pictureH = h*scale;
+    inspection->number++;
+}
+
 void FrameCapTable(int offsetX, int offsetY, int areaX, int areaY, int areaW, int areaH)
 {
     FrameCapFrame *f;
 
+    if (!portFlight.pixels) {
+        if (inspection || collecting) {
+            inspection = collecting = NULL;
+            for (int i=0; i<2; ++i) {
+                free(pages[i].prims);
+                pages[i] = (FrameCapFrame){0};
+            }
+        }
+    } else if (!collecting || collecting->areaY != areaY) {
+        BeginInspection(areaX, areaY, areaW, areaH);
+    }
     /* Swap shows the previous picture before drawing the new tables. */
     if (!tagsStale && portFlight.active) portFlight.outlined = 0;
     tagsStale = 1; /* the game builds the next frame's packets after this */
@@ -749,15 +791,9 @@ static const Tag *TagOf(const void *address)
     return NULL;
 }
 
-FrameCapPrim *FrameCapAdd(void)
+static FrameCapPrim *AppendPrim(FrameCapFrame *f)
 {
-    FrameCapFrame *f;
     FrameCapPrim *p;
-
-    if (current < 0 || !FrameCapRecording()) {
-        return NULL;
-    }
-    f = &frames[current];
     if (f->count == f->capacity) {
         f->capacity = f->capacity ? f->capacity * 2 : 4096;
         f->prims = realloc(f->prims, (size_t)f->capacity * sizeof(FrameCapPrim));
@@ -768,17 +804,27 @@ FrameCapPrim *FrameCapAdd(void)
     return p;
 }
 
+FrameCapPrim *FrameCapAdd(void)
+{
+    if (current >= 0 && FrameCapRecording()) return AppendPrim(&frames[current]);
+    return collecting ? AppendPrim(collecting) : NULL;
+}
+
 /* libgpu fills address in; the tag follows from it. */
 void FrameCapTagRecord(FrameCapPrim *p)
 {
     const Tag *tag = TagOf((const void *)(uintptr_t)p->address);
     SDL_strlcpy(p->tag, tag ? tag->text : "", sizeof(p->tag));
+    if (collecting && current >= 0 && FrameCapRecording()) {
+        FrameCapPrim *copy = AppendPrim(collecting);
+        *copy = *p;
+    }
 }
 
 void FrameCapTag(const void *start, const void *end, const char *what, const char *name, int index)
 {
     Tag *t;
-    int record = FrameCapRecording();
+    int record = FrameCapRecording() || portFlight.pixels;
     const FlightHit *hit = &portFlight.selected.hit;
     if (tagsStale) {
         tagCount = 0;
@@ -797,6 +843,7 @@ void FrameCapTag(const void *start, const void *end, const char *what, const cha
     t->end = end;
     t->model = name;
     t->face = index;
+    t->sprite = !strcmp(what, "sprite");
     tagsSorted = 0;
     if (!record) {
         t->text[0] = 0;
@@ -868,11 +915,17 @@ int FrameCapBetween(float along, int offsetX, int offsetY, int areaX, int areaY,
     FrameCapFrame *f;
     uint64_t now = SDL_GetTicksNS();
 
-    if (!FrameCapRecording() || Rate() <= 30 || inBetween ||
-        now - lastPictureTicks < 1000000000ull / (uint64_t)Rate() * 9 / 10) {
-        return 0;
-    }
+    if (inBetween) return 0;
+    int record = FrameCapRecording() && Rate() > 30 &&
+                 now - lastPictureTicks >= 1000000000ull / (uint64_t)Rate() * 9 / 10;
+    if (!record && !portFlight.pixels) return 0;
+    if (portFlight.pixels) BeginInspection(areaX, areaY, areaW, areaH);
     betweenSaved = current;
+    if (!record) {
+        current = -1; /* keep the recorder's own cadence */
+        inBetween = 1;
+        return 1;
+    }
     f = NewFrame();
     f->gameFrame = PortGameFrames();
     f->between = SDL_clamp(along, 0.001f, 0.999f);
@@ -896,6 +949,7 @@ void FrameCapBetweenShown(int x, int y, int w, int h)
     if (!inBetween) {
         return;
     }
+    collecting = NULL;
     if (current >= 0 && frames[current].between > 0.0f) {
         TakePicture(&frames[current], x, y, w, h);
     }
@@ -909,6 +963,7 @@ void FrameCapShown(int x, int y, int w, int h)
     int i;
 
     newFrame = 1;
+    collecting = NULL;
     if (!FrameCapRecording() || w <= 0 || h <= 0) {
         return;
     }
@@ -969,6 +1024,7 @@ static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3]
         c[2] += k[i] * t[i]->b;
         c[3] += k[i] * t[i]->a;
     }
+    h->depth = t[0]->noDepth || t[0]->w <= 0 ? 0 : 1.0f / sum;
     h->alpha = c[3];
     h->texel = -1;
     if (!p->draw.textured || p->draw.depth == 3 || !vram) {
@@ -1022,7 +1078,7 @@ void FrameCapInspect(const FrameCapPrim *p, int left, int top)
     int i;
 
     if (!tag || (p->flags & FRAMECAP_DROPPED)) return;
-    if (selected->depth && selected->model == tag->model && (tag->model || selected->face == tag->face)) {
+    if (selected->depth && selected->model == tag->model && ((tag->model && !selected->sprite) || selected->face == tag->face)) {
         for (i = 0; i < p->count; i++) {
             float x = p->v[i].x - left, y = p->v[i].y - top;
             if (!f->outlined) {
@@ -1047,28 +1103,23 @@ void FrameCapInspect(const FrameCapPrim *p, int left, int top)
         /* Interpolate reciprocal depth, with the sky behind the whole scene. */
         if (!v[0]->noDepth && (v[0]->w <= 0 || v[1]->w <= 0 || v[2]->w <= 0)) continue;
         depth = v[0]->noDepth ? 1e30f : 1.0f / (l[0] / v[0]->w + l[1] / v[1]->w + l[2] / v[2]->w);
-        if (!(depth > 0) || (!portSettings.consoleDepth && f->nearest.depth && depth > f->nearest.depth)) continue;
+        if (!(depth > 0) || (f->nearest.depth && depth > f->nearest.depth)) continue;
         Shade(p, v, l, psxVram[0], psxVramHigh[0], &hit);
         if (hit.transparent || !hit.alpha) continue;
         f->nearest.model = tag->model;
         f->nearest.face = tag->face;
+        f->nearest.sprite = tag->sprite;
         f->nearest.depth = depth;
         f->nearest.sky = v[0]->noDepth;
         f->nearest.palette = p->draw.textured ? p->draw.clutX | (p->draw.clutY << 16) : -1;
     }
 }
 
-int FrameCapHits(int frame, int x, int y, FrameCapHit *hits, int max)
+static int PixelHits(const FrameCapFrame *f, const uint16_t *vram, const uint16_t *high,
+                     float px, float py, FrameCapHit *hits, int max)
 {
-    const FrameCapFrame *f = FrameCapFrameAt(frame);
-    const uint16_t *vram;
     int i, n = 0;
-    float px = x + 0.5f, py = y + 0.5f;
 
-    if (!f) {
-        return 0;
-    }
-    vram = FrameCapVram(f->vram);
     for (i = 0; i < f->count && n < max; i++) {
         const FrameCapPrim *p = &f->prims[i];
         int triangles = p->kind == FRAMECAP_LINE ? 0 : p->kind == FRAMECAP_POLYGON && p->count == 3 ? 1 : 2, k;
@@ -1097,12 +1148,26 @@ int FrameCapHits(int frame, int x, int y, FrameCapHit *hits, int max)
                 h->prim = i;
                 h->triangle = k;
                 h->skipped = (p->flags & FRAMECAP_DROPPED) || (p->flags & (k ? FRAMECAP_SKIP1 : FRAMECAP_SKIP0));
-                Shade(p, t, l, vram, NULL, h);
-                if (p->draw.semi == 4 && ((x + y) & 1)) h->transparent = 1;
+                Shade(p, t, l, vram, high, h);
+                if (p->draw.semi == 4 && (((int)floorf(px) + (int)floorf(py)) & 1)) h->transparent = 1;
             }
         }
     }
     return n;
+}
+
+int FrameCapHits(int frame, int x, int y, FrameCapHit *hits, int max)
+{
+    const FrameCapFrame *f = FrameCapFrameAt(frame);
+    return f ? PixelHits(f, FrameCapVram(f->vram), NULL, x + .5f, y + .5f, hits, max) : 0;
+}
+
+int FrameCapInspectPixel(int x, int y, FrameCapHit *hits, int max)
+{
+    if (!inspection) return 0;
+    float px = inspection->areaX + inspection->pictureX + (x + .5f) / inspection->pictureScale;
+    float py = inspection->areaY + (y + .5f) / inspection->pictureScale;
+    return PixelHits(inspection, psxVram[0], psxVramHigh[0], px, py, hits, max);
 }
 
 /* ---- saving ---- */

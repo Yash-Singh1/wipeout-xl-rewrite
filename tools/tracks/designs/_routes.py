@@ -59,22 +59,21 @@ def karman():
     return r
 
 
-def _service_loop(r):
+def _service_loop(r, width=3600, drift=480):
     """Let the ship line up for the pits before the divider, then
     give it a full-width exit lane that tapers back into the straight."""
     a, b = r.pits
-    pit = r.lanes[0]
+    pit = next(lane for lane in r.lanes if lane['red'])
     path = pit['sections']
     road = r.sections
-    width = 3600
 
     # Leave room for the outward drift from the preceding right-hander.
     # Set the nose a little farther left, fading back to the racing
-    # width before the welder's station.
+    # width before the repair strip.
     for k in range(-1, 5):
         i = a+2+k
         line = road[i].back
-        extra = 480 * (.5 if k < 0 else .5+.5*np.cos(np.pi*k/5))
+        extra = drift * (.5 if k < 0 else .5+.5*np.cos(np.pi*k/5))
         left = line.left - line.out*extra
         road[i-1].front = road[i].back = Line(left, (left+line.right)/2, line.right, line.up)
 
@@ -164,6 +163,92 @@ def _catch_arms(r):
             sec.front = edge
 
 
+def _viaduct(r):
+    """Fork on a straight. The two open road edges are also the exact
+    diagonal across the first (or last) section of the left-hand route."""
+    lane = r.lanes[0]
+    a, b = r.index(lane['start']), r.index(lane['end'])
+    road, branch = r.sections, lane['sections']
+    up = np.array([0., 1., 0.])
+    right = unit(np.cross(up, road[b].back.mid-road[a+2].back.mid))
+    centres = np.array([sec.back.mid for sec in road[a+2:b+1]])
+    # Level the shared rows, then spread the change in grade over the
+    # full span. This keeps the diagonal planar without a kick at its lip.
+    heights = [road[i].back.mid[1] for i in (a, b+2)]
+    depth = centres[len(centres)//2, 1] - np.mean(heights)
+
+    def join(path, i, line):
+        path[i-1].front = path[i].back = line
+
+    # Open by half a lane over the approach. Bias the point slightly
+    # left so a ship on the centreline can continue under the arches.
+    exit_drift = 730 if lane['lift'] < 0 else 0
+    for (i, step), height in zip([(a, 1), (b+2, -1)], heights):
+        for k in range(-5, 3):
+            j = i+step*k
+            line = road[j].back
+            weight = .5+.5*np.cos(np.pi*min(k, 0)/6)
+            width = 3200 + (exit_drift if step < 0 else 0)
+            left = line.mid - right*(width - (width-500)*max(k, 0)/2)
+            outer = line.mid + right*2560
+            left = line.left*(1-weight)+left*weight
+            outer = line.right*(1-weight)+outer*weight
+            if k >= 0:
+                left[1] = outer[1] = height
+            join(road, j, Line(left, (left+outer)/2, outer, unit(line.up*(1-weight)+up*weight)))
+        edge = Line(*(road[i+step*k].back.left for k in range(3)), up)
+        if step == 1:
+            branch[0].back = edge
+        else:
+            branch[-1].front = edge
+
+    # Give the short pressure line the entire half-span to turn back.
+    # The aqueduct needs to clear its stone piers a little earlier.
+    bend, lead = (.38, 1340) if lane['lift'] > 0 else (.5, 3750)
+    # The fork's two tips share a low, vertical seam. The walls grow
+    # to full height only after the decks have cleared one another.
+    for path, side in [(road[a+2:b], 1), (branch, -1)]:
+        for k in range(1, len(path)):
+            t = k/len(path)
+            u = min(t, 1-t)
+            pos = t*(len(centres)-1)
+            i = int(pos)
+            mid = centres[i]+(centres[i+1]-centres[i])*(pos-i)
+            spread = .5-.5*np.cos(np.pi*min(u/bend, 1))
+            flare = .5-.5*np.cos(np.pi*min(u/.24, 1))
+            bow = np.sin(np.pi*t)
+            mid[1] = heights[0]*(1-t) + heights[1]*t + depth*bow**2
+            out, normal = right, up
+            if side > 0:
+                mid = mid + right*1030*(1-flare)
+                half = 1530+240*flare
+            else:
+                mid = mid - right*(1850+lead*bow+(lane['offset']-1850-lead)*spread)
+                mid += up*lane['lift']*bow**2
+                half = 1350+440*flare
+                if lane['lift'] < 0:
+                    # Keep the inside edge against the pipes, with a
+                    # little extra room for drift on the way back up.
+                    shoulder = .5*exit_drift*np.sin(np.pi/2*np.clip((t-.6)/.25, 0, 1))**2
+                    mid = mid - right*shoulder
+                    half += shoulder
+                    # Bank into the fast right-hander under the ducts,
+                    # unwinding before the shared row.
+                    lean = np.radians(35)*np.cos(np.pi/2*min(1, abs(t-.57)/.36))**2
+                    out = right*np.cos(lean) - up*np.sin(lean)
+                    normal = up*np.cos(lean) + right*np.sin(lean)
+            join(path, k, Line(mid-half*out, mid, mid+half*out, normal))
+        _taper_rail(path, -side)
+    return r
+
+
+def _taper_rail(path, side):
+    for line in (path[0].back, path[-1].front):
+        line.wall_scale[side] = (0, .09)
+    for line in (path[1].back, path[-1].back):
+        line.wall_scale[side] = (.45, .55)
+
+
 def theed():
     # A high aqueduct splits just before the first cascade. The river then
     # gathers speed through three terraces and empties into the basin.
@@ -178,9 +263,9 @@ def theed():
         bank=.95, max_bank=16)
     # Split before the weir. The low line ducks through the stonework,
     # the outside line climbs above the water and banks back to the merge.
-    r.height(5.48, 6150)
-    r.fork(5.12, 5.87, 10400, lift=8500, arch=True)
-    r.pit_lane(22.13, 22.41)
+    r.height(5.48, 6850)
+    r.fork(5.12, 5.87, 10100, lift=8500, arch=True)
+    r.pit_lane(22.21, 22.51, offset=4920)
     r.width(5, 3600)
     # The spillway falls away to the right, then reverses under the
     # arches. Leave room to brake before the blind left at the bottom.
@@ -192,7 +277,14 @@ def theed():
     r.width(10.5, 3450)
     r.width(11, 4050)
     r.width(16, 3400)
-    return r.build()
+    _viaduct(r.build())
+    # Let the player finish the last turn before peeling off left.
+    # The repair strip still takes a separate line around the divider.
+    _service_loop(r, width=2690, drift=0)
+    a, b = r.pits
+    _taper_rail(r.sections[a+2:b], -1)
+    _taper_rail(r.lanes[-1]['sections'], 1)
+    return r
 
 
 def kobe():
@@ -298,10 +390,10 @@ def bespin():
     r.width(17.9, 3620)
     # A pressure trough on the low line, then a climb to rejoin.
     r.height(29.49, 4920)
-    r.fork(29.12, 29.84, 7600, lift=-3200, arch=True)
+    r.fork(29.12, 29.84, 6900, lift=-3200, arch=True)
     r.width(6, 3680)
     r.width('well0', 3550)
     r.width('well8', 4100)
     r.width(24, 3620)
     r.width(32, 3900)
-    return r.build()
+    return _viaduct(r.build())

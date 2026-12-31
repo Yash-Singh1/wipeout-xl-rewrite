@@ -25,6 +25,7 @@ int   PortOriginalDrawDroid(TrackSection *section, int texture, int mirrored, in
 void  PortOriginalPlaceSky(Object *sky);   /* ... a Wipeout 64 track's sky, as it is loaded */
 void  PortOriginalSceneInit(Object **prm, short prmCount, Object *sky);
 void  PortOriginalCount(int updateCount);
+void  PortOriginalFlightEffects(Object *sky);
 void  PortOriginalSceneUpdate(int paused);
 
 #endif

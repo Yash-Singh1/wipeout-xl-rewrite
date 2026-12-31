@@ -4446,6 +4446,11 @@ afterClassName:
     }
     Print(trackDescription, 120, 189, 8);
 afterTrackDescription:
+    if (gameType == GAME_SINGLE_PLAYER && !PortTracing()) {
+        portFlight.menu = 1;
+        Print((u_char *)(portFlight.request ? "F6  FREE CAMERA ON" : "F6  FREE CAMERA"),
+              111, gameData->trackCheatActive ? 214 : 203, 8);
+    }
     if (selection->trackSelection < trackCount - 1 && classBlink % 30 < 21) {
         DoButton(280, 165, 5, numTex);
     }

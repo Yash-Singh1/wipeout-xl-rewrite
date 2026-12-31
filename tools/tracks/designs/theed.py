@@ -2,8 +2,80 @@
 from the gardens to the river floor, then follows the viaduct home."""
 import numpy as np
 from kit import place, strut
-from kit.paint import mix, noise, rgb
+from kit.paint import canvas, grain, mask, mix, noise, rgb
 from ._race import Stage
+
+
+def inscription():
+    """Gold inlay on verdigris. Thorn, ehwaz, ehwaz, dagaz (TH-E-E-D)."""
+    def letters(pen):
+        pen.line([(35, 5), (35, 27)], 3)
+        pen.line([(35, 8), (45, 16), (35, 24)], 2.5)
+        for x in (50, 66):
+            pen.line([(x, 26), (x, 7), (x+5, 15), (x+10, 7), (x+10, 26)], 2.5)
+        pen.line([(82, 6), (82, 26), (94, 6), (94, 26), (82, 6)], 2.5)
+
+    def border(pen):
+        for y in (1, 30):
+            pen.rect(0, y, 128, y+1)
+        for x, step in [(0, 1), (128, -1)]:
+            pen.ring(x+step*18, 16, 6, 1.5)
+            pen.disc(x+step*18, 16, 2.5)
+            for y in (5, 27):
+                pen.line([(x,y), (x+step*17,y), (x+step*28,16)], 1.5)
+            pen.line([(x,16), (x+step*12,16)], 2)
+
+    base = mix(canvas(128, 32, '12443e'), 'dcac61', mask(128, 32, border))
+    gold = mask(128, 32, letters)
+    return grain(mix(mix(base, '925329', np.roll(gold, 1, axis=0)), 'ffecaf', gold), .075)
+
+
+def water_surfaces(t):
+    # Two crossing families of ripples. Break the sky reflection into
+    # small facets, with just a few bright crests on each frame.
+    y, x = np.mgrid[:96, :96] * (2*np.pi/96)
+    bend = noise(96, 96, 21, 83, 4, (1.2, .72))
+    ripple = noise(96, 96, 8, 12, 3, (1.4, .72))
+    river = []
+    for phase in np.arange(16)*2*np.pi/16:
+        a = np.sin(2*x + 9*y + 7*bend + 2*ripple + phase)
+        b = np.sin(5*x - 6*y + 5*ripple + 4*bend - phase)
+        slope = .27*a + .23*b + .9*(ripple-.5)
+        shade = mix(rgb('225466'), '65a7a6', np.clip(.4+.7*slope+.45*(bend-.5), 0, 1))
+        river.append(mix(shade, 'd4ede0', np.clip((slope-.47)*2.8, 0, .82)))
+    water = t.flipbook('river', river, 3)
+
+    # Falling streaks travel at two speeds. The head breaks into
+    # individual streams before spreading out into froth at the foot.
+    depth = np.linspace(0, 1, 128)[:, None]
+    body = noise(64, 128, 13, 82, 3, (.45, 3.4))
+    fine = noise(64, 128, 9, 37, 3, (.24, 2.6))
+    curl = noise(64, 128, 5, 71, 3, (.7, .8))
+    streams = []
+    for frame in range(16):
+        layers = np.roll(body, frame*8, 0)*.6 + np.roll(fine, frame*16, 0)*.4
+        white = np.clip(1.45*layers-.35 + .29*depth + .46*np.exp(-depth*23), 0, 1)
+        face = mix(rgb('27616b'), 'bde8df', white)
+        flecks = np.roll(curl, frame*8, 0) + layers*.43 + depth**6*.51
+        streams.append(mix(face, 'fffef1', np.clip((flecks-.91)*3.1, 0, 1)))
+    falls = t.flipbook('cascade', streams, 2)
+
+    # Spray rises away from the impact. Small puffs grow and dissolve
+    # independently so the edge never moves as a single rigid card.
+    y, x = np.mgrid[:32, :64]
+    rng = np.random.default_rng(602)
+    drops = rng.random((45, 4))
+    spray = []
+    for frame in range(12):
+        mist = np.zeros_like(x, float)
+        for u, v, size, start in drops:
+            age = (frame/12 + start) % 1
+            r = 1 + (2+size*6)*age
+            d = ((x-7-49*u)/r)**2 + ((y-30+(9+19*v)*age)/r)**2
+            mist += np.exp(-d)*np.sin(np.pi*age)**2
+        edge = np.sin(x*np.pi/63)**.55 * np.clip((31-y)/4, 0, 1)
+        spray.append(rgb('b2dad8') * (edge*np.clip(mist*.72, 0, 1))[..., None])
+    return water, falls, t.flipbook('spray', spray, 2, kind='glow')
 
 
 def make():
@@ -11,12 +83,7 @@ def make():
     t = s.t
     arcade, copper, cliff, trees = [s.tex(i) for i in range(4, 8)]
     limestone = s.tex(10)
-    water = t.texture('water', mix(rgb('1c4946'), '589194', noise(64, 64, 9, 12, stretch=(4, .6))))
-    streams = noise(64, 128, 8, 72, 4, (.42, 4))
-    falls = t.texture('falls', mix(rgb('477679'), 'effffc', streams**.7))
-    droplets = noise(32, 32, 5, 19, 3, stretch=(.65, 1.8))
-    broken = np.maximum(0, droplets-.36)*np.sin(np.linspace(0, np.pi, 32))[:, None]
-    foam = t.texture('foam', broken[..., None]*rgb('d7fffa')*1.7, kind='glow')
+    water, falls, foam = water_surfaces(t)
     place.ground(t, 'river', lambda x, z: -10100, water, cell=10600, around=25000, light=False)
     s.deck(limestone, 1250, colour=(1.4, 1.31, .97))
 
@@ -53,7 +120,12 @@ def make():
                        (11.1, 12.65, -1), (14.48, 15.2, -1), (16.7, 18.9, 1), (19, 21, -1)]:
         def bank(d, j):
             h = 9400+3200*np.cos(j*.64)+950*np.sin(j*3)
+            # A broken, stepped headland seen head-on from the weir.
+            if a == 6.15:
+                h *= [.05, .32, .75, .6, .97, .84][min(j, 5)]
             x = 7300+2080*np.cos(j*.9)+1350*np.sin(j*.39)
+            if a == 6.15:
+                x += max(0, 4-j)*640
             return [(x-1500, -19000), (x, h*.16), (x+600, h), (x+3400, h+1350),
                     (x+6240, h+260), (x+6940, -19000)]
         # Seen end-on from the aqueduct, each ridge needs a solid
@@ -77,24 +149,40 @@ def make():
             if np.cos(at*3.5+side)+.6*np.sin(j*1.6) > .12:
                 h = 8250+1840*np.cos(at*4)
                 w = 2150+980*np.cos(at*8)
-                m.face([(0, h, -w), (0, h, w), (-side*890, -18200, w),
-                        (-side*890, -18200, -w)], falls, colour=[1.3, 1.3, .55, .55], both=True, lit=False, split=5000)
-                m.box(-570, 570, h-130, h+160, -w, w, water)
+                m.name = 'Cascade%d' % (len(t.models)-1)
+                bottom = -10100 - m.place[1]
                 m.box(min(side*240, side*2680), max(side*240, side*2680),
-                      -18400, h-110, -w-130, w+130, cliff, tile=6500, top=trees)
-                # Break the sheet against a ledge at road level. Short
-                # glints travel down the face, ending in a fan of foam.
-                m.box(-980, 980, -3210, -990, -w-220, w+220, cliff, taper=.9, top=water)
-                spray = s.model(at, side*(4650+470*np.sin(j)-970), -970, moving=True)
+                      bottom-350, h-110, -w-130, w+130, cliff, tile=6500, top=trees)
+                m.box(-980, 980, -3210, -990, -w-220, w+220, cliff, taper=.9)
+
+                # A rounded lip, a narrowing free fall, then a short run of
+                # white water across the shelf. Keep V continuous over each bend.
+                def drop(profile, flip):
+                    for (x,y,r,v,c), (xx,yy,rr,vv,cc) in zip(profile, profile[1:]):
+                        m.face([(-side*x,y,-w*r), (-side*x,y,w*r),
+                                (-side*xx,yy,w*rr), (-side*xx,yy,-w*rr)], falls,
+                               uv=[(flip,v),(1-flip,v),(1-flip,vv),(flip,vv)], colour=[c,c,cc,cc],
+                               both=True, lit=False, split=4200)
+
+                drop([(-1450,h,1,0,.73), (-240,h,1,.08,1), (10,h-120,.98,.12,1.1),
+                      (170,h-560,.94,.19,1), (440,-700,.89,.87,.93),
+                      (620,-880,.97,.93,1), (930,-900,1,1,1)], j%2)
+                drop([(930,-900,1,0,1), (1060,-1080,.97,.07,1),
+                      (1190,-1460,.91,.19,.86), (1380,bottom-100,.84,1,.63)], 1-j%2)
+                spray = s.model(at, side*(4650+470*np.sin(j)-630), -910)
                 spray.name = 'Spray%d' % len(t.models)
-                for dz in np.linspace(-w, w, 6):
-                    height = s.rng.integers(340, 1070)
-                    spray.face([(-side*1550, height, dz-390), (-side*1180, height, dz+670),
-                                (0, 0, dz+570), (0, 0, dz-510)], foam, lit=False, glow=True, both=True)
-                    m.face([(-side*230, h, dz), (-side*230, h, dz+170),
-                            (-side*810, -1060, dz+330)], colour=(.78,.92,.92), both=True, lit=False)
-                t.motion.keys(spray, [(0, spray.place), (11, spray.to((-side*250, 220, 110))),
-                                      (26, spray.place)], phase=j*11)
+                for k, dz in enumerate(np.linspace(-.92*w, .92*w, 6)):
+                    height = s.rng.integers(720, 1630)
+                    span = .36*w
+                    reach = 430 + height*.34
+                    spray.face([(-side*reach, height, dz-span), (-side*reach, height, dz+span),
+                                (0, 0, dz+span), (0, 0, dz-span)], foam,
+                               uv=[(k%2,0),(1-k%2,0),(1-k%2,1),(k%2,1)],
+                               colour=.35, lit=False, glow=True, both=True)
+                # Low foam follows the waterline even where the road climbs.
+                m.face([(-side*2890,bottom+120,-w*1.4), (-side*2890,bottom+120,w*1.4),
+                        (-side*1230,bottom+50,w), (-side*1230,bottom+50,-w)],
+                       foam, colour=.65, lit=False, glow=True, both=True)
             elif j % 4 != 3:
                 p = m.place
                 for k,dz in enumerate(s.rng.uniform(-2370, 2370, 3)):
@@ -131,7 +219,7 @@ def make():
         for x in (-3340,3340):
             m.box(x-540, x+540, 3820, 6710, -720, 720, limestone, sides='lrfb', colour=1.52)
         if at == 0:
-            banner = s.sign('THEED', '1f534c', 'ffe7ae')
+            banner = t.texture('inlay', inscription())
             m.box(-3980, 3980, 6710, 7880, -960, 960, arcade, sides='lrftu')
             m.face([(-3980,7880,-960), (3980,7880,-960), (3980,6710,-960), (-3980,6710,-960)],
                    banner, lit=False)

@@ -5,7 +5,6 @@
 `xl` drives XL's own tracks (the classes a new player has), to compare. For each race it prints the laps' times, the
 place, the knocks (speed lost at once), the shield left, the rescues, and the least the clock had left."""
 import argparse
-import math
 import os
 from pathlib import Path
 import sys
@@ -78,13 +77,8 @@ def summary(rows):
 def gates(track, ratio=1.5):
     """The seconds to give each gate (Track.seconds): what XL's autopilot takes from it to the next, half as long again, as
     XL's own tracks do (tools/checkpoint_times.py)."""
-    with tempfile.TemporaryDirectory() as work:
-        passes, _, _ = shoot.run(track, work, 12000, every=0, size='320x240', more={'WIPEOUT_RENDER_SCALE': '1'})
-    slowest = {}
-    late = [(gate, frame) for gate, frame, lap in passes if lap >= 2]
-    for (gate, frame), (_, after) in zip(late, late[1:]):
-        slowest[gate] = max(slowest.get(gate, 0), (after - frame) / 30)
-    return {g: (round(t, 1), math.ceil(t * ratio)) for g, t in sorted(slowest.items())}
+    passes, _, _ = shoot.run(track, None, 12000, every=0, size='320x240', scale=1)
+    return shoot.gate_times(passes, ratio)
 
 
 def main():

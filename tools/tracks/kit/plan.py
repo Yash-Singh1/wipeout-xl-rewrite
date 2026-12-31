@@ -75,7 +75,6 @@ def draw(track, path, size=1100):
 
 def sheet(track, path, width=1320):
     """All of a track's pictures as they are in the game, with their names: the road's tiles first."""
-    from .paint import Texture
     items = [(t.name, Image.fromarray((t.picture * 255).astype(np.uint8))) for t in track.tiles]
     items += [(t.name, t.show()) for t in list(track.textures) + list(track.sky_textures)]
     x = y = row = 0

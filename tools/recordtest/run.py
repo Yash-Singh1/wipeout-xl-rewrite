@@ -127,10 +127,6 @@ class Layouts:
         return result
 
 
-def align8(n):
-    return (n + 7) & ~7
-
-
 def be16(data, pos):
     return struct.unpack_from(">h", data, pos)[0]
 

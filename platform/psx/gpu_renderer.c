@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include "gpu.h"
+#include "framecap.h"
 #include "../flight.h"
 #include "../hdtex.h"
 #include "../link.h"
@@ -1742,6 +1743,17 @@ static void SideBar(int left, int w, int height, int x, int y, int h)
     RgDisable(RG_SCISSOR_TEST);
 }
 
+/* Sample the image before the viewport controls. Rows in the render
+   target already run top to bottom in the console's coordinate system. */
+static int viewerWide, viewerX, viewerY;
+
+void GpuViewerSample(int x, int y, int size, uint8_t *rgba)
+{
+    RgBindFramebuffer(RG_READ_FRAMEBUFFER, viewerWide ? wideFramebuffer : framebuffer);
+    RgReadPixels(viewerX+x, viewerY+y, size, size, RG_RGBA, RG_UNSIGNED_BYTE, rgba);
+    RgBindFramebuffer(RG_READ_FRAMEBUFFER, windowFramebuffer);
+}
+
 static void Present(int x, int y, int w, int h, int interpolated)
 {
     int width, height, outW, outH, outX, outY;
@@ -1785,6 +1797,10 @@ static void Present(int x, int y, int w, int h, int interpolated)
         right = wide ? WideWidth() * scale - left : (x + w) * scale;
         if (portFlight.active && width && height) {
             /* Use the actual crop, letterboxing and PAL line count for picking. */
+            if (portFlight.pixels) FrameCapViewerPresent(x,y,w,h);
+            viewerWide = wide;
+            viewerX = wide ? 0 : x*scale;
+            viewerY = y*scale;
             portFlight.pictureX = (float)outX / width;
             portFlight.pictureY = (float)(height - outY - outH) / height;
             portFlight.width = (float)outW / width;

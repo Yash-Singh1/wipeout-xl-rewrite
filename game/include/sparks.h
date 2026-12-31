@@ -46,6 +46,8 @@ typedef struct Bird {
 } Bird;
 
 #define BIRD_COUNT 32
+void RegisterFlightBirds(void);
+void DrawFlightBirds(int advance);
 
 /* An electric bolt (table of 32): a start and an end point, then three line segments,
    each double buffered. */

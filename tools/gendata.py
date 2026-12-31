@@ -1042,12 +1042,10 @@ def fmt_int(v, ty):
 class Emitter:
     """Turn bytes of the executable into a C initialiser of a given type."""
 
-    def __init__(self, env, syms, order, funcdecls):
+    def __init__(self, env, syms, funcdecls):
         self.env = env
         self.pe = env.pe
         self.syms = syms
-        self.order = order
-        self.addrs = [s.addr for s in order]
         self.funcs = {a: n for a, n, k in env.rows if k in ('func', 'lib')}
         self.funcdecls = funcdecls          # name -> parsed Func type key
         self.literals = []                  # (symbol, address, text)
@@ -1063,10 +1061,6 @@ class Emitter:
         self.partial = {}                   # symbol -> [(start address, end address)] not representable
 
     # -- pointer targets
-
-    def sym_at(self, t):
-        i = bisect.bisect_right(self.addrs, t) - 1
-        return self.order[i] if i >= 0 else None
 
     def path(self, ty, off):
         """('.f[2]', type) reaching exactly `off` inside ty, or None."""
@@ -1200,9 +1194,6 @@ class Emitter:
         if self.limit is not None and addr + n > self.limit:
             b = b[:max(self.limit - addr, 0)] + b'\0' * (addr + n - max(self.limit, addr))
         return b
-
-    def has_reloc(self, addr, n):
-        return any(a in self.env.relocs for a in range(addr - 3, addr + n))
 
     def value(self, ty, addr, ind):
         k = ty.kind
@@ -1698,7 +1689,7 @@ def generate(env, scan, quiet=False):
                     funcdecls[n['name']] = type_key(t)
                 except Exception:      # noqa
                     pass
-    em = Emitter(env, syms, order, funcdecls)
+    em = Emitter(env, syms, funcdecls)
     modules = collections.OrderedDict()
     results = {}
     g_synth = {}
@@ -1748,17 +1739,6 @@ def generate(env, scan, quiet=False):
                        if n['kind'] == 'TypedefDecl' and '/include/' in (n['_where'][0] or '')}
     return dict(syms=syms, order=order, em=em, modules=modules, results=results, runs=runs, tys=tys,
                 skipped=skipped, header_typedefs=header_typedefs, synthetic=g_synth, funcdecls=funcdecls, scan=scan)
-
-
-def source_includes(module):
-    """The #include lines of game/src/<module>.c."""
-    out = []
-    for line in open(os.path.join(ROOT, 'game', 'src', module + '.c'), encoding='latin-1'):
-        if re.match(r'\s*#\s*include\b', line):
-            out.append(line.strip())
-        elif line.strip() and not line.lstrip().startswith(('/*', '*', '//')) and out:
-            break
-    return out
 
 
 def private_text(nodes, header_typedefs=()):

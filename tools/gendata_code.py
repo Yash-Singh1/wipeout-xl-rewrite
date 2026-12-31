@@ -10,8 +10,6 @@ import glob
 import os
 import re
 
-import mipsscan
-
 GAME_CODE_END = 0x8007B94C       # the PsyQ libraries follow the game's code (README of the decompilation)
 LIB_DATA = (0x80090D30, 0x80093DE4)   # .data of the libraries, between the game's .data and its small data
 

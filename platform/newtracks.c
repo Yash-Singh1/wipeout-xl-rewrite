@@ -128,11 +128,21 @@ static int Valid(const NewTrack *t)
         b = Le32(p + at + 24);
         c = Le32(p + at + 28);
         keys = Le32(p + at + 36);
-        if (kind < 1 || kind > 5 || keys > (size - at - 72) / 32 ||
+        size_t stride = 32;
+        if (kind == 6) {
+            /* Flipbooks reuse a single texture rectangle in high VRAM. */
+            unsigned w = c & 65535, h = c >> 16;
+            if (!w || w > 64 || w % 2 || !h || h > 256 || keys < 2 || keys > 256 || b > 65535) return 0;
+            stride = 2 * w * h;
+            if (keys > (size - at - 72) / stride) return 0;
+            unsigned dest = Le32(p + at + 40 + keys * stride);
+            if ((dest & 65535) + w > 1024 || (dest >> 16) < 512 || (dest >> 16) + h > 1024) return 0;
+        }
+        if (kind < 1 || kind > 6 || keys > (size - at - 72) / stride ||
             (kind == 2 && keys < 2) || (kind == 3 && (!a || !b || a > INT32_MAX - b || b > INT32_MAX)) ||
             (kind >= 4 && (!b || b > INT32_MAX)) || (kind == 5 && !keys) ||
             (kind == 4 && ((c & 255) > (c >> 8) || (c >> 8) >= 16))) return 0;
-        at += 72 + keys * 32;
+        at += 72 + keys * stride;
     }
     return at == size && MenuModel(t) &&
            Pictures(t->parts[TRACK_LIBRARY], t->sizes[TRACK_LIBRARY]) &&

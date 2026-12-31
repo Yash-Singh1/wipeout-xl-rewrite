@@ -23,7 +23,7 @@ COURSES = [
 BOOSTS = [
     ('r1.35 l2.4 b4.43 l5.25 r6.33 l8.4 r9.39 r12.25 l14.12 r16.4 r17.28 b17.71 l19.46 r21.32 r22.32 l23.4 r24.5 l25.33 b26.54',
      [0.72, 3.45, 5.5, 7.49, 9.6, 11.6, 13.74, 15.34, 20.47, 22.52, 25.4, 26.69]),
-    ('l1.45 r3.29 l4.37 r5.5 r6.45 l8.45 r10.3 l11.3 r13.54 l15.23 r16.38 r18.28 l20.4 r21.4',
+    ('l1.45 r3.29 l4.37 r5.66 r6.45 l8.45 r10.3 l11.3 r13.54 l15.23 r16.38 r18.28 l20.4 r21.4',
      [.65, 2.7, 4.7, 7.6, 9.3, 12.5, 14.5, 15.8, 17.5, 19.5]),
     ('r1.4 l2.4 r4.28 l5.32 r7.38 l8.5 r9.42 l11.44 r13.32 l15.4 r16.19 l16.6 r17.35 r19.38 l20.45 r22.3',
      [.73, 3.45, 6.38, 9.57, 12.53, 15.38, 18.41]),
@@ -148,9 +148,35 @@ def road_art(t):
         r.weapon(at, 'lr'[i % 2])
     for lane in r.lanes:
         if not lane['red']:
-            for sec in lane['sections'][5:-4:7]:
+            path = lane['sections']
+            # Reward clearing the pipe bend with an exit boost.
+            pads = [path[5]] if n == 4 else path[5:-4:7]
+            for sec in pads:
                 sec.tiles[0] = 'speed'
                 sec.marks[0] = SPEED_UP
+            if n == 4:
+                path[-3].tiles[1] = 'speed'
+                path[-3].marks[1] = SPEED_UP
+    if n in (1, 4):
+        # Keep the kerb on the outside of the road. A stripe across
+        # the shared diagonal looks like the end of the racing line.
+        fork = r.lanes[0]
+        joint = t.tile('joint', roads.surface(base, 317+n, streaks=.08, clouds=.19, speck=.105))
+        # Mirrored arrowheads point into the two lanes before the nose.
+        diverge = np.abs(y-38-np.abs(x-49)*.87)
+        arrow = (x > 14) & (x < 111) & (diverge < 14)
+        stripe = mix(marked, ink, roads.worn(arrow, 26))
+        stripe = mix(stripe, white, roads.worn(arrow & (diverge < 6), 19))
+        split = t.tile('split', stripe)
+        entry = r.index(fork['start'])
+        for sec in r.sections[entry-2:entry]:
+            sec.tiles = [split, split]
+        for at in (fork['start'], fork['end']):
+            i = r.index(at)
+            for sec in r.sections[i:i+2]:
+                sec.tiles[0] = joint
+        for sec in (fork['sections'][0], fork['sections'][-1]):
+            sec.tiles = [joint, joint]
     if n == 4:
         r.repair_strip(.24, .75)
     r.grid()

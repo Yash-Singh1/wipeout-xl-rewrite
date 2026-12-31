@@ -78,7 +78,7 @@ static int ReadBigShort(const unsigned char *p)
 
 /* The size of a primitive of the given type in the file (primitives have no pointers, so this is also
    the native size), or 0 for a type LoadPrmCommon does not know. */
-static int PrimitiveSize(int type)
+int PortPrimitiveSize(int type)
 {
     switch (type) {
     case TypeF3: return sizeof(F3);
@@ -152,7 +152,7 @@ int PortWidenPrm(const char *file, int length, char *destination)
             break;
         end += vertexCount * sizeof(SVECTOR);
         for (i = 0; i < primitiveCount; i++) {
-            int size = length - end >= 2 ? PrimitiveSize(ReadBigShort(in + end)) : 0;
+            int size = length - end >= 2 ? PortPrimitiveSize(ReadBigShort(in + end)) : 0;
             if (size == 0 || size > length - end)
                 break;
             end += size;
@@ -216,7 +216,7 @@ int PortPrmShiftTextures(char *file, int length, int shift)
         end += vertexCount * sizeof(SVECTOR);
         for (i = 0; i < primitiveCount; i++) {
             int type = length - end >= 2 ? ReadBigShort(in + end) : -1;
-            int size = type >= 0 ? PrimitiveSize(type) : 0;
+            int size = type >= 0 ? PortPrimitiveSize(type) : 0;
             int at = TextureOffset(type);
 
             if (size == 0 || size > length - end)

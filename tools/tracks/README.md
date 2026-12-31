@@ -1,6 +1,8 @@
 # Concept circuits
 
 Choose **Racing Class → CONCEPT**, then use left and right to select a course.
+The five bundled courses appear automatically in Arcade and Time Trial.
+They stay separate from the XL class lists and do not set XL lap or race records.
 Each course has a fixed class, a repair lane and three timed sectors.
 
 | Course | Class | Racing line | Seconds per gate |
@@ -16,15 +18,26 @@ The scripts in `designs/` build the geometry and markings. The builder samples t
 a spherical Earth projected onto a cube around the camera. Gameplay still requires
 the player's own game data.
 
+The rotating models in the **Wipeout** row combine the player's 1995 disc
+roads with scenery from [landmarks.py](landmarks.py). Run
+`python3 -B tools/tracks/landmarks.py` after editing those models, then
+rebuild the game. Each scenery file uses the corresponding road's name,
+pivot and scale. Keep its faces flat-shaded and untextured.
+
 ## Explore a course in 3D
 
 ### Free camera and Play in the game
 
-In single player, highlight **Racing Class → Concept** and choose a circuit.
+The track viewer works on every single-player circuit, including retail XL,
+Wipeout, Wipeout 64 and Concept tracks. Choose a circuit on **Racing Class**.
 Press **F6** to switch on the free camera, then finish choosing your ship.
 The course opens before the countdown. **Play** or **Enter** starts the race.
 Press **F6** during a race to explore from above your ship. Play resumes
 the race where you left it, including the countdown and any triggered events.
+From the pause menu, press **F6** to explore. Choose **Pause menu** or press
+**F6** or **Enter** to return with the race still paused and the same option selected.
+You can also press **F6** while the results are on screen. Choose **Results**
+or press **Enter** to return without advancing the results.
 The viewer draws the full circuit without distance fade or downsampling. Ambient scenery
 keeps moving. Music and sound effects pause together and resume when you
 return to the race. Your race graphics settings stay unchanged.
@@ -32,6 +45,23 @@ return to the race. Your race graphics settings stay unchanged.
 * Hold the right mouse button and drag to look, or use the arrow keys.
   Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**
   to boost. Scroll to zoom. Set travel speed with the speed slider.
+* Choose **Run** or press **R** for a looping camera lap from the start line.
+  The camera follows the road without driving your ship or advancing the race.
+  Adjust the speed slider, drag the progress bar or navigator to jump ahead,
+  and choose **Alt. route** on circuits with racing forks. Pit lanes are skipped.
+  Right-drag to look around and press **F** to face forward again.
+  **Space** pauses or resumes the run and scenery together. **R** or **WASD**
+  returns to free flight at the current position.
+* Click the **track name** for the course source, main loop length and
+  elevation range in game units, geometry, tile counts and time gates.
+* **Space** or **Freeze** holds the scene while you move the camera.
+  Press **Space** again to resume. Click a tree or bird in Valparaiso
+  to select that individual sprite. Transparent pixels let you pick through it.
+* **P** turns the cursor into a live magnifier in either workspace. You can
+  still move, zoom, right-drag to look or orbit, and play animations. Click
+  to pin a screen pixel and inspect its changing RGB value and draw order.
+  Select a row to outline the triangle. Right-click to clear the pin.
+  **P** or **Esc** puts the magnifier away. Use **Space** to pause separately.
 * **Left-click** scenery, sky or track to inspect it. The brackets follow the
   selection. **Frame object** moves the camera to the selected model. For
   track faces, **Go to section** returns to the road.
@@ -50,9 +80,24 @@ return to the race. Your race graphics settings stay unchanged.
 Choose **Animation** or press **O**. Select scenery to view the model alone,
 or select the sky to look around inside the skybox. **Browse clips** lists
 the selection, race events (even those hidden until a later lap) and ambient motion.
-The track camera and scene stay parked while the preview runs.
+Click a moving object and choose **Open animation**. For example, at
+Talon’s Reach section 22 the camera droid hovers and turns to face you.
+Its isolated clip shows the vertical travel from the front. Repeated model
+names in **Browse clips** include the nearest section number.
 
-* Drag to orbit, scroll to zoom, use **WASD** and **Q/E** to move and
+The viewer also runs the circuit’s texture changes, lights, fans, rotating
+signs, radar, birds and weather. Gare d’Europa’s train and zeppelin repeat
+their runs so you can watch without advancing a lap. The 1995 and 64
+circuits use their own scenery and texture sequences. Material clips show
+their steps on the timeline. Each Valparaiso bird has its own wing cycle.
+The flight path, weather and live video panels run in the scene. Opening a clip parks the scene and
+leaves the free camera in place.
+
+* **Show in track** returns to the circuit and frames the current model,
+  including a model chosen in **Browse clips**. A dormant race event appears
+  in a preview pose until you clear the selection. **Track** or **Esc**
+  returns to the previous camera position instead.
+* Drag to orbit, **middle-drag** to pan, scroll to zoom, use **WASD** and **Q/E** to move and
   press **F** to reset the view. The sky camera stays inside the skybox.
 * Moving clips open with **Show path** on. Gold dots mark keys. **Follow**
   keeps the model centred for close inspection while it moves.
@@ -66,7 +111,8 @@ The track camera and scene stay parked while the preview runs.
 * **Loop** repeats the preview independently of any race trigger. Playback
   speed ranges from 0.1× to 2×. Select a surface in the track view to
   inspect animated colours or lighting on that material.
-* **Esc** or **O** returns to the track camera. **Enter** resumes the race.
+* **Esc** or **O** returns to the track camera. **Enter** exits the viewer
+  to the race, pause menu or results.
 
 ### Opening view for authors
 
@@ -78,30 +124,6 @@ above the section. Height is measured above the road in units of 100,
 from 100 to 25,500. The kit rounds the heading to 1/256 turn.
 The optional pose uses the spare word at byte 76 of the XLT1 info block.
 Without a pose, the camera opens above the starting grid.
-
-### Offline inspection
-
-Open [viewer.html](viewer.html) locally in a current desktop browser.
-Drop one or more XLT1 `.trk` files onto it or choose **Open**.
-It runs without game data or a server. Drag to look and fly with the
-same movement keys. Edit position and angles in the camera inspector.
-
-**Overview** shows elevation and repair lanes. Drag to orbit, scroll to
-zoom and click to jump to a section. Use the route selector to inspect a
-fork or pit. **Flythrough** follows the chosen route and **Stop** restores
-the previous free camera. **Home** restores the opening view. This preview
-shows static models. Use the game for racing, weather and animated scenery.
-
-To make a single HTML file that opens with the courses already loaded, run
-either command from the repository root. The first includes all five built-in
-courses. A driving review also generates a viewer in its output folder.
-
-```sh
-python3 tools/tracks/viewer.py
-python3 tools/tracks/viewer.py ~/courses/build/tideway.trk --out ~/courses/tideway.html
-```
-
-The default output is `build/track-review/viewer.html`.
 
 ## Make a track
 
@@ -121,8 +143,8 @@ The starter accepts 1–15 lowercase ASCII letters, digits or underscores, begin
 with a letter. Avoid the bundled IDs `karman`, `theed`, `kobe`, `hekla` and `tibanna`.
 
 For a driving review, use this build of the port and your own NTSC game data.
-The executable defaults to `build/mac/wipeoutxl`. Use absolute paths because
-the test runner launches the game from a temporary directory.
+The executable defaults to `build/mac/wipeoutxl`. Relative paths are resolved
+from the directory where you run the command.
 
 ```sh
 export WIPEOUT_XL_DISC="/path/to/Wipeout XL.cue"
@@ -177,10 +199,10 @@ Increase it with `--frames` for longer courses.
   and a representative race view. The disc data stays with the player.
 
 To repeat the checks on the bundled designs, run
-`python3 tools/tracks/build.py theed kobe hekla tibanna --review`.
+`python3 tools/tracks/build.py --review`.
 Reports go in `build/track-review/`. Run `python3 -B tools/tracks/test_tracks.py`
-for builder and report tests. Setting `WIPEOUT_XL_DISC` enables the additional
-in-game folder and selection test.
+for builder and report tests. Setting `WIPEOUT_XL_DISC` also runs in-game
+checks for installed tracks, the free camera, animation and race resumption.
 
 ## Build and test
 
@@ -192,6 +214,8 @@ executable other than `build/mac/wipeoutxl`.
 ```sh
 python3 tools/tracks/build.py --check
 python3 tools/tracks/build.py hekla --check --out DIR --textures DIR --plan DIR
+# Diagnostic course with labelled faces for checking texture orientation
+python3 tools/tracks/build.py _test --out DIR
 WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/shoot.py DIR/hekla.trk OUT --every 60 --first 3450 --frames 7500
 WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --driver good --where --frames 18000
 WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
@@ -265,6 +289,11 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   `model.move(project(road.point(road.s(at))), place.heading(road, at))`
   to build at a bend. The deck is 34 menu units wide. The entire model
   shares a 1,000-vertex budget. See `designs/_miniatures.py`.
+* `t.flipbook(name, pictures, ticks)` returns a looping texture. Supply
+  2 to 256 equally sized RGB arrays with values from 0 to 1 and a width
+  divisible by eight. Each picture lasts `ticks` game frames. All pictures
+  share a 16-colour palette and one texture slot. See the river, falls and
+  foam in `designs/theed.py`.
 * `t.motion`: `spin`, `keys` (a path; `trigger=place`: as the player passes), `blink`, `cycle` (a palette going round), `flash`. Things that
   move need `t.model(name, pivot=their middle)` and corners about the pivot.
 

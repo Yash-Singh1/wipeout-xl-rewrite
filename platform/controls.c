@@ -9,6 +9,7 @@
                                                           b east, x west, y north, start, back, dpup, ...)
        220 pad axis leftx 30000                          (an axis; triggers 0..32767)
        300 pad detach
+       340 middle down 0.5 0.5   360 middle move 0.6 0.5   380 middle up 0.6 0.5
        400 click 0.5 0.3                                (left click, fractions of the window)
        ("pad2 ..." is a second virtual gamepad, the same way)
        400 focus lost           450 focus gained        (the window loses or regains the input focus) */
@@ -152,6 +153,15 @@ static void ParseLine(char *line, int number)
             fprintf(stderr, "keys: line %d: click X Y\n", number);
             return;
         }
+    } else if (!strcmp(verb, "middle")) {
+        step.kind = STEP_CLICK;
+        if (sscanf(rest, "%31s %f %f", word, &step.x, &step.y) != 3 ||
+            (strcmp(word, "down") && strcmp(word, "move") && strcmp(word, "up"))) {
+            fprintf(stderr, "keys: line %d: middle down|move|up X Y\n", number);
+            return;
+        }
+        step.value = word[0] == 'd' ? SDL_EVENT_MOUSE_BUTTON_DOWN :
+                     word[0] == 'm' ? SDL_EVENT_MOUSE_MOTION : SDL_EVENT_MOUSE_BUTTON_UP;
     } else if (!strcmp(verb, "touch")) {
         /* touch down|move ID X Y, touch up ID: a finger on the window (X and Y fractions of its size) */
         step.kind = STEP_TOUCH;
@@ -260,14 +270,14 @@ static void Run(const Step *step)
             event.motion.y = step->y * height;
             SDL_PushEvent(&event);
             event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-            event.button.button = SDL_BUTTON_LEFT;
+            event.button.button = step->value ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
             event.button.down = true;
             event.button.x = step->x * width;
             event.button.y = step->y * height;
-            SDL_PushEvent(&event);
+            if (!step->value || step->value == SDL_EVENT_MOUSE_BUTTON_DOWN) SDL_PushEvent(&event);
             event.type = SDL_EVENT_MOUSE_BUTTON_UP;
             event.button.down = false;
-            SDL_PushEvent(&event);
+            if (!step->value || step->value == SDL_EVENT_MOUSE_BUTTON_UP) SDL_PushEvent(&event);
         }
         SDL_free(list);
         break;

@@ -168,11 +168,6 @@ def decode_all(decoder, words):
     return [normalise(p) for p in decoder.feed(words, dict(iteration=0, frame=0, tick=0))]
 
 
-def decode_one(decoder, words):
-    out = decode_all(decoder, words)
-    return out[0] if out else None
-
-
 def late_path(port, table, node, limit):
     """Node words from node on, following the late links, then the later tables."""
     out = []

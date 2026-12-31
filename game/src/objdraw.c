@@ -22,6 +22,7 @@
 #include "../../platform/psx/gte.h"
 #include "portfar.h"
 #include "portorig.h"
+#include "../../platform/flight.h"
 
 extern short   CurrentScreen;
 extern u_long *OT[2];
@@ -120,7 +121,7 @@ static void ProjectVertices(Object *object)
         int i;
 
         for (i = 0; i < count && i < MAX_OBJECT_VERTICES; i++) {
-            PortFarVertex v;
+            PortFarVertex v = {0};
 
             GteKeyNext(0, GteKeyMix(drawing, (uint64_t)i));
             PortFarProject(farView, vertex[i].vx, vertex[i].vy, vertex[i].vz, &v);
@@ -521,7 +522,7 @@ static void BindSpriteCorner(short *corner, const GtePrecise *centre, int x, int
     uint32_t handle;
 
     GteKeyNext(0, GteKeyMix(centre->key, (uint64_t)k + 1));
-    handle = GteRecordProjection(*(u_int *)corner, centre->x + (float)dx, centre->y + (float)dy, 0.0f, 1.0f);
+    handle = GteRecordProjection(*(u_int *)corner, centre->x + (float)dx, centre->y + (float)dy, portFlight.active ? centre->z : 0.0f, 1.0f);
     GteRecordView(handle, centre->view[0] + dx * scale, centre->view[1] + dy * scale, centre->view[2]);
     GteBindPrecise(corner, handle);
 }
@@ -543,9 +544,10 @@ static char *DrawSprite(DrawKind kind, char *out, u_long *ordering, int roll, co
     if (v->flag || forceReject) {
         return out;
     }
-    width = (u_int)((int)prim->width * 0xA0);
-    height = (u_int)((int)prim->height * 0xA0);
-    if (depth < 0x800) {
+    int focal = portFlight.active ? GteReadControl(26) : 0xA0;
+    width = (u_int)((int)prim->width * focal);
+    height = (u_int)((int)prim->height * focal);
+    if (depth < (portFlight.active ? 64 : 0x800)) {
         return out;
     }
     width /= depth;
@@ -613,6 +615,15 @@ static char *DrawSprite(DrawKind kind, char *out, u_long *ordering, int roll, co
    Returns whether it drew. */
 static void CameraSpace(const SVECTOR *v, double out[3])
 {
+    /* An isolated sky uses the viewer's transform, including its zoom
+       and pan. The GTE still holds the race camera's transform. */
+    if (farView) {
+        for (int i = 0; i < 3; i++) {
+            const double *m = farView->m[i];
+            out[i] = m[0] * v->vx + m[1] * v->vy + m[2] * v->vz + farView->t[i];
+        }
+        return;
+    }
     /* RTPS's sums (gte.c's Rtp) */
     int32_t r[9] = {
         (short)GteReadControl(0), (short)(GteReadControl(0) >> 16), (short)GteReadControl(1),
@@ -819,7 +830,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
         int complete;
 
         /* the primitives the game handled (scenery; a ship model can serve several ships) */
-        skip = kind == DRAW_LIT ? NULL : PortFarObjectDrawn(object, &complete);
+        skip = kind == DRAW_PLAIN ? PortFarObjectDrawn(object, &complete) : NULL;
         /* the largest packet per primitive, in the far view's own memory */
         out = PortFarAlloc((u_short)object->primitiveCount * (int)sizeof(POLY_GT4));
         if (!out) {
@@ -908,7 +919,8 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
             drawnFlags[index] = clippedSky || out != before || (culled && CulledForCertain(culledVertex[0], culledVertex[1], culledVertex[2])) ||
                                 (!culled && kind == DRAW_PLAIN && DrawNearPrimitive(object, index, ordering, prim));
         }
-        PortTagPrims(before, out, farView ? "far object" : "object", object->name, index); /* Port: the frame recorder */
+        int sprite = prim.prim->type == TypeTSPR || prim.prim->type == TypeBSPR;
+        PortTagPrims(before, out, sprite ? "sprite" : farView ? "far object" : "object", object->name, index); /* Port: the frame recorder */
         index++;
     } while (--count > 0);
 finished:
@@ -941,5 +953,14 @@ void PortDrawObjectFar(Object *object, const PortView *view, const CVECTOR *colo
 {
     farView = view;
     DrawObject(object, colour ? DRAW_LIT : DRAW_PLAIN, 0, colour, 0);
+    farView = NULL;
+}
+
+/* Keep the race sky's clipping and background order in the model viewer.
+   A single offscreen pole can belong to an entire visible cap. */
+void PortDrawSkyFar(Object *sky, const PortView *view)
+{
+    farView = view;
+    DrawObject(sky, DRAW_FIXED, 0, NULL, 8191);
     farView = NULL;
 }

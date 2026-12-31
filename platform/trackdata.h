@@ -11,5 +11,6 @@ typedef struct PortTrackData {
 
 extern const PortTrackData portTrackData[];
 extern const int portTrackDataCount;
+extern const PortTrackData portLandmarks[];
 
 #endif

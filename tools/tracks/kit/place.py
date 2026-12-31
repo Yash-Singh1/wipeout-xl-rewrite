@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from .mesh import Model, unit, V
+from .mesh import unit, V
 
 
 def frame(road, place, side=0.0, up=0.0, s=None, upright=True):

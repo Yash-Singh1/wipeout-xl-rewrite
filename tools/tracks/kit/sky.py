@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from .mesh import Model
-from .paint import Texture, kmeans, quantize, rgb
+from .paint import kmeans, rgb
 
 RADIUS = 19000
 

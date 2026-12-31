@@ -22,6 +22,7 @@
 #include "platform.h"
 #include "saturn.h"
 #include "settings.h"
+#include "trackdata.h"
 #include "psx/disc.h"
 #include "psyq.h" /* (LoadImage: Wipeout 64's animated scenery) */
 
@@ -164,91 +165,58 @@ static void ScaleMenuModel(uint8_t *object, int vertices)
     object[54] = (uint8_t)(extent >> 8), object[55] = (uint8_t)extent;
 }
 
-/* On the 1995 disc the road is a shallow channel with four vertices per
-   cross section. Broaden it at menu scale, preserving the original faces
-   at forks and jumps. A handful of tapered solids give each course its
-   own skyline. Heights are negative upwards in a PRM. */
-enum { MENU_SOLIDS = 16, SOLID_BYTES = 8 * 8 + 5 * 16 };
-
-static int OriginalSkyline(uint8_t *object, int vertices, int faces)
+/* Keep the 1995 disc's jumps, forks and shading. Its miniature has four
+   points across each row, including the two upturned edges. At XL scale
+   the channel wants a wider floor and a much shallower lip. */
+static void MenuRoad(uint8_t *v, int vertices)
 {
-    static const struct {
-        int body, top, baseWidth, topWidth, height;
-    } terrain[] = {
-        {0x43876a, 0xe2e4cb, 74, 15, 122}, /* Altima */
-        {0x546b99, 0xfcca42, 29, 24, 144}, /* Karbonis */
-        {0xb76636, 0xfbc478, 63, 41, 86},  /* Terramax */
-        {0x985343, 0xff572e, 23, 15, 153}, /* Korodera */
-        {0xb88245, 0xffdf94, 48, 8, 116},  /* Arridos */
-        {0x75aace, 0xe8fbff, 46, 4, 141},  /* Silverstream */
-        {0x874141, 0xff721b, 81, 26, 112}, /* Firestar */
-    };
-    int course, i, j, k;
-    uint8_t *v = object + 144, *polys = v + vertices * 8;
-    static const int corners[][4] = {{0,1,4,5},{1,2,5,6},{2,3,6,7},{3,0,7,4},{4,5,7,6}};
-    static const int shade[] = {190, 255, 164, 115, 255};
-
-    for (course = 0; course < (int)SDL_arraysize(terrain); course++)
-        if (!strncmp((char *)object, originals[course * 2].model, 16)) break;
-    if (course == SDL_arraysize(terrain) || vertices < 64 || vertices + 8 * MENU_SOLIDS > 1000 ||
-        Be16(object + 24) || faces > 65535 - 5 * MENU_SOLIDS) return 0;
-
+    int i, j, k;
     for (i = 0; i + 3 < vertices; i += 4) {
-        uint8_t *row = v + i * 8;
-        int mid[3] = {0}, ok = 1;
+        uint8_t *row = v + 8*i;
+        int mid[3] = {0}, regular = 1;
         for (k = 0; k < 3; k++) {
             for (j = 0; j < 4; j++) mid[k] += (int16_t)Be16(row + 8*j + 2*k);
             mid[k] /= 4;
             for (j = 0; j < 4; j++)
-                if (SDL_abs((int16_t)Be16(row + 8*j + 2*k) - mid[k]) > 23) ok = 0;
+                if (SDL_abs((int16_t)Be16(row + 8*j + 2*k) - mid[k]) > 23) regular = 0;
         }
-        if (!ok) continue; /* irregular junction */
+        if (!regular) continue;
         for (j = 0; j < 4; j++) {
-            for (k = 0; k < 3; k++) {
+            for (k = 0; k < 3; k += 2) {
                 uint8_t *p = row + 8*j + 2*k;
-                PutBe16(p, mid[k] + ((int16_t)Be16(p) - mid[k]) * (k == 1 ? 3 : 2));
+                int width = j == 0 || j == 3 ? 5 : 8;
+                PutBe16(p, mid[k] + ((int16_t)Be16(p) - mid[k]) * width / 2);
             }
         }
     }
-    for (i = 0; i < MENU_SOLIDS; i++) {
-        /* Anchor alternate bridge piers and landmarks to the course.
-           The section's outside edge gives us the local lateral axis. */
-        int base = (vertices / 4) * i / MENU_SOLIDS * 4;
-        uint8_t *row = v + base*8;
-        int x = (int16_t)Be16(row), y = (int16_t)Be16(row+2), z = (int16_t)Be16(row+4);
-        int dx = (int16_t)Be16(row+24)-x, dz = (int16_t)Be16(row+28)-z;
-        int pier = !(i & 1);
-        int side = (x*dx + z*dz < 0 ? 1 : -1);
-        int height = pier ? 0 : terrain[course].height * (5 + i%4) / 8;
-        x += dx / 2;
-        z += dz / 2;
-        if (!pier) {
-            double offset = side * (terrain[course].baseWidth + 23) / SDL_max(1., SDL_sqrt(dx*dx + dz*dz));
-            x += (int)(dx*offset);
-            z += (int)(dz*offset);
-        }
-        for (j = 0; j < 8; j++) {
-            uint8_t *p = polys + (8*i+j)*8;
-            int r = pier ? 12 : j < 4 ? terrain[course].baseWidth : terrain[course].topWidth;
-            PutBe16(p, x + ((j+1)&2 ? r : -r));
-            PutBe16(p+2, y + (j < 4 ? 81 : -height));
-            PutBe16(p+4, z + (j&2 ? r : -r));
-            PutBe16(p+6, 0);
-        }
-        for (j = 0; j < 5; j++) {
-            uint8_t *p = polys + MENU_SOLIDS*64 + (i*5+j)*16;
-            int colour = pier ? 0xb74a2d : j == 4 ? terrain[course].top : terrain[course].body;
-            memset(p, 0, 16);
-            PutBe16(p, 3);
-            for (k = 0; k < 4; k++) PutBe16(p+4+k*2, vertices + 8*i + corners[j][k]);
-            for (k = 0; k < 3; k++) p[12+k] = ((colour >> (16-8*k)) & 255) * shade[j] / 255;
-        }
+}
+
+/* The scenery from tools/tracks/landmarks.py is a flat-shaded PRM with
+   its origin at the road's pivot. Prepend its vertices so its faces can
+   be copied verbatim. Only road indices need relocating during conversion. */
+static size_t MenuLandmarks(uint8_t *object, int vertices, int faces, int *base)
+{
+    const PortTrackData *scene;
+    uint8_t *v = object + 144;
+
+    for (scene = portLandmarks; scene->data; scene++) {
+        int count, polygons;
+        if (scene->size < 144 || strncmp((const char *)object, (const char *)scene->data, 16)) continue;
+        count = Be16(scene->data + 16);
+        polygons = Be16(scene->data + 32);
+        if (vertices + count > 1000 || faces + polygons > 32767 ||
+            scene->size != 144u + 8u*count + 16u*polygons) return 0;
+        memmove(v + 8*count, v, 8*vertices);
+        memcpy(v, scene->data + 144, 8*count);
+        memcpy(v + 8*(vertices+count), scene->data + 144 + 8*count, 16*polygons);
+        *base = count;
+        PutBe16(object + 16, vertices + count);
+        PutBe16(object + 32, faces + polygons);
+        PutBe16(object + 52, 0);
+        PutBe16(object + 54, 1024);
+        return scene->size - 144;
     }
-    PutBe16(object+16, vertices + 8*MENU_SOLIDS);
-    PutBe16(object+32, faces + 5*MENU_SOLIDS);
-    PutBe16(object+52, 0);
-    PutBe16(object+54, 1024);
-    return MENU_SOLIDS * SOLID_BYTES;
+    return 0;
 }
 
 /* The original's track menu models (common/track.prm) in XL's model format. That file has flat and gouraud quads
@@ -262,16 +230,24 @@ static uint8_t *OriginalModels(size_t *size)
     static const int record[9] = {0, 0, 0, 16 + 2 * 24, 0, 0, 0, 28 + 2 * 36, 0};
     static const int xlRecord[9] = {0, 0, 0, 16, 0, 0, 0, 28, 0};
     static const int colours[9] = {0, 0, 0, 1, 0, 0, 0, 4, 0};
-    size_t length, in = 0, out = 0;
+    static const int roadColour[] = {
+        0x8098b7, 0xbb916f, 0xaf8c81, 0x719890, 0x728cb2, 0xb489aa, 0x94a6b4
+    };
+    const PortTrackData *scene;
+    size_t length, in = 0, out = 0, largest = 0;
     int count = 0;
     uint8_t *file = ReadOriginal(0, "track.prm", &length), *models;
 
-    if (!file || !(models = SDL_malloc(length + ORIGINALS/2 * MENU_SOLIDS * SOLID_BYTES))) {
+    for (scene = portLandmarks; scene->data; scene++)
+        largest = SDL_max(largest, scene->size);
+    if (!file || !(models = SDL_malloc(length + ORIGINALS/2 * largest))) {
         SDL_free(file);
         return NULL;
     }
     while (in + 144 <= length) {
         /* the object and its skeleton (144 bytes), its vertices and normals, its primitives (big-endian) */
+        uint8_t *object = models + out;
+        int course, tint = 0x8494ad, base = 0;
         int vertices = (int16_t)(file[in + 16] << 8 | file[in + 17]);
         int normals = (int16_t)(file[in + 24] << 8 | file[in + 25]);
         int primitives = (int16_t)(file[in + 32] << 8 | file[in + 33]), i;
@@ -281,8 +257,13 @@ static uint8_t *OriginalModels(size_t *size)
             break;
         }
         memcpy(models + out, file + in, fixed);
-        ScaleMenuModel(models + out, vertices);
-        out += OriginalSkyline(models + out, vertices, primitives);
+        for (course = 0; course < ORIGINALS/2; course++)
+            if (!strncmp((const char *)file + in, originals[course*2].model, 16)) tint = roadColour[course];
+        if (!normals) {
+            MenuRoad(models + out + 144, vertices);
+            out += MenuLandmarks(models + out, vertices, primitives, &base);
+        }
+        ScaleMenuModel(object, vertices + base);
         in += fixed;
         out += fixed;
         for (i = 0; i < primitives; i++) {
@@ -296,13 +277,15 @@ static uint8_t *OriginalModels(size_t *size)
             }
             memset(to, 0, (size_t)xlRecord[type]);
             memcpy(to, file + in, 2);              /* the type (the flag 0: drawn from either side) */
-            memcpy(to + 4, file + in + 2, 8);      /* the corners */
+            for (k = 0; k < 4; k++)
+                PutBe16(to + 4 + 2*k, base + Be16(file + in + 2 + 2*k));
             for (k = 0; k < colours[type]; k++) {
                 const uint8_t *rgb = file + in + 16 + 8*k;
                 uint8_t *lit = to + 12 + 4*k;
-                lit[0] = SDL_min(255, 3 * rgb[0] + 30);
-                lit[1] = SDL_min(255, 2 * rgb[1] + 42);
-                lit[2] = SDL_min(255, rgb[2] + 36);
+                int light = SDL_min(255, 54 + rgb[1] + rgb[2]/2);
+                lit[0] = (tint >> 16) * light / 255;
+                lit[1] = ((tint >> 8) & 255) * light / 255;
+                lit[2] = (tint & 255) * light / 255;
             }
             in += (size_t)record[type];
             out += (size_t)xlRecord[type];
@@ -2028,11 +2011,15 @@ static int MakeLibrary(const uint8_t *cmp, size_t length, Layout *l, uint8_t **l
    pace is in game frames per picture. */
 
 static const struct {
-    const char *name;
+    const char *name, *label;
     int period;
-} effects64[] = {{"fan.cmp", 1}, {"steam.cmp", 2}, {"lava.cmp", 2}, {"flame.cmp", 3}};
+} effects64[] = {
+    {"fan.cmp", "Fan", 1}, {"steam.cmp", "Steam", 2},
+    {"lava.cmp", "Lava", 2}, {"flame.cmp", "Flame", 3}
+};
 
 typedef struct Animation {
+    const char *label;
     int scene;          /* the scene's TIM it shows on */
     int period;
     TimList pictures;   /* placed where that TIM is */
@@ -2076,6 +2063,7 @@ static void FindAnimations(TimList *scene, int *own)
             continue;
         }
         own[i] = 1;
+        animations[animationCount].label = effects64[e].label;
         animations[animationCount].scene = i;
         animations[animationCount].period = effects64[e].period;
         /* Sokana updates steam every frame; Terafumos updates it every other frame. */
@@ -2109,7 +2097,21 @@ static void PlaceAnimations(TimList *scene)
     }
 }
 
-void PortOriginalAnimate(int tick)
+int PortOriginalSequence(int index, int *x, int *y, int *ticks, int *stride, const char **label)
+{
+    if (index < 0 || index >= animationCount) return 0;
+    Animation *a = &animations[index];
+    if (!a->pictures.count) return 0;
+    uint8_t *image, *clut = TimBlocks(a->pictures.tims[0], a->pictures.sizes[0], &image);
+    *x = Le16(clut + 4);
+    *y = Le16(clut + 6);
+    *stride = a->period;
+    *ticks = a->pictures.count * a->period;
+    *label = a->label;
+    return 1;
+}
+
+static void AnimatePictures(int tick, int seek)
 {
     int i;
 
@@ -2118,11 +2120,12 @@ void PortOriginalAnimate(int tick)
     }
     for (i = 0; i < animationCount; i++) {
         const Animation *a = &animations[i];
+        if (!a->pictures.count) continue;
         int k = tick / a->period % a->pictures.count;
         uint8_t *image, *clut = TimBlocks(a->pictures.tims[k], a->pictures.sizes[k], &image);
         RECT rect;
 
-        if (tick % a->period) {
+        if (!seek && tick % a->period) {
             continue;
         }
         rect.x = (short)Le16(clut + 4);
@@ -2137,6 +2140,9 @@ void PortOriginalAnimate(int tick)
         LoadImage(&rect, (u_long *)(image + 12));
     }
 }
+
+void PortOriginalAnimate(int tick) { AnimatePictures(tick, 0); }
+void PortOriginalSeek(int tick) { AnimatePictures(tick, 1); }
 
 /* The ROM keeps the old cube model with texture 0 and 128-pixel UVs. Its sky
    pictures are 56x36 tiles, in lower/upper pairs. Rebind the cube's twelve

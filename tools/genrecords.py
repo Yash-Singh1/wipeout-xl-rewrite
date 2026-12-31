@@ -168,6 +168,7 @@ def clang_base(target):
     if target.startswith("mips"):
         return [LLVM_CLANG, "-target", target, "-march=mips1", "-mabi=o32", "-ffreestanding", "-nostdinc",
                 "-std=gnu11", "-fsigned-char", "-include", os.path.join(ROOT, "tools/oracle32/o32.h"),
+                "-isystem", os.path.join(ROOT, "tools/oracle32/include"),
                 "-I" + os.path.join(ROOT, "game/include"), "-I" + os.path.join(ROOT, "game/src"),
                 "-w", "-fno-ident", "-Wno-error"]
     return ["clang", "-std=gnu11", "-fsigned-char", "-include", os.path.join(ROOT, "platform/include/port.h"),
@@ -536,8 +537,13 @@ def main():
     header, source_text = emit(records, native, visible)
     paths = (os.path.join(ROOT, "game/include/port_records.h"), os.path.join(ROOT, "game/src/port_records.c"))
     if args.check:
+        # OS updates change clang's Darwin version in the header comment.
+        # Compare the full tables and the target architecture as before.
+        def stable_header(text):
+            return re.sub(r"(native target \([\w-]+-apple-darwin)[\d.]+\)", r"\1)", text, count=1)
+
         for path, text in zip(paths, (header, source_text)):
-            if not os.path.exists(path) or open(path).read() != text:
+            if not os.path.exists(path) or stable_header(open(path).read()) != stable_header(text):
                 raise SystemExit("%s is out of date" % path)
         print("port_records: up to date")
         return

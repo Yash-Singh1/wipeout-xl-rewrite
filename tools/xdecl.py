@@ -20,7 +20,6 @@ import argparse
 import json
 import re
 import subprocess
-import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -47,31 +46,19 @@ def dump(path, defines):
     return json.loads(out)
 
 
-def is_user(node, state):
-    loc = node.get('loc', {})
-    f = loc.get('file')
-    if f:
-        state['file'] = f
-    return not (state.get('file', '').startswith(('/Applications', '/usr', '/Library', '/opt')))
-
-
 def walk(tu_json, tu):
     syms = []
-    state = {'file': ''}
-    last_line = [0]
+    filename = ''
     for node in tu_json.get('inner', []):
         kind = node.get('kind')
         loc = node.get('loc', {})
         # clang elides repeated file names; track both loc and range.begin
-        for key in ('loc',):
-            if 'file' in loc:
-                state['file'] = loc['file']
+        filename = loc.get('file', filename)
         rng = node.get('range', {}).get('begin', {})
-        if 'file' in rng:
-            state['file'] = rng['file']
+        filename = rng.get('file', filename)
         if kind not in ('FunctionDecl', 'VarDecl'):
             continue
-        if state['file'].startswith(('/Applications', '/usr', '/Library', '/opt')):
+        if filename.startswith(('/Applications', '/usr', '/Library', '/opt')):
             continue
         name = node.get('name')
         if not name:
@@ -84,7 +71,7 @@ def walk(tu_json, tu):
             continue
         t = node['type']
         info = {'name': name, 'link': link, 'kind': kind, 'type': norm(qual(t)),
-                'sugar': norm(t['qualType']), 'file': state['file'], 'line': loc.get('line', 0),
+                'sugar': norm(t['qualType']), 'file': filename, 'line': loc.get('line', 0),
                 'tu': tu, 'storage': node.get('storageClass', '')}
         if kind == 'FunctionDecl':
             info['defined'] = any(s.get('kind') == 'CompoundStmt' for s in node.get('inner', []))

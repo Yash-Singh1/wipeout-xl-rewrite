@@ -92,8 +92,8 @@ def make():
             strut(m, (-5300, -1170, 0), (-3300, 4100, 0), 1260, shell)
         s.shade(at, .43, 2)
     # Fork around the feed pipes. The second line drops under the ducts.
-    for at in s.row(29.36, 29.65, 5170):
-        m = s.model(at, -3800)
+    for at in s.row(29.435, 29.62, 3400):
+        m = s.model(at, -3380)
         m.tube([(0, -14100, 0), (0, 2520, 0), (-860, 3520, 0), (-8810, 3520, 0)],
                810, 8, windows, around=4, ends=True)
         m.lathe([(1080, -900), (1080, 700)], 8, shell, around=4)

@@ -36,3 +36,21 @@ NOOP(PortTracing)
 
 /* the movie player */
 NOOP(PsxPlayMovie)
+
+/* Retail PS1 loading, with no saved slot, guest track or second player. */
+int PortLogoFields(int fields) { return fields; }
+RETURNS(PortStartupLoading, 1)
+int PortSaveSlot(char name[9]) { name[0] = 0; return -1; }
+NOOP(PortPcData) NOOP(PortSaturnDisc) NOOP(PortScreenMargin)
+NOOP(PortLinkRole) NOOP(PortLinkSplit) NOOP(PortLinkSetSplit) NOOP(PortPadRumble) NOOP(PortScriptGamePad)
+RETURNS(PortOriginalTrack, -1)
+NOOP(PortOriginalTrackSelect) NOOP(PortOriginalTrackIs64) NOOP(PortOriginalHasModels) NOOP(PortOriginalHasPictures)
+const unsigned char *PortNewTrackMotion(void) { return NULL; }
+
+/* No display, texture replacement or frame recorder in the loader. */
+unsigned long long PsxFrameStart(void) { return 0; }
+unsigned long long PsxFieldCount(void) { return 0; }
+void *FrameCapAdd(void) { return NULL; }
+NOOP(FrameCapTable) NOOP(FrameCapDisplayEnabled) NOOP(FrameCapVramChanged)
+NOOP(GpuClearDepth) NOOP(GpuDisplayShake) NOOP(GpuMoveFramebuffer) NOOP(GpuWideLoadScreen) NOOP(GpuWriteFramebuffer)
+NOOP(HdTexOverwritten) NOOP(HdTexUploaded)

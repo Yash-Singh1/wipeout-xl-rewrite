@@ -10,7 +10,6 @@ stays right when corners are added before it.
 """
 import math
 import re
-import struct
 from collections import namedtuple
 
 import numpy as np
@@ -82,6 +81,11 @@ class Line:
         self.left, self.mid, self.right, self.up = left, mid, right, up
         across = right - left
         self.out = across / np.linalg.norm(across)
+        self.wall_scale = {}  # optional (out, height) factors per side at a divider
+
+    def wall(self, side, out, up):
+        width, height = self.wall_scale.get(side, (1, 1))
+        return self.at(side, out*width, up*height)
 
     def at(self, side, out, up):
         edge = self.right if side > 0 else self.left

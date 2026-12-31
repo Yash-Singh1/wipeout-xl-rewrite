@@ -1,5 +1,8 @@
 #include "functions.h"
 #include "sparks.h"
+#include "portnew.h"
+#include <stdio.h>
+#include <string.h>
 #include "portinterp.h"
 #include "../../platform/psx/gte.h" /* Port: frame interpolation */
 
@@ -573,7 +576,31 @@ void DrawExplode(void)
 }
 
 
-void DrawBirds(void)
+/* The viewer advances a private flock so inspecting a bird doesn't advance the race. */
+static Bird flock[BIRD_COUNT];
+static FlightSprite flightBirds[BIRD_COUNT];
+
+static void WingFrame(Object *o, int tick)
+{
+    if (!o) return;
+    int frame = (flock[o->index].frame + 2*tick) & 31;
+    FlightSprite sprite = {0};
+    PortFlightSprite(&sprite, 1280, 1280, birdTexture[frame], (CVECTOR){96,96,96});
+    *(FT4 *)o->primitives = sprite.quad;
+}
+
+void RegisterFlightBirds(void)
+{
+    for (int n = 0; n < BIRD_COUNT; n++) {
+        FlightSprite *s = &flightBirds[n];
+        PortFlightSprite(s, 1280, 1280, birdTexture[0], (CVECTOR){96,96,96});
+        snprintf(s->model.name, sizeof(s->model.name), "Bird %02d", n+1);
+        s->model.index = n;
+        PortFlightEffect(&s->model, (FlightEffect){"Wing cycle", 16, 1, NULL, WingFrame, 1});
+    }
+}
+
+static void DrawFlock(Bird *birds, int viewing, int advance)
 {
     SVECTOR  vertex;
     VECTOR   relPos;
@@ -594,59 +621,64 @@ void DrawBirds(void)
     SetSkeletonTransform(cameraPtr->camPos->super);
     for (n = 0; n < BIRD_COUNT; n++) {
         frame = birds[n].frame;
-        if (frame != 8 || birds[n].vx <= 0) {
-            birds[n].frame = (frame + 2) & 31;
-        }
-        if (n < 15) {
-            tx = birdSectionA->centre.vx + 512;
-            ty = birdSectionA->centre.vy - 7400;
-            tz = birdSectionA->centre.vz - 512;
-        } else {
-            tx = birdSectionB->centre.vx + 512;
-            ty = birdSectionB->centre.vy - 7400;
-            tz = birdSectionB->centre.vz - 512;
-        }
-        if (tx < birds[n].x) {
-            birds[n].vx -= birds[n].accel;
-        }
-        if (tx > birds[n].x) {
-            birds[n].vx += birds[n].accel;
-        }
-        if (ty < birds[n].y) {
-            birds[n].vy -= birds[n].accel * 2;
-        }
-        if (ty > birds[n].y) {
-            birds[n].vy += birds[n].accel * 2;
-        }
-        if (tz < birds[n].z) {
-            birds[n].vz -= birds[n].accel;
-        }
-        if (tz > birds[n].z) {
-            birds[n].vz += birds[n].accel;
-        }
-        if (birds[n].vx > 320) {
-            birds[n].vx = 320;
-        }
-        if (birds[n].vx < -320) {
-            birds[n].vx = -320;
-        }
-        if (birds[n].vy > 320) {
-            birds[n].vy = 160;
-        }
-        if (birds[n].vy < -320) {
-            birds[n].vy = -160;
-        }
-        if (birds[n].vz > 320) {
-            birds[n].vz = 320;
-        }
-        if (birds[n].vz < -320) {
-            birds[n].vz = -320;
-        }
-        /* Port: array indexing instead of (int) address arithmetic. */
         bird = &birds[n];
-        bird->x += bird->vx;
-        bird->y += bird->vy;
-        bird->z += bird->vz;
+        if (advance) {
+            if (frame != 8 || bird->vx <= 0) {
+                bird->frame = (frame + 2) & 31;
+            }
+            if (n < 15) {
+                tx = birdSectionA->centre.vx + 512;
+                ty = birdSectionA->centre.vy - 7400;
+                tz = birdSectionA->centre.vz - 512;
+            } else {
+                tx = birdSectionB->centre.vx + 512;
+                ty = birdSectionB->centre.vy - 7400;
+                tz = birdSectionB->centre.vz - 512;
+            }
+            if (tx < bird->x) {
+                bird->vx -= bird->accel;
+            }
+            if (tx > bird->x) {
+                bird->vx += bird->accel;
+            }
+            if (ty < bird->y) {
+                bird->vy -= bird->accel * 2;
+            }
+            if (ty > bird->y) {
+                bird->vy += bird->accel * 2;
+            }
+            if (tz < bird->z) {
+                bird->vz -= bird->accel;
+            }
+            if (tz > bird->z) {
+                bird->vz += bird->accel;
+            }
+            if (bird->vx > 320) {
+                bird->vx = 320;
+            }
+            if (bird->vx < -320) {
+                bird->vx = -320;
+            }
+            if (bird->vy > 320) {
+                bird->vy = 160;
+            }
+            if (bird->vy < -320) {
+                bird->vy = -160;
+            }
+            if (bird->vz > 320) {
+                bird->vz = 320;
+            }
+            if (bird->vz < -320) {
+                bird->vz = -320;
+            }
+            bird->x += bird->vx;
+            bird->y += bird->vy;
+            bird->z += bird->vz;
+        }
+        if (viewing) {
+            frame = bird->frame;
+            SetSkeletonPosition(flightBirds[n].model.skeleton, bird->x, bird->y, bird->z);
+        }
         x = bird->x + camera.vx;
         relPos.vx = x;
         y = bird->y + camera.vy;
@@ -664,13 +696,14 @@ void DrawBirds(void)
         vertex.vx = x;
         vertex.vy = y;
         vertex.vz = z;
+        if (viewing) GteKeyNext(0, GteKeyMix(0x42495244ull, n) | GTE_KEY_MOVING);
         depth = RotTransPers(&vertex, (int *)&sxy, &p, &flag);
         sx = sxy.vx;
         sy = sxy.vy;
         if (flag & 0x80460000) {
             continue;
         }
-        size = 51200 / depth;
+        size = (viewing ? 320 * GteReadControl(26) : 51200) / depth;
         if (size > 280) {
             size = 280;
         }
@@ -701,10 +734,29 @@ void DrawBirds(void)
         quad = &birdPrims[n * 2 + CurrentScreen];
         quad->tpage = page;
         quad->clut = birdTexture[frame]->cba;
+        if (viewing) {
+            uint32_t h = PortProjection(&sxy);
+            PortBindBeside(&quad->x0, h, sxy.vx, sxy.vy, 0);
+            PortBindBeside(&quad->x1, h, sxy.vx, sxy.vy, 1);
+            PortBindBeside(&quad->x2, h, sxy.vx, sxy.vy, 2);
+            PortBindBeside(&quad->x3, h, sxy.vx, sxy.vy, 3);
+            PortTagPrims(quad, quad+1, "bird", flightBirds[n].model.name, 0);
+        }
         AddPrim(OT[CurrentScreen] + (depth >> 1), quad);
     }
 }
 
+
+void DrawBirds(void)
+{
+    DrawFlock(birds, 0, 1);
+}
+
+void DrawFlightBirds(int advance)
+{
+    if (!portFlight.tick) memcpy(flock, birds, sizeof(flock));
+    DrawFlock(flock, 1, advance);
+}
 
 void InitRing(void)
 {

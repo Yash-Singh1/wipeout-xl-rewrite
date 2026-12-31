@@ -3,8 +3,6 @@
 A picture is an array (height, width, 3), 0-1, while it is painted; Texture() makes it a texture. Nothing is taken from
 the games' own art.
 """
-import math
-
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 

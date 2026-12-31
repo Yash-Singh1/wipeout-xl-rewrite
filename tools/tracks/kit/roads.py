@@ -2,7 +2,7 @@
 blocks along the sides, arrow heads across the middle, so that they run past as the ship goes."""
 import numpy as np
 
-from .paint import bevel, canvas, grain, mask, mix, noise, panels, rgb, weathered
+from .paint import bevel, canvas, grain, mask, mix, noise, panels, weathered
 
 N = 128
 

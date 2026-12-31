@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Compiler diagnostics of one game source, one line each with the source text.  usage: tools/diag.py game/src/FILE.c"""
-#!/usr/bin/env python3
 import subprocess,sys,re
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]

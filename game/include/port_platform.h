@@ -148,6 +148,8 @@ int PortOriginalSkyY(void);
 int PortOriginalLibraryTextures(void);
 /* A Wipeout 64 track's animated scenery (fans, steam, lava, flames): the pictures due at the race's tick (frames on
    from its start, but while paused), loaded into video memory. */
+int PortOriginalSequence(int index, int *x, int *y, int *ticks, int *stride, const char **label);
+void PortOriginalSeek(int tick);
 void PortOriginalAnimate(int tick);
 /* The game's file layer (iso9660.c): a file of the chosen track's (where, and how long), and its sectors. */
 int PortOriginalFileInfo(const char *pathname, int *loc, int *size);

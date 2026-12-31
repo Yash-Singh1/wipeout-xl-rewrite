@@ -159,11 +159,12 @@ file(GLOB LZMA_SOURCES ${CMAKE_SOURCE_DIR}/platform/third_party/lzma/*.c)
 add_library(lzma7z STATIC ${LZMA_SOURCES})
 # The port's own tracks (assets/tracks, made by tools/tracks), in the program.
 file(GLOB TRACK_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/tracks/*.trk)
+file(GLOB MENU_LANDMARKS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/landmarks/*.prm)
 set(TRACK_DATA ${CMAKE_BINARY_DIR}/generated/trackdata.c)
 add_custom_command(OUTPUT ${TRACK_DATA}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
     COMMAND ${CMAKE_COMMAND} -DOUT=${TRACK_DATA} -DDIR=${CMAKE_SOURCE_DIR}/assets/tracks -P ${CMAKE_SOURCE_DIR}/cmake/embed_tracks.cmake
-    DEPENDS ${TRACK_FILES} cmake/embed_tracks.cmake VERBATIM)
+    DEPENDS ${TRACK_FILES} ${MENU_LANDMARKS} cmake/embed_tracks.cmake VERBATIM)
 add_library(trackdata STATIC ${TRACK_DATA})
 target_include_directories(trackdata PRIVATE ${CMAKE_SOURCE_DIR}/platform)
 # The other archives (zip, rar, tar, gzip, bzip2, xz, zstd): libarchive (BSD), the system's when CMake finds it

@@ -20,7 +20,8 @@ PortFlight portFlight;
 PortSettings portSettings;
 int PortLinkDownsample(void) { return -1; }
 int PortLinkDownsampleStyle(void) { return -1; }
-int GpuScale(void) { return 12; }
+static int scale = 12;
+int GpuScale(void) { return scale; }
 int GpuShownMargin(int x, int w) { return 32; }
 static int readBusy, readWait;
 int GpuReadPictureBusy(int reader) { return readBusy; }
@@ -210,6 +211,76 @@ int main(void)
     FrameCapClear();
     assert(!count);
     for (int i = 0; i < FRAMES; i++) assert(!frames[i].prims);
+    /* Live inspection tracks both display pages independently of the
+       recorder, including repeated fields and interpolated frames. */
+    scale = 1;
+    portFlight.active = portFlight.pixels = 1;
+    FrameCapTable(0, 0, 0, 0, 320, 240);
+    FrameCapTable(0, 0, 0, 0, 320, 240); /* second table, same frame */
+    assert(collecting);
+    FrameCapShown(0, 0, 320, 240);
+    FrameCapTable(0, 256, 0, 256, 320, 240);
+    FrameCapPrim *fill = FrameCapAdd();
+    fill->kind = FRAMECAP_FILL;
+    fill->v[0].y = 256;
+    fill->v[1].x = 320;
+    fill->v[1].y = 496;
+    FrameCapTagRecord(fill);
+    FrameCapShown(0, 256, 320, 240);
+    FrameCapViewerPresent(0, 256, 320, 240);
+    assert(FrameCapInspection() && inspection->count == 1);
+    FrameCapHit hit;
+    assert(FrameCapInspectPixel(32, 0, &hit, 1) == 1);
+    assert(FrameCapInspectPixel(31, 0, &hit, 1) == 0);
+    FrameCapTable(0, 0, 0, 0, 320, 240);
+    FrameCapPrim *next = FrameCapAdd();
+    assert(next && !collecting->count);
+    next->kind = FRAMECAP_FILL;
+    FrameCapTagRecord(next);
+    FrameCapShown(0, 0, 320, 240);
+    FrameCapViewerPresent(0, 256, 320, 240);
+    assert(FrameCapInspectPixel(32, 0, &hit, 1) == 1);
+    FrameCapViewerPresent(0, 0, 320, 240);
+    assert(inspection->areaY == 0 && inspection->count == 1);
+    assert(FrameCapInspectPixel(32, 0, &hit, 1) == 0);
+    int savedIndex = current, recorded = count;
+    assert(FrameCapBetween(.5f, 0, 256, 0, 256, 320, 240));
+    assert(current == -1 && FrameCapAdd());
+    FrameCapBetweenShown(0, 256, 320, 240);
+    FrameCapViewerPresent(0, 256, 320, 240);
+    assert(current == savedIndex && count == recorded);
+    assert(inspection->areaY == 256 && inspection->count == 1);
+    assert(FrameCapInspectPixel(32, 0, &hit, 1) == 0);
+    portFlight.pixels = 0;
+    FrameCapTable(0, 0, 0, 0, 320, 240);
+    assert(!FrameCapInspection());
+    FrameCapClear();
+
+    /* Pick a sprite through another billboard's transparent centre, keeping
+       the individual face even when both belong to the same scenery group. */
+    char group[] = "trees", packets[2];
+    FrameCapTag(packets, packets+1, "sprite", group, 3);
+    FrameCapTag(packets+1, packets+2, "sprite", group, 4);
+    portFlight.picking = 1;
+    portFlight.pickX = portFlight.pickY = 2;
+    FrameCapPrim sprite = {.kind=FRAMECAP_POLYGON, .count=3, .draw={.textured=1, .depth=2, .semi=-1}};
+    sprite.v[1].x = sprite.v[2].y = 10;
+    for (int i=0; i<3; i++) {
+        sprite.v[i].w = 2000;
+        sprite.v[i].a = 255;
+    }
+    psxVram[0][0] = 0x7fff;
+    sprite.address = (uintptr_t)packets;
+    FrameCapInspect(&sprite, 0, 0);
+    assert(portFlight.nearest.sprite && portFlight.nearest.face == 3);
+    sprite.address = (uintptr_t)(packets+1);
+    psxVram[0][0] = 0;
+    for (int i=0; i<3; i++) sprite.v[i].w = 1000;
+    FrameCapInspect(&sprite, 0, 0);
+    assert(portFlight.nearest.face == 3);
+    psxVram[0][0] = 0x7fff;
+    FrameCapInspect(&sprite, 0, 0);
+    assert(portFlight.nearest.face == 4);
     puts("recording reuses active history storage and retains effective image resolution: OK");
     return 0;
 }

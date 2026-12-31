@@ -10,7 +10,6 @@
    droid section are the guest's until an XL track is chosen again. Its times are not records: the
    records and medals of Talon's Reach stay its own. */
 #include "functions.h"
-#include "../../platform/flight.h"
 #include "menus.h"
 #include "effects.h"
 #include "ttf.h"
@@ -161,7 +160,6 @@ int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
             selection->current = 0; /* (no longer offered) */
         }
     }
-    if (selection->current != CONCEPT_OPTION) portFlight.request = 0;
     if (selection->current < WIPEOUT_OPTION) {
         PortOriginalChoose(-1);
         return 0;
@@ -181,10 +179,6 @@ int PortOriginalClassMenu(MenuSelection *selection, short *trackCount, int draw)
     selection->actTrackNum = HOST_FOLDER;
     selection->shipClass = (char)PortOriginalTrackClass(PortOriginalGuestOf(selection));
     if (selection->current == CONCEPT_OPTION) {
-        if (!PortTracing() && gameType == GAME_SINGLE_PLAYER) {
-            portFlight.menu = 1;
-            Print((u_char *)(portFlight.request ? "F6  FREE CAMERA ON" : "F6  FREE CAMERA"), 111, 203, 8);
-        }
         PrintCX((u_char *)"CONCEPT", 68, 186);
         Print((u_char *)PortNewTrackText(), 120, 182, 8);
     } else {
@@ -373,22 +367,48 @@ static void InitGuestAurora(Object *sky)
     }
 }
 
-static void MoveOriginalScenery(int tick)
+static void PumpPose(Object *object, int tick, FlightPose *pose)
 {
-    int i, k, red = (rsin((short)((uint32_t)tick * 140)) >> 5) + 128;
-    int angle = rsin((short)((uint32_t)(tick - 1) * 20)) >> 3;
-    if (red > 255) red = 255;
-    for (i = 0; i < beaconCount; i++) {
-        GT4 *face = (GT4 *)beacons[i]->primitives;
-        for (k = 0; k < 4; k++) {
-            face->colour[k].r = (u_char)red;
-            face->colour[k].g = face->colour[k].b = 0;
-        }
+    pose->rotation[0] = (rsin(tick * 20) >> 3) * (360.0 / 4096);
+}
+
+static void RotorPose(Object *object, int tick, FlightPose *pose)
+{
+    pose->rotation[1] = -tick * 32 * (360.0 / 4096);
+}
+
+static void BeaconFrame(Object *object, int tick)
+{
+    if (!object) return;
+    int red = (rsin((short)((uint32_t)tick * 140)) >> 5) + 128;
+    GT4 *face = (GT4 *)object->primitives;
+    for (int k = 0; k < 4; k++) {
+        face->colour[k].r = red > 255 ? 255 : red;
+        face->colour[k].g = face->colour[k].b = 0;
     }
-    for (i = 0; i < pumpCount; i++) SetSkeletonDirection(pumps[i]->skeleton, (short)angle, 0, 0);
-    for (i = 0; i < auroraCount; i++) {
-        GT4 *face = aurora[i].polygon;
-        for (k = 0; k < 4; k++) {
+}
+
+static void TextureFrame64(Object *object, int tick)
+{
+    PortOriginalSeek(object ? tick : sceneryFrame * 30 / (portPal ? 25 : 30));
+}
+
+static void SignFrame64(Object *object, int tick)
+{
+    if (!object) return;
+    FT4 *face = (FT4 *)object->primitives;
+    face->colour.r = face->colour.g = face->colour.b = tick % 20 < 10 ? 128 : 64;
+}
+
+static Object *auroraSky;
+
+static void AuroraFrame(Object *object, int tick)
+{
+    if (!object) return;
+    for (int i = 0; i < auroraCount; i++) {
+        ptrdiff_t offset = (char *)aurora[i].polygon - (char *)auroraSky->primitives;
+        GT4 *face = (GT4 *)((char *)object->primitives + offset);
+        for (int k = 0; k < 4; k++) {
             if (aurora[i].corners & (1 << k)) {
                 int phase = face->coords[k] * (tick & 4095);
                 face->colour[k].r = (u_char)((rsin(phase) >> 6) + 190);
@@ -398,6 +418,15 @@ static void MoveOriginalScenery(int tick)
         }
     }
 }
+
+static void MoveOriginalScenery(int tick)
+{
+    for (int i = 0; i < beaconCount; i++) BeaconFrame(beacons[i], tick);
+    int angle = rsin((short)((uint32_t)(tick - 1) * 20)) >> 3;
+    for (int i = 0; i < pumpCount; i++) SetSkeletonDirection(pumps[i]->skeleton, angle, 0, 0);
+    if (auroraCount) AuroraFrame(auroraSky, tick);
+}
+
 /* The N64's moving structures. Positions use XL's full track units; the N64 halves them on load. */
 typedef struct GuestMover {
     Object *object;
@@ -439,44 +468,69 @@ static void FindMover(Object **prm, int count, const char *name, GuestMover *mov
     }
 }
 
-static void MoveGuestScenery(int tick)
+static const struct CartRoute {
+    int fromX, fromZ, toX, toZ, travelFrames, restartFrames;
+} paths[3] = {
+    {3000, -1500, -4000, 2100, 90, 150},
+    {-2700, -610, 4600, 1050, 60, 120},
+    {-2400, 6000, 1600, -5000, 150, 240}
+};
+
+static void CartPose(Object *object, int frame, FlightPose *pose)
 {
-    static const struct CartRoute {
-        int fromX, fromZ, toX, toZ, travelFrames, restartFrames;
-    } paths[3] = {
-        {3000, -1500, -4000, 2100, 90, 150},
-        {-2700, -610, 4600, 1050, 60, 120},
-        {-2400, 6000, 1600, -5000, 150, 240}
-    };
-    int i;
-    for (i = 0; i < rotorCount; i++) SetSkeletonDirection(rotors[i]->skeleton, 0, (short)(((tick - 1) * 32) & 4095), 0);
-    for (i = 0; i < 3; i++) {
+    for (int i = 0; i < 3; i++) {
         GuestMover *m = &carts[i];
+        if (m->object != object) continue;
         const struct CartRoute *route = &paths[i];
-        int step = (tick - 1) % route->restartFrames;
-        if (!m->object) continue;
+        int step = frame % route->restartFrames;
         if (step > route->travelFrames) step = route->travelFrames;
-        SetSkeletonPosition(m->object->skeleton,
-            m->origin.vx + 2 * (route->fromX + step * (route->toX - route->fromX) / route->travelFrames), m->origin.vy,
-            m->origin.vz + 2 * (route->fromZ + step * (route->toZ - route->fromZ) / route->travelFrames));
+        pose->position[0] = m->origin.vx + 2 * (route->fromX + step * (route->toX - route->fromX) / route->travelFrames);
+        pose->position[1] = m->origin.vy;
+        pose->position[2] = m->origin.vz + 2 * (route->fromZ + step * (route->toZ - route->fromZ) / route->travelFrames);
     }
-    for (i = 0; i < 2; i++) {
+}
+
+static void CranePose(Object *object, int frame, FlightPose *pose)
+{
+    for (int i = 0; i < 2; i++) {
         GuestMover *m = &claws[i];
+        if (m->object != object) continue;
         int duration, half, start[3], end[3], point[3], axis;
-        if (!m->object) continue;
         duration = (i ? 150 : 120) * m->random / 32767;
         half = duration / 2;
         start[0] = i ? 2000 : -3000; start[1] = 240; start[2] = i ? 20 : -80;
         end[0] = start[0] + (i ? -5000 : 5000) * m->random / 32767;
         end[1] = start[1] + (i ? 0 : 30 * m->random / 32767);
         end[2] = start[2] + (i ? -80 : 80) * m->random / 32767;
+        if (frame > duration) frame = duration;
+        for (axis = 0; axis < 3; axis++) {
+            point[axis] = frame <= half ? start[axis] + frame * (end[axis] - start[axis]) / half
+                : end[axis] + (frame - half) * (start[axis] - end[axis]) / half;
+        }
+        pose->position[0] = m->origin.vx + point[0] * 2;
+        pose->position[1] = m->origin.vy + point[1] * 2;
+        pose->position[2] = m->origin.vz + point[2] * 2;
+    }
+}
+
+static void MoveGuestScenery(int tick)
+{
+    FlightPose p = {0};
+    int i;
+    for (i = 0; i < rotorCount; i++) SetSkeletonDirection(rotors[i]->skeleton, 0, (short)(((tick - 1) * 32) & 4095), 0);
+    for (i = 0; i < 3; i++) {
+        Object *cart = carts[i].object;
+        if (!cart) continue;
+        CartPose(cart, tick - 1, &p);
+        SetSkeletonPosition(cart->skeleton, p.position[0], p.position[1], p.position[2]);
+    }
+    for (i = 0; i < 2; i++) {
+        GuestMover *m = &claws[i];
+        if (!m->object) continue;
+        int duration = (i ? 150 : 120) * m->random / 32767;
         if (m->phase <= duration) {
-            for (axis = 0; axis < 3; axis++) {
-                point[axis] = m->phase <= half ? start[axis] + m->phase * (end[axis] - start[axis]) / half
-                    : end[axis] + (m->phase - half) * (start[axis] - end[axis]) / half;
-            }
-            SetSkeletonPosition(m->object->skeleton, m->origin.vx + point[0] * 2,
-                                 m->origin.vy + point[1] * 2, m->origin.vz + point[2] * 2);
+            CranePose(m->object, m->phase, &p);
+            SetSkeletonPosition(m->object->skeleton, p.position[0], p.position[1], p.position[2]);
         }
         if (++m->phase > duration + 30) {
             m->phase = 0;
@@ -549,6 +603,7 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
         beaconCount = 1;
     }
     Collect(prm, looks ? prmCount : 0, "donkey", pumps, &pumpCount, MAX_PUMPS);
+    auroraSky = sky;
     auroraCount = 0;
     if (looks && sky && PortOriginalTrackClass(PortOriginalTrack()) == 2 &&
         !strcmp(PortOriginalTrackModel(PortOriginalTrack()), "silverstream")) InitGuestAurora(sky);
@@ -574,6 +629,55 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
             object->skeleton->super = cameraPtr->camPos;
         }
     }
+}
+
+extern short startBoomCount;
+extern Object *startBoomObjs[];
+
+static void GantryFrame(Object *object, int tick)
+{
+    if (!object) return;
+    GT4 *faces = (GT4 *)object->primitives;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 4; j++) {
+            CVECTOR *c = &faces[i].colour[j];
+            if (tick < (i+1)*33) c->r = c->g = c->b = 40;
+            else {
+                c->r = i == 2 ? 0 : 255;
+                c->g = i == 0 ? 0 : i == 1 ? 128 : 255;
+                c->b = 0;
+            }
+        }
+    }
+}
+
+void PortOriginalFlightEffects(Object *sky)
+{
+    int i;
+    if (PortOriginalLooks()) {
+        for (i = 0; i < pumpCount; i++)
+            PortFlightEffect(pumps[i], (FlightEffect){"Pump", 4096.0/20, 0, PumpPose});
+        for (i = 0; i < beaconCount; i++)
+            PortFlightEffect(beacons[i], (FlightEffect){"Beacon", 4096.0/140, 0, NULL, BeaconFrame});
+        for (i = 0; i < startBoomCount; i++)
+            PortFlightEffect(startBoomObjs[i], (FlightEffect){"Start lights", 132, 33, NULL, GantryFrame});
+        if (auroraCount) PortFlightEffect(sky, (FlightEffect){"Aurora", 4096, 0, NULL, AuroraFrame});
+    }
+    if (!PortOriginalTrackIs64()) return;
+    for (i = 0; i < rotorCount; i++)
+        PortFlightEffect(rotors[i], (FlightEffect){"Rotor", 128, 0, RotorPose});
+    for (i = 0; i < 3; i++)
+        PortFlightEffect(carts[i].object, (FlightEffect){"Cart", paths[i].restartFrames, 0, CartPose});
+    for (i = 0; i < 2; i++)
+        PortFlightEffect(claws[i].object, (FlightEffect){"Crane", (i ? 150 : 120) * claws[i].random / 32767 + 30, 0, CranePose});
+    for (i = 0; i < SIGN_COUNT; i++) {
+        if (i != SIGN_HOUSING && i != SIGN_FRAME && i != SIGN_CLOSED)
+            PortFlightEffect(signParts[i], (FlightEffect){"Signal pulse", 20, 10, NULL, SignFrame64});
+    }
+    int x, y, ticks, stride;
+    const char *label;
+    for (i = 0; PortOriginalSequence(i, &x, &y, &ticks, &stride, &label); i++)
+        PortFlightPalette(x, y, (FlightEffect){label, ticks, stride, NULL, TextureFrame64});
 }
 
 /* The count before the start (GeneralStartProcs): the gantries' lamps. */

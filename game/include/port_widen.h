@@ -34,6 +34,9 @@ void PortNarrowRecords(const PortRecordTable *table, const void *source, int cou
    32 spare bytes the loaders allocate, and frees source. Returns the new block. */
 void *PortWidenHeapRecords(HeapBlock *heap, const PortRecordTable *table, char *source, int count);
 
+/* Bytes in a PRM primitive, or zero for an unknown type. */
+int PortPrimitiveSize(int type);
+
 /* A PRM image holds, for each object, an Object record, a Skeleton record, the vertices and the
    primitives of several types. PortWidenPrm walks a file image the way LoadPrmCommon does and widens
    only the Object and Skeleton records; vertices and primitives are copied verbatim. Native Object

@@ -25,6 +25,7 @@ static SDL_GLContext context;
 
 PortFlight portFlight;
 static bool looking;
+static float lookTravel;
 
 void PortFlightRelease(void)
 {
@@ -52,6 +53,16 @@ void PortFlightStep(int direction, int key)
     s->frame = SDL_clamp(frame, 0, s->length);
 }
 
+void PortFlightToggleRun(void)
+{
+    FlightRun *r = &portFlight.run;
+    if (!r->count) return;
+    r->active = !r->active;
+    r->restart = r->active;
+    if (r->active) { r->lap = 1; r->distance = 0; }
+    r->scrubbing = 0;
+}
+
 void PortFlightToggle(void)
 {
     FlightStudio *s = &portFlight.studio;
@@ -67,7 +78,10 @@ void PortFlightResetView(void)
     s->yaw = s->sky ? portFlight.yaw : 2.17f;
     s->pitch = s->sky ? portFlight.pitch : .24f;
     s->zoom = 1;
-    if (s->radius > 1 && s->length > 0) {
+    if (s->faceOn) {
+        s->yaw = s->frontYaw;
+        s->pitch = s->frontPitch;
+    } else if (s->radius > 1 && s->length > 0) {
         /* Start broadside to the longest horizontal displacement. A
            head-on projection can hide most of a translating clip. */
         double longest = 0;
@@ -96,6 +110,14 @@ static int FlightEvent(const SDL_Event *event)
         return 1;
     }
     if (!f->active) return 0;
+    if (down && !SDL_TextInputActive(window) && (event->key.scancode == SDL_SCANCODE_P ||
+        (f->pixels && event->key.scancode == SDL_SCANCODE_ESCAPE))) {
+        if (!event->key.repeat) {
+            f->pixels = !f->pixels;
+            f->pinX = -1;
+        }
+        return 1;
+    }
     /* Let Escape dismiss a viewport menu before it can exit the viewer. */
     if (down && event->key.scancode == SDL_SCANCODE_ESCAPE && !f->hidden && DebugUiEvent(event)) return 1;
     FlightStudio *s = &f->studio;
@@ -143,10 +165,19 @@ static int FlightEvent(const SDL_Event *event)
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         if (event->button.button == SDL_BUTTON_RIGHT) {
-            looking = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            /* Relative mode locks the cursor, so ImGui's drag distance
+               alone can't distinguish looking around from a click. */
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                looking = true;
+                lookTravel = 0;
+            } else {
+                if (looking && lookTravel < 3) f->pinX = -1;
+                looking = false;
+            }
             SDL_SetWindowRelativeMouseMode(window, looking);
         }
     } else if (event->type == SDL_EVENT_MOUSE_MOTION && looking) {
+        lookTravel += SDL_fabsf(event->motion.xrel) + SDL_fabsf(event->motion.yrel);
         f->mouseX += event->motion.xrel;
         f->mouseY += event->motion.yrel;
     } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
@@ -158,11 +189,19 @@ static int FlightEvent(const SDL_Event *event)
     case SDL_SCANCODE_RIGHT: f->panRight = down; break;
     case SDL_SCANCODE_UP: f->panUp = down; break;
     case SDL_SCANCODE_DOWN: f->panDown = down; break;
+    case SDL_SCANCODE_R: if (down && !event->key.repeat) PortFlightToggleRun(); break;
+    case SDL_SCANCODE_SPACE: if (down && !event->key.repeat) f->frozen = !f->frozen; break;
     case SDL_SCANCODE_I: if (down && !event->key.repeat) f->inspector = !f->inspector; break;
-    case SDL_SCANCODE_F: if (down) f->seek = f->section; break;
+    case SDL_SCANCODE_F:
+        if (down && f->run.active) f->run.yaw = f->run.pitch = 0;
+        else if (down) f->seek = f->section;
+        break;
     case SDL_SCANCODE_H: if (down && !event->key.repeat) f->hidden = !f->hidden; break;
     case SDL_SCANCODE_HOME: if (down) f->seek = FLIGHT_HOME; break;
-    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_ESCAPE:
+        if (f->run.active) { if (down && !event->key.repeat) PortFlightToggleRun(); break; }
+        /* fall through */
+    case SDL_SCANCODE_RETURN:
         if (down && !event->key.repeat) f->request = 0;
         break;
     case SDL_SCANCODE_GRAVE: case SDL_SCANCODE_TAB: return 0;
