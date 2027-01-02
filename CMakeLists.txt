@@ -160,11 +160,14 @@ add_library(lzma7z STATIC ${LZMA_SOURCES})
 # The port's own tracks (assets/tracks, made by tools/tracks), in the program.
 file(GLOB TRACK_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/tracks/*.trk)
 file(GLOB MENU_LANDMARKS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/landmarks/*.prm)
+file(GLOB CONSOLE_FONTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/fonts/*.ttf)
 set(TRACK_DATA ${CMAKE_BINARY_DIR}/generated/trackdata.c)
+# (A list of the files, rewritten only when it changes: removing a track leaves no newer file to rebuild for.)
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/trackdata.list CONTENT "${TRACK_FILES};${MENU_LANDMARKS};${CONSOLE_FONTS}")
 add_custom_command(OUTPUT ${TRACK_DATA}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
     COMMAND ${CMAKE_COMMAND} -DOUT=${TRACK_DATA} -DDIR=${CMAKE_SOURCE_DIR}/assets/tracks -P ${CMAKE_SOURCE_DIR}/cmake/embed_tracks.cmake
-    DEPENDS ${TRACK_FILES} ${MENU_LANDMARKS} cmake/embed_tracks.cmake VERBATIM)
+    DEPENDS ${CMAKE_BINARY_DIR}/generated/trackdata.list ${TRACK_FILES} ${MENU_LANDMARKS} ${CONSOLE_FONTS} cmake/embed_tracks.cmake VERBATIM)
 add_library(trackdata STATIC ${TRACK_DATA})
 target_include_directories(trackdata PRIVATE ${CMAKE_SOURCE_DIR}/platform)
 # The other archives (zip, rar, tar, gzip, bzip2, xz, zstd): libarchive (BSD), the system's when CMake finds it
@@ -343,7 +346,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES platform/linux/wipeoutxl.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT wipeoutxl)
     install(FILES platform/linux/wipeoutxl.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
             COMPONENT wipeoutxl)
-    install(FILES licenses/THIRD_PARTY.md licenses/libjpeg-turbo.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}
+    install(FILES licenses/THIRD_PARTY.md licenses/libjpeg-turbo.txt licenses/Saira-OFL.txt DESTINATION ${CMAKE_INSTALL_DOCDIR}
             COMPONENT wipeoutxl)
 endif()
 
@@ -358,6 +361,7 @@ if(APPLE AND NOT IOS)
         DEPENDS wipeoutxl ${CMAKE_SOURCE_DIR}/tools/macos_app.py ${CMAKE_SOURCE_DIR}/platform/macos/Info.plist
                 ${CMAKE_SOURCE_DIR}/platform/macos/wipeoutxl.icns ${METAL_LIBRARY}
                 ${CMAKE_SOURCE_DIR}/licenses/libjpeg-turbo.txt
+                ${CMAKE_SOURCE_DIR}/licenses/Saira-OFL.txt
         COMMENT "Wipeout XL.app"
         VERBATIM)
     add_custom_target(macos_app ALL DEPENDS "${MAC_APP}/Contents/Info.plist")

@@ -450,14 +450,17 @@ void initShipData(TrackSection *section, ShipData *shipIndex, ConfigData *option
         goto find_section;
     found_section:;
     }
-    if (PortOriginalTrack() >= 0 && !PortOriginalTrackIsNew()) {
+    if (PortOriginalTrack() >= 0 && !PortOriginalTrackIsNew() && !PortOriginalTrackIsXl()) {
         /* Port: a guest track has boxes painted on its grid, where its own game put its ships: the original
-           Wipeout's eight from four sections behind the line, Wipeout 64's fifteen from three; then by turns two
+           Wipeout's eight from four sections behind the line, Wipeout 64's fifteen from five (a time trial
+           starts 21 further back, behind both of its start lights); then by turns two
            and one section further back, on the track's two faces by turns (the original's first on the second
            face, Wipeout 64's on the first). XL's longer grid goes on behind them the same way. */
         int from64 = PortOriginalTrackIs64();
 
-        for (i = 0; i < (from64 ? 3 : 4); i++) section = section->prevSection.ptr;
+        int behind = !from64 ? 4 : raceType == RACE_TIME_TRIAL ? 26 : 5;
+
+        for (i = 0; i < behind; i++) section = section->prevSection.ptr;
         side = !from64;
         for (i = 0; i < 15; i++) {
             locals.starts[i] = section;
@@ -472,7 +475,7 @@ void initShipData(TrackSection *section, ShipData *shipIndex, ConfigData *option
         for (i = 0; i < 15; i++) {
             locals.starts[i] = section;
             section = section->prevSection.ptr;
-            section = section->prevSection.ptr;
+            if (!PortNewTrackDressed()) section = section->prevSection.ptr; /* Port: its sections are twice as long */
             locals.side[i] = side;
             side ^= 1;
         }

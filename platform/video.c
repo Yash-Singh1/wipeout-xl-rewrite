@@ -26,13 +26,17 @@ static SDL_GLContext context;
 PortFlight portFlight;
 static bool looking;
 static float lookTravel;
+static bool panning;
+static float panX, panY;
 
 void PortFlightRelease(void)
 {
     PortFlight *f = &portFlight;
     f->forward = f->back = f->left = f->right = f->rise = f->fall = f->fast = 0;
     f->panLeft = f->panRight = f->panUp = f->panDown = 0;
-    f->mouseX = f->mouseY = 0;
+    f->mouseX = f->mouseY = f->dragX = f->dragY = 0;
+    f->run.scrubbing = 0;
+    panning = false;
     if (looking) SDL_SetWindowRelativeMouseMode(window, false);
     looking = false;
 }
@@ -59,7 +63,13 @@ void PortFlightToggleRun(void)
     if (!r->count) return;
     r->active = !r->active;
     r->restart = r->active;
-    if (r->active) { r->lap = 1; r->distance = 0; }
+    if (r->active) {
+        r->lap = 1; r->distance = 0;
+        /* Asked to run, it runs: also from a frozen scene, and whatever the free camera was still doing. */
+        portFlight.frozen = portFlight.focus = 0;
+        portFlight.seek = FLIGHT_FREE;
+        PortFlightRelease();
+    }
     r->scrubbing = 0;
 }
 
@@ -106,7 +116,10 @@ static int FlightEvent(const SDL_Event *event)
         return 0;
     }
     if (down && event->key.scancode == SDL_SCANCODE_F6 && (f->menu || f->available || f->active)) {
-        if (!event->key.repeat) f->request = !f->request;
+        if (!event->key.repeat) {
+            if (f->menu) f->nextRace = !f->nextRace;
+            else f->request = !f->request;
+        }
         return 1;
     }
     if (!f->active) return 0;
@@ -136,6 +149,7 @@ static int FlightEvent(const SDL_Event *event)
         }
     }
     if (s->model) {
+        panning = false;
         /* Let the timeline's numeric editor receive modifiers and Enter. */
         if (!down || SDL_TextInputActive(window) || event->key.scancode == SDL_SCANCODE_LCTRL ||
             event->key.scancode == SDL_SCANCODE_RCTRL) return 0;
@@ -175,7 +189,26 @@ static int FlightEvent(const SDL_Event *event)
                 looking = false;
             }
             SDL_SetWindowRelativeMouseMode(window, looking);
+        } else if (event->button.button == SDL_BUTTON_MIDDLE) {
+            int w, h;
+            panning = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && (f->hidden || !f->overTools) &&
+                      f->width > 0 && f->height > 0 && SDL_GetWindowSize(window, &w, &h) && w > 0 && h > 0;
+            if (panning) {
+                panX = event->button.x;
+                panY = event->button.y;
+                f->pickX = 160 + (panX / w - f->pictureX - f->width * .5f) * f->columns / f->width;
+                f->pickY = (panY / h - f->pictureY) * f->lines / f->height;
+                f->pick = FLIGHT_PROBE;
+            }
         }
+    } else if (event->type == SDL_EVENT_MOUSE_MOTION && panning && !looking) {
+        int w, h;
+        if (SDL_GetWindowSize(window, &w, &h) && w > 0 && h > 0) {
+            f->dragX += (event->motion.x - panX) * f->columns / (w * f->width);
+            f->dragY += (event->motion.y - panY) * f->lines / (h * f->height);
+        }
+        panX = event->motion.x;
+        panY = event->motion.y;
     } else if (event->type == SDL_EVENT_MOUSE_MOTION && looking) {
         lookTravel += SDL_fabsf(event->motion.xrel) + SDL_fabsf(event->motion.yrel);
         f->mouseX += event->motion.xrel;
@@ -196,7 +229,7 @@ static int FlightEvent(const SDL_Event *event)
         if (down && f->run.active) f->run.yaw = f->run.pitch = 0;
         else if (down) f->seek = f->section;
         break;
-    case SDL_SCANCODE_H: if (down && !event->key.repeat) f->hidden = !f->hidden; break;
+    case SDL_SCANCODE_H: if (down && !event->key.repeat) { f->hidden = !f->hidden; f->run.scrubbing = 0; } break;
     case SDL_SCANCODE_HOME: if (down) f->seek = FLIGHT_HOME; break;
     case SDL_SCANCODE_ESCAPE:
         if (f->run.active) { if (down && !event->key.repeat) PortFlightToggleRun(); break; }

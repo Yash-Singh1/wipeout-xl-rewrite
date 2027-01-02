@@ -4,6 +4,7 @@
 #include "pad.h"
 #include "../../platform/controls.h" /* Port: button names for the device in use */
 #include "ayrace.h"
+#include "portcourse.h"
 extern signed char activateOT2;
 extern int attractCycles;
 extern short sixTracks;
@@ -88,6 +89,7 @@ int PsxMain(void) { /* Port: was void main(void), noreturn; the platform owns th
     int timeout;
     int musicSelection;
     int startupHidden;
+    int launchedFromAttract = 0;
 
     promptTimer = 0;
     ResetCallback();
@@ -287,6 +289,11 @@ music_done:
                     }
                     SetCdVolume((gameData->musicVolume * 0xFF) / 100);
                     SetSoundVolume((gameData->effectVolume * 0xFF) / 100);
+                    if (PortCourseWanted()) {
+                        raceContext = 0; /* Port: straight to a track chosen in the debug console, as the demonstration goes */
+                        gameType = 2;
+                        goto block_56;
+                    }
                     if (titleFrames >= (titleTimeout * PAL_TIME(0x1E))) {
                         attractCycles++;
                         if (attractCycles >= 3) {
@@ -365,6 +372,10 @@ music_done:
             gameData->actTrackNum = raceTracks[gameData->trackNum];
         } else {
 block_56:
+            if (PortCourseWanted()) { /* Port: a track chosen in the debug console (portcourse.c) */
+                PortCourseLaunch(gameData, launchedFromAttract);
+            }
+            launchedFromAttract = 0;
             trackNo = gameData->actTrackNum;
         }
         gTextureX = 0x140;
@@ -428,11 +439,17 @@ block_56:
             piranhaDone = 0;
         }
         racetidy();
+        PortCourseLeft(gameData);
         gameType = 2;
         if (raceType != championshipType) {
             raceType = 0x63;
         }
         menuRequested = 0;
+        if (PortCourseWanted()) {
+            launchedFromAttract = raceContext == enabled; /* Port: ... from race to race, as a challenge goes */
+            raceContext = 0;
+            goto block_56;
+        }
         if (raceType == championshipType) {
             goto restart_menu;
         }

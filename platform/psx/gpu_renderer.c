@@ -46,6 +46,7 @@
 #include "../flight.h"
 #include "../hdtex.h"
 #include "../link.h"
+#include "../n64look.h"
 #include "../platform.h"
 #include "../settings.h"
 
@@ -1108,6 +1109,14 @@ static void FindHd(const GpuDrawState *state, const GpuVertex *vertices, int cou
     int at[4], i;
 
     memset(primitiveHd, 0, sizeof(primitiveHd));
+    if (N64_TILED(state->dither)) {
+        /* Wipeout 64's texture on its page (n64look.h) */
+        primitiveHdTexels[0] = (int16_t)state->windowMaskX;
+        primitiveHdTexels[1] = (int16_t)state->windowMaskY;
+        primitiveHdTexels[2] = (int16_t)state->windowOffsetX;
+        primitiveHdTexels[3] = (int16_t)state->windowOffsetY;
+        return;
+    }
     if (!state->textured || (state->depth > 2 && state->depth != 3)) {
         return;
     }
@@ -1191,6 +1200,12 @@ static void Add(const GpuVertex *v)
     /* (the vertex shader's: a polygon seen from behind; the blending) */
     out->mode[3] = (uint8_t)((v->backFacing || v->exactDepth) |
                            (primitiveState.hudColourOverlay != 0) << 1 | (primitiveState.semi + 1) << 4);
+    if (N64_TILED(primitiveState.dither)) {
+        out->window[0] = (uint8_t)N64_EDGE_X(primitiveState.dither);
+        out->window[1] = (uint8_t)N64_EDGE_Y(primitiveState.dither);
+        out->window[2] = 0;
+        out->window[3] = 255; /* (no texture window has this) */
+    }
     memcpy(out->hd, primitiveHd, sizeof(out->hd));
     memcpy(out->hdTexels, primitiveHdTexels, sizeof(out->hdTexels));
 }

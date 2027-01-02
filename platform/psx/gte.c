@@ -901,7 +901,7 @@ static uint32_t RecordPrecise(uint32_t sxy, float x, float y, float z)
    is behind them showed through the hairline (the grass through Valparaiso's cave, between the cave and the track);
    drawn as the one, they meet exactly. What moves with a ship keeps its own (between frames it goes as the ship
    goes). The record, or -1. */
-static int32_t SameCorner(uint32_t sxy, float x, float y, float z, uint64_t key)
+static int32_t SameCorner(uint32_t sxy, float x, float y, float z, uint64_t key, const GtePrecise *scenery)
 {
     int dx, dy;
 
@@ -919,9 +919,19 @@ static int32_t SameCorner(uint32_t sxy, float x, float y, float z, uint64_t key)
             for (index = slot ? slot->latest : -1, n = 0; index >= 0 && n < 8; index = records[index].previous, n++) {
                 const GtePrecise *p = &records[index].value;
 
-                if (p->background == backgroundOn && p->exact == exactOn && fabsf(p->x - x) <= 0.25f &&
+                if (p != scenery && p->background == backgroundOn && p->exact == exactOn && fabsf(p->x - x) <= 0.25f &&
                     fabsf(p->y - y) <= 0.25f && fabsf(p->z - z) <= z / 1024.0f &&
                     (p->key & GTE_KEY_MOVING) == (key & GTE_KEY_MOVING)) {
+                    if (scenery) {
+                        /* Far away, distinct layers fit inside the pixel and depth tolerances.
+                           Allow only the few units lost to mesh and transform rounding. */
+                        float vx = p->view[0] - scenery->view[0];
+                        float vy = p->view[1] - scenery->view[1];
+                        float vz = p->view[2] - scenery->view[2];
+                        if (vx * vx + vy * vy + vz * vz > 4.0f * 4.0f) {
+                            continue;
+                        }
+                    }
                     return index;
                 }
             }
@@ -940,6 +950,23 @@ static int32_t HandleRecord(uint32_t handle)
         return -1;
     }
     return (int32_t)index - 1;
+}
+
+void GteJoinSceneryCorner(uint32_t handle)
+{
+    int32_t index = HandleRecord(handle);
+    if (index < 0) {
+        return;
+    }
+    PreciseRecord *record = &records[index];
+    GtePrecise *p = &record->value;
+    int32_t same = SameCorner(record->key, p->x, p->y, p->z, p->key, p);
+
+    /* Keep the packet's own integer position and binding. Share both the
+       projection and its history so intermediate pictures meet there too. */
+    if (same >= 0) {
+        *p = records[same].value;
+    }
 }
 
 static uint32_t BindingSlot(const void *address)
@@ -1400,7 +1427,7 @@ static void Rtp(int v, int last, int sf)
             float px = (float)(c[OFX] / 65536.0 + x * h / z);
             float py = (float)(c[OFY] / 65536.0 + y * h / z);
             if (px > -1024.0f && px < 1024.0f && py > -1024.0f && py < 1024.0f) {
-                int32_t same = SameCorner((uint32_t)gte.data[SXY2], px, py, (float)z, pendingKey[v]);
+                int32_t same = SameCorner((uint32_t)gte.data[SXY2], px, py, (float)z, pendingKey[v], NULL);
 
                 sxyHandle[2] = RecordPrecise((uint32_t)gte.data[SXY2], px, py, (float)z);
                 if (sxyHandle[2] && same >= 0) {

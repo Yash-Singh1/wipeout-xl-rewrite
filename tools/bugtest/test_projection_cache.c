@@ -66,8 +66,35 @@ static void DenseCollisions(void)
     GteClearPrecise();
 }
 
+/* Terramax's adjacent mountain pieces have separately rounded copies of
+   each edge. The copies can even fall in different integer pixel bins. */
+static void ScenerySeam(void)
+{
+    GtePrecise a, b;
+    uint32_t xy = (102u << 16) | 187;
+    GteKeyNext(0, 1);
+    uint32_t first = GteRecordProjection(xy, 187.19f, 102.001f, 38421, 1);
+    GteRecordView(first, 6530, -4322, 38421);
+    GteKeyNext(0, 2);
+    uint32_t other = GteRecordProjection(xy - 65536, 187.195f, 101.999f, 38423, 1);
+    GteRecordView(other, 6531, -4323, 38423);
+    GteJoinSceneryCorner(other);
+    assert(GtePreciseOf(first, &a) && GtePreciseOf(other, &b));
+    assert(a.x == b.x && a.y == b.y && a.z == b.z);
+    assert(a.key == b.key && !memcmp(a.view, b.view, sizeof(a.view)));
+
+    /* Within the same screen and relative depth tolerances, but separate in 3D. */
+    GteKeyNext(0, 3);
+    uint32_t layer = GteRecordProjection(xy, a.x, a.y, a.z + 12, 1);
+    GteRecordView(layer, 6532, -4323, 38433);
+    GteJoinSceneryCorner(layer);
+    assert(GtePreciseOf(layer, &b) && b.key == 3 && b.z == a.z + 12);
+    GteClearPrecise();
+}
+
 int main(void)
 {
+    ScenerySeam();
     DenseCollisions();
     uint32_t packets[128] = {0}, handles[128] = {0};
     for (int step = 0; step < 20000; step++) {

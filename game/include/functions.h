@@ -565,6 +565,7 @@ void buildFixedPad(struct PadPacket *pad);
 void buildGameKeyPad(struct PadPacket *pad, ControlInput *control);
 
 /* droid.c */
+void DrawRescueDroid(RescueData *d, Object **shapes);
 void InitRescueDroid(RescueData *rescueDroid, Object **shipShapes, ShipData *shipIndex);
 void SetDroidVectors(RescueData *d, Object **shapes);
 void UpdateDroidCircle(RescueData *d, ShipData *ship, Object **shapes);

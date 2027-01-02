@@ -21,6 +21,7 @@
 #include "../../include/pad.h"
 #include "../../include/port_platform.h"
 #include "../../../platform/controls.h"
+#include "portcourse.h"
 
 extern int currMenu;
 extern MenuEntry *menu;
@@ -1669,6 +1670,15 @@ static void QuitQuestion(u_short keys)
 
 /* ---- the menus ---- */
 
+static void SaveSelections(const ConfigData *config)
+{
+    savedRaceSelection = menu[PC_MENU_RACE_TYPE].selection;
+    savedTeamSelection = menu[PC_MENU_TEAM].selection;
+    savedClassSelection = menu[PC_MENU_CLASS].selection;
+    savedTrackSelection = menu[PC_MENU_VECTOR + (config->shipClass & 3)].selection;
+    savedMainSelection = menu[PC_MENU_MAIN].selection;
+}
+
 int PcMenuControl(ConfigData *config, int timeout)
 {
     int inputDelay = 2, attractMode = 0, idleCount = 0, steps, i;
@@ -1806,12 +1816,8 @@ int PcMenuControl(ConfigData *config, int timeout)
                 Sound(SOUND_MENU_SELECT);
             }
             if (currMenu == PC_MENU_MAIN && menu[currMenu].selection == 3) {
-                savedRaceSelection = menu[PC_MENU_RACE_TYPE].selection;
                 leaving = 1;
-                savedTeamSelection = menu[PC_MENU_TEAM].selection;
-                savedClassSelection = menu[PC_MENU_CLASS].selection;
-                savedTrackSelection = menu[PC_MENU_VECTOR + (config->shipClass & 3)].selection;
-                savedMainSelection = menu[PC_MENU_MAIN].selection;
+                SaveSelections(config);
             } else if (menu[currMenu].numOptions) {
                 PcCopyGameData(config, 1);
                 currMenu = menu[currMenu].options[menu[currMenu].selection].nextMenu;
@@ -1845,7 +1851,11 @@ int PcMenuControl(ConfigData *config, int timeout)
                 quitAsked ^= 1;
             }
         }
-        if (currMenu == PC_MENU_MAIN && !quitAsked) {
+        if (!leaving && PortCourseWanted()) {
+            /* Port: a track chosen in the debug console: out of the menus to it (portcourse.c) */
+            SaveSelections(config);
+            leaving = 1;
+        } else if (currMenu == PC_MENU_MAIN && !quitAsked) {
             if (keysDown) {
                 idleCount = 0;
             } else {

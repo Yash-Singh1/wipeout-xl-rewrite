@@ -1,6 +1,7 @@
 #include "functions.h"
 #include "track.h"
 #include "racectrl.h"
+#include "portfar.h"
 #define TrackVersion 8
 extern Object     **trackObjects;
 extern int          raceType;
@@ -81,6 +82,7 @@ void DrawLandscape(ShipData *playerShip, TrackCamera *camera)
     /* Concept scenery has solid layers. A two-percent depth allowance
        lets their supports draw through the front at a distance. */
     PortExactDepth(PortOriginalTrackIsNew());
+    PortTwinsDrawing(1);
     section = camera->section;
     if (section->objectCount > 0) {
         centre.vx = 0;
@@ -109,6 +111,7 @@ void DrawLandscape(ShipData *playerShip, TrackCamera *camera)
             }
         }
     }
+    PortTwinsDrawing(0);
     PortExactDepth(0);
     waveIndex++;
 }

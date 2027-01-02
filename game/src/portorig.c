@@ -17,6 +17,9 @@
 #include "portorig.h"
 #include "portnew.h"
 #include "racectrl.h"
+#include "port_widen.h"
+#include "sparks.h"
+#include "../../platform/n64look.h"
 #include <math.h>
 
 extern s32       raceType;
@@ -33,16 +36,22 @@ extern Texture  *textureTable[];
 #define CONCEPT_OPTION 5 /* the port's own (portnew.c) */
 
 extern short     pitLaneSection1[], pitLaneSection2[];
+extern TrackData *track;
+extern int       attractShip, snowCount;
+
+/* Wipeout 64's tracks: the section before the pit lane where its arrow hangs, and whether that points left. */
+static const struct { short section, left; } pitSigns64[] = {{6, 0}, {6, 0}, {6, 1}, {6, 0}, {15, 1}, {6, 1}, {358, 1}};
+#define KNOWN64(i) ((i) >= 0 && (i) < 7)
 
 /* A line's tracks: its first guest and how many. */
 static int LineFirst(int option)
 {
-    return option == WIPEOUT_OPTION ? PortNewTrackCount() : 0;
+    return option == WIPEOUT_OPTION ? 0 : PortOriginalTrackCount();
 }
 
 static int LineCount(int option)
 {
-    return option == WIPEOUT_OPTION ? PortOriginalTrackCount() - PortNewTrackCount() : PortNewTrackCount();
+    return option == WIPEOUT_OPTION ? PortOriginalTrackCount() : PortNewTrackCount();
 }
 
 static int LineOffered(int option)
@@ -72,6 +81,7 @@ void PortOriginalChoose(int index)
         droidPickTable.value[HOST_TRACK] = (short)PortOriginalStartLine();
         pitLaneSection1[HOST_TRACK] = savedPit[0];
         pitLaneSection2[HOST_TRACK] = savedPit[1];
+        if (KNOWN64(PortOriginal64Index())) droidPickTable.value[HOST_TRACK] = pitSigns64[PortOriginal64Index()].section;
         if (PortOriginalTrackIsNew()) {
             /* its pit lane: the two sections of the road it leaves from, and the droid's arrow before them */
             int pit = PortNewTrackPit(0);
@@ -198,6 +208,21 @@ static Object *originalModels[GUEST_MODELS];
 static int originalModelCount;
 void LoadModel(Object **modelShapes, char *fileName);
 
+/* The port's own tracks' models, loaded when the menus first offer them: as they open, or once the player turns the
+   tracks on in the debug console. */
+#define CONCEPT_MODELS 17 /* (NEW_TRACK_LIMIT, and a NULL after them) */
+static Object *conceptModels[CONCEPT_MODELS];
+
+static void ConceptModelsLoad(void)
+{
+    if (!conceptModels[0] && PortNewHasModels()) {
+        HeapBlock *before = heap;
+
+        LoadModel(conceptModels, "newtrk");
+        heap = before;
+    }
+}
+
 static short pictureBase = -1; /* the original's pictures of its circuits: the first's texture, or -1 */
 
 void PortOriginalModelsLoad(void)
@@ -206,7 +231,11 @@ void PortOriginalModelsLoad(void)
 
     originalModelCount = 0;
     memset(originalModels, 0, sizeof(originalModels));
+    memset(conceptModels, 0, sizeof(conceptModels));
     pictureBase = -1;
+    if (PortNewTrackCount()) {
+        ConceptModelsLoad();
+    }
     if (PortOriginalHasPictures()) {
         pictureBase = (short)TextureTableCount;
         LoadCmpFiles(LoadCompressedTextureSequence("c:\\wipeout2\\common\\origpics.cmp"));
@@ -253,15 +282,14 @@ int PortOriginalDrawPicture(int index, int x, int y)
 Object *PortOriginalModel(int index)
 {
     const char *name = PortOriginalTrackModel(index);
-    int i, concepts;
+    int i;
 
-    /* MenuModels puts one model per Concept track first. Keep their names
-       separate from the disc models, which can share a name across classes. */
-    concepts = PortNewTrackCount();
-    if (index >= 0 && index < concepts) {
-        return index < originalModelCount ? originalModels[index] : NULL;
+    /* (the port's own by their place, not their names, which the discs' could share) */
+    if (index >= PortOriginalTrackCount()) {
+        ConceptModelsLoad();
+        return conceptModels[index - PortOriginalTrackCount()];
     }
-    for (i = concepts; name && i < originalModelCount; i++) {
+    for (i = 0; name && i < originalModelCount; i++) {
         if (!strncmp(originalModels[i]->name, name, 15)) {
             return originalModels[i];
         }
@@ -277,6 +305,19 @@ void PortOriginalMenuRestore(MenuSelection *selection)
     if (PortOriginalTrack() >= 0 && LineOffered(option)) {
         selection->current = (short)option;
         selection->trackSelection = (short)(PortOriginalTrack() - LineFirst(option));
+    }
+}
+
+/* In the menus, every frame: the player turned the port's own tracks off (the debug console) with one of them chosen.
+   The next race is then on the first XL track. */
+void PortOriginalMenuCheck(ConfigData *config)
+{
+    if (PortOriginalTrackIsNew() && !PortNewTrackCount()) {
+        PortOriginalChoose(-1);
+        config->shipClass = 0;
+        config->trackNum = HOST_TRACK;
+        config->actTrackNum = HOST_FOLDER;
+        menu[MENU_RACING_CLASS].selection = menu[MENU_VECTOR_TRACK].selection = 0;
     }
 }
 
@@ -439,6 +480,26 @@ static Object *rotors[3], *signParts[SIGN_COUNT];
 static int rotorCount;
 static GuestMover carts[3], claws[2];
 static uint32_t sceneryRandom;
+#define MAX_TURBINES 13
+static Object *turbines[MAX_TURBINES];
+static int turbineCount;
+
+/* Dyroness's turbines roll about one axis, the first eight one way and the rest the other. */
+#define TURBINE_HEADING 158
+#define TURBINE_SPEED 75
+static int TurbineRoll(int i, int tick)
+{
+    return ((i < 8 ? TURBINE_SPEED : -TURBINE_SPEED) * tick) & 4095;
+}
+
+static void TurbinePose(Object *object, int tick, FlightPose *pose)
+{
+    for (int i = 0; i < turbineCount; i++)
+        if (turbines[i] == object) {
+            pose->rotation[1] = -TURBINE_HEADING * (360.0 / 4096);
+            pose->rotation[2] = -TurbineRoll(i, tick) * (360.0 / 4096);
+        }
+}
 
 static int CraneRandom(void)
 {
@@ -485,7 +546,7 @@ static void CartPose(Object *object, int frame, FlightPose *pose)
         int step = frame % route->restartFrames;
         if (step > route->travelFrames) step = route->travelFrames;
         pose->position[0] = m->origin.vx + 2 * (route->fromX + step * (route->toX - route->fromX) / route->travelFrames);
-        pose->position[1] = m->origin.vy;
+        pose->position[1] = m->origin.vy - 300; /* (the game lifts them 150 of its units) */
         pose->position[2] = m->origin.vz + 2 * (route->fromZ + step * (route->toZ - route->fromZ) / route->travelFrames);
     }
 }
@@ -518,6 +579,7 @@ static void MoveGuestScenery(int tick)
     FlightPose p = {0};
     int i;
     for (i = 0; i < rotorCount; i++) SetSkeletonDirection(rotors[i]->skeleton, 0, (short)(((tick - 1) * 32) & 4095), 0);
+    for (i = 0; i < turbineCount; i++) SetSkeletonDirectionHPR(turbines[i]->skeleton, TURBINE_HEADING, 0, (short)TurbineRoll(i, tick));
     for (i = 0; i < 3; i++) {
         Object *cart = carts[i].object;
         if (!cart) continue;
@@ -539,13 +601,151 @@ static void MoveGuestScenery(int tick)
     }
 }
 
+/* Qoron IV's vents throw up sparks, five a frame from any of them. They have a table and numbers of their own, so
+   that the race's are left alone. */
+#define MAX_VENTS 64
+static Object *vents[MAX_VENTS];
+static int ventCount, sparkSeed = 0x2468ace, sparkSlot;
+static SParticle sparks[PARTICLE_COUNT];
+
+void Port64Sparks(int advance)
+{
+    if (!ventCount || !PortOriginalTrackIs64()) return;
+    if (advance) {
+        int seed = attractShip, slot = snowCount;
+        attractShip = sparkSeed;
+        snowCount = sparkSlot;
+        for (int i = 0; i < 5; i++) {
+            const int *at = vents[newRand() % ventCount]->skeleton->relative.t;
+            VECTOR from = {at[0], at[1], at[2], 0};
+            AddPitParticles(sparks, 1, &from, 100);
+        }
+        sparkSeed = attractShip;
+        sparkSlot = snowCount;
+        attractShip = seed;
+        snowCount = slot;
+    }
+    AsmDrawParticles(sparks, cameraPtr->camPos, !advance);
+}
+
+/* Most of Qoron IV runs through caves, where Wipeout 64 draws no sky. The sections are by the way the ship faces.
+   (It also skips the sky in some tunnels of other tracks, where that only saves drawing. Those keep theirs.) */
+static const struct { short from, to, forward; } caves64[] = {
+    {0, 153, 1}, {202, 457, 1}, {0, 159, 0}, {219, 457, 0}};
+
+/* In Qoron IV's caves a dark teal glow fades down to black in the sky's place. */
+static Object caveSky;
+static SVECTOR caveCorners[3 * 12];
+static G4 caveBands[2 * 12];
+
+static void MakeCaveSky(Object *sky)
+{
+    static const int heights[3] = {-600, -208, 36};
+    static const CVECTOR glow = {0, 60, 51, 0}, black = {0, 0, 0, 0};
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 12; c++) {
+            double a = c * 2 * M_PI / 12;
+            caveCorners[r * 12 + c] = (SVECTOR){(short)lround(sin(a) * 2560), (short)(heights[r] * 16),
+                                                (short)lround(cos(a) * 2560), 0};
+            if (r < 2) {
+                short at = (short)(r * 12 + c), next = (short)(r * 12 + (c + 1) % 12);
+                caveBands[at] = (G4){TypeG4, 0, {at, next, (short)(at + 12), (short)(next + 12)},
+                                     {glow, glow, r ? black : glow, r ? black : glow}};
+            }
+        }
+    caveSky = *sky;
+    caveSky.vertices = caveCorners;
+    caveSky.vertexCount = 3 * 12;
+    caveSky.primitives = (Primitive *)caveBands;
+    caveSky.primitiveCount = 2 * 12;
+    caveSky.extent = 12000;
+}
+
+Object *Port64Sky(Object *sky, int section, int forward)
+{
+    if (!caveSky.vertices || PortOriginal64Index() != 1) return sky;
+    for (unsigned i = 0; i < sizeof(caves64) / sizeof(caves64[0]); i++)
+        if (caves64[i].forward == !!forward && section >= caves64[i].from && section <= caves64[i].to) return &caveSky;
+    return sky;
+}
+
+/* Near the road the viewer's camera sees the sky a ship there would. */
+Object *Port64ViewSky(Object *sky, TrackCamera *camera)
+{
+    if (!caveSky.vertices) return sky;
+    const TrackSection *s = camera->section, *next = s->nextSection.ptr;
+    const int *eye = camera->camPos->relative.t; /* (negated) */
+    double heading = camera->hdg * (2 * M_PI / 4096);
+    double x = s->centre.vx + eye[0], y = s->centre.vy + eye[1], z = s->centre.vz + eye[2];
+    if (x * x + y * y + z * z > 6000.0 * 6000.0) return sky;
+    return Port64Sky(sky, s->secNo, sin(heading) * (next->centre.vx - s->centre.vx) +
+                                    cos(heading) * (next->centre.vz - s->centre.vz) >= 0);
+}
+
+/* On three tracks the rescue droid leaves the grid another way, clear of the scenery. */
+int Port64DroidTurn(int *climb)
+{
+    int course = PortOriginal64Index();
+    if (course == 4) {
+        *climb = -200;
+        return 0;
+    }
+    return course == 2 || course == 3 ? 8 : -8;
+}
+
+/* Dyroness's turbines are the last models of its scenery (platform/original.c). Four of its own are "turbot...". */
+static void CollectTurbines(Object *scene)
+{
+    Object *object;
+    int count = 0;
+    for (object = scene; object; object = object->next) count++;
+    for (object = scene; object; object = object->next, count--)
+        if (count <= MAX_TURBINES && !strncmp(object->name, "turb", 4) && strncmp(object->name, "turbot", 6))
+            turbines[turbineCount++] = object;
+}
+
+/* Wipeout 64's start lights: two housings over the grid, 13 and 22 sections behind the line, each with a radar that
+   sweeps once every twelve ticks and turns from red to green with the count. The model's first polygon is the
+   screen; the 16th and 19th of the housing, under its wings, are lamps that pulse red. */
+#define LIGHT_STAGE 33 /* ticks of each of the count's stages */
+static Object lights64[2];
+static Skeleton lightPoses[2];
+static int lightCount64, lightTick, lightStage, lightFrame;
+static void PlaceLights64(Object *model);
+
+static void LightLamps64(Object *object, int tick)
+{
+    /* (the game steps its phase 140 for each of the two lights, which share their colours) */
+    int red = (rsin((tick * 280) & 4095) >> 5) + 128;
+    Poly p = {.prim = object->primitives};
+
+    for (int i = 0; i < (u_short)object->primitiveCount; i++) {
+        int quad = p.prim->type == TypeGT4;
+        for (int k = 0; quad && (i == 16 || i == 19) && k < 4; k++) {
+            p.gt4->colour[k].r = (u_char)(red > 255 ? 255 : red);
+            p.gt4->colour[k].g = p.gt4->colour[k].b = 40;
+        }
+        p.ptr += quad ? sizeof(GT4) : sizeof(GT3);
+    }
+}
+
+static void LightFrame64(Object *object, int tick)
+{
+    if (!object) {
+        PortOriginalLight(lightStage, lightFrame);
+        return;
+    }
+    PortOriginalLight(tick / LIGHT_STAGE < 4 ? tick / LIGHT_STAGE : 3, tick);
+    LightLamps64(object, tick);
+}
+
 static Object *guestScene;
 static TrackSection *boardSections[8];
 static int boardHeights[8], boardTops[8], boardBottoms[8], boardScales[8], boardCount;
 
 int PortOriginalLooks(void)
 {
-    return PortOriginalTrack() >= 0 && !PortOriginalTrackIs64() && !PortOriginalTrackIsNew();
+    return PortOriginalTrack() >= 0 && !PortOriginalTrackIs64() && !PortOriginalTrackIsNew() && !PortOriginalTrackIsXl();
 }
 
 int PortOriginalEightShips(void)
@@ -553,21 +753,65 @@ int PortOriginalEightShips(void)
     return PortOriginalLooks() && gameType == 2 && raceType != 1;
 }
 
-/* Wipeout 64 keeps its sky heights in its code, not its data. Place the model's lower rim at the camera's
-   height, so that it fills
-   all above the horizon: placed by the track's heights, it hung thousands of units above some tracks' cameras and
-   the black background showed below it (Velocitar's and Qoron IV's walls of panels missing, popping in). */
+/* A Wipeout 64 track drawn as that game draws it (platform/n64look.h, platform/original.c). */
+#define MATERIALS 4096
+
+/* The track's surface textures, just loaded from `first` on. */
+void Port64Library(int first, int end)
+{
+    PortN64Materials(PortOriginalTrackIs64());
+    PortN64Scene(PortOriginalTrackIs64());
+    if (!PortOriginalTrackIs64()) return;
+    for (int i = first; i < end; i++) textureTable[i]->tsb |= N64_PAGE_SHADE;
+}
+
+void Port64Scene(Object *object)
+{
+    /* A material serves every polygon alike on one texture, so it is that texture's alone. */
+    static short given[MATERIALS];
+
+    if (!PortOriginalTrackIs64()) return;
+    memset(given, 0xFF, sizeof(given));
+    for (; object; object = object->next) {
+        Poly p = {.prim = object->primitives};
+        for (int i = 0; i < (u_short)object->primitiveCount; i++) {
+            int type = p.prim->type, size = PortPrimitiveSize(type);
+            if (!size) break;
+            if ((type == TypeFT3 || type == TypeGT3 || type == TypeFT4 || type == TypeGT4) && (p.f3->flag & N64_PRIM)) {
+                int quad = type == TypeFT4 || type == TypeGT4;
+                /* (GT3 and GT4 begin as FT3 and FT4 do) */
+                short *tsb = quad ? &p.ft4->tsb : &p.ft3->tsb, *pad = quad ? &p.ft4->pad1 : &p.ft3->pad1;
+                Texture *t = textureTable[quad ? p.ft4->texture : p.ft3->texture];
+                u_char *uv = (u_char *)(quad ? &p.ft4->u0 : &p.ft3->u0);
+                int number = ((u_char *)pad)[0] << 8 | ((u_char *)pad)[1]; /* (left big-endian) */
+                N64Material m;
+
+                *tsb |= N64_PAGE_SHADE;
+                if ((p.f3->flag & N64_PRIM_MATERIAL) && number < MATERIALS && PortOriginalMaterial(number, &m)) {
+                    if (given[number] < 0) {
+                        m.x = t->u0 & 255;
+                        m.y = t->v0 & 255;
+                        given[number] = (short)PortN64Material(&m);
+                    }
+                    if (given[number] >= 0) {
+                        for (int k = 0; k < (quad ? 4 : 3); k++) {
+                            uv[2 * k] -= t->u0;
+                            uv[2 * k + 1] -= t->v0;
+                        }
+                        *tsb |= N64_PAGE_MATERIAL;
+                        *pad = given[number];
+                    }
+                }
+            }
+            p.ptr += size;
+        }
+    }
+}
+
+/* Wipeout 64's sky is made about the eye (platform/original.c). */
 void PortOriginalPlaceSky(Object *sky)
 {
-    int i, lowest = 0;
-
-    if (!PortOriginalTrackIs64()) {
-        return;
-    }
-    for (i = 0; i < (u_short)sky->vertexCount; i++) {
-        if (sky->vertices[i].vy > lowest) lowest = sky->vertices[i].vy; /* (y grows downward) */
-    }
-    SetSkeletonPosition(sky->skeleton, 0, -lowest, 0);
+    if (PortOriginalTrackIs64()) SetSkeletonPosition(sky->skeleton, 0, 0, 0);
 }
 
 static void Collect(Object **prm, short prmCount, const char *name, Object **found, int *count, int max)
@@ -608,7 +852,9 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
     if (looks && sky && PortOriginalTrackClass(PortOriginalTrack()) == 2 &&
         !strcmp(PortOriginalTrackModel(PortOriginalTrack()), "silverstream")) InitGuestAurora(sky);
     sceneryFrame = 0;
-    rotorCount = 0;
+    rotorCount = turbineCount = ventCount = 0;
+    lightCount64 = lightTick = lightStage = lightFrame = 0;
+    caveSky.vertices = NULL;
     memset(carts, 0, sizeof(carts)); memset(claws, 0, sizeof(claws));
     memset(signParts, 0, sizeof(signParts));
     if (PortOriginalTrackIs64()) {
@@ -616,6 +862,13 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
         int i, base = TextureTableCount;
         sceneryRandom = 0x12345678;
         Collect(prm, prmCount, "rot", rotors, &rotorCount, 3);
+        if (PortOriginal64Index() == 3) CollectTurbines(guestScene);
+        if (PortOriginal64Index() == 1) {
+            Collect(prm, prmCount, "fart", vents, &ventCount, MAX_VENTS);
+            ClearParticleTable(sparks);
+            MakeCaveSky(sky);
+        }
+        for (i = 0; i < turbineCount; i++) SetSkeletonDirectionHPR(turbines[i]->skeleton, TURBINE_HEADING, 0, 0);
         FindMover(prm, prmCount, "C_CART_1", &carts[0]);
         FindMover(prm, prmCount, "C_CART_2", &carts[1]);
         FindMover(prm, prmCount, "M_CART_4", &carts[2]);
@@ -624,10 +877,12 @@ void PortOriginalSceneInit(Object **prm, short prmCount, Object *sky)
         for (i = 0; i < 2; i++) if (claws[i].object) claws[i].random = CraneRandom();
         LoadCmpFiles(LoadCompressedTextureSequence("\\w64sign.cmp"));
         object = LoadPrm("\\w64sign.prm", (short)base);
+        Port64Scene(object);
         for (i = 0; object && i < SIGN_COUNT; i++, object = object->next) {
             signParts[i] = object;
             object->skeleton->super = cameraPtr->camPos;
         }
+        if (object) PlaceLights64(object);
     }
 }
 
@@ -666,10 +921,14 @@ void PortOriginalFlightEffects(Object *sky)
     if (!PortOriginalTrackIs64()) return;
     for (i = 0; i < rotorCount; i++)
         PortFlightEffect(rotors[i], (FlightEffect){"Rotor", 128, 0, RotorPose});
+    for (i = 0; i < turbineCount; i++)
+        PortFlightEffect(turbines[i], (FlightEffect){"Turbine", 4096.0 / TURBINE_SPEED, 0, TurbinePose});
     for (i = 0; i < 3; i++)
         PortFlightEffect(carts[i].object, (FlightEffect){"Cart", paths[i].restartFrames, 0, CartPose});
     for (i = 0; i < 2; i++)
         PortFlightEffect(claws[i].object, (FlightEffect){"Crane", (i ? 150 : 120) * claws[i].random / 32767 + 30, 0, CranePose});
+    for (i = 0; i < lightCount64; i++)
+        PortFlightEffect(&lights64[i], (FlightEffect){"Start lights", 4 * LIGHT_STAGE, LIGHT_STAGE, NULL, LightFrame64});
     for (i = 0; i < SIGN_COUNT; i++) {
         if (i != SIGN_HOUSING && i != SIGN_FRAME && i != SIGN_CLOSED)
             PortFlightEffect(signParts[i], (FlightEffect){"Signal pulse", 20, 10, NULL, SignFrame64});
@@ -879,6 +1138,7 @@ int PortOriginalDrawDroid(TrackSection *section, int texture, int mirrored, int 
     /* N64 vertex intensity 255 is unmodulated; the PS1's equivalent is 128. */
     int heading, colour = tick % 20 < 10 ? 128 : 64;
     if (!PortOriginalTrackIs64() || !body) return 0;
+    if (texture == 3 && KNOWN64(PortOriginal64Index())) mirrored = !pitSigns64[PortOriginal64Index()].left;
     panel = signParts[texture == 0 ? SIGN_START : texture == 1 ? SIGN_FINISH :
                       texture == 2 ? SIGN_CHECKPOINT : mirrored ? SIGN_RIGHT : SIGN_LEFT];
     if (!panel) return 0;
@@ -910,6 +1170,47 @@ int PortOriginalDrawDroid(TrackSection *section, int texture, int mirrored, int 
     PortInterpInstance(section->secNo);
     PortFarObject(panel);
     PortInterpInstance(-1);
+    return 1;
+}
+
+static void PlaceLights64(Object *model)
+{
+    TrackSection *section = NULL;
+    for (int i = 0; i < track->sectionCount && !section; i++)
+        if (track->sections[i].secNo == startLinePos[HOST_FOLDER]) section = &track->sections[i];
+    if (!section) return;
+    for (int back = 1; lightCount64 < 2; back++) {
+        section = section->prevSection.ptr;
+        if (back != 13 && back != 22) continue;
+        TrackSection *before = section->prevSection.ptr;
+        Object *light = &lights64[lightCount64];
+        Skeleton *pose = &lightPoses[lightCount64++];
+        *light = *model;
+        *pose = *model->skeleton;
+        light->next = NULL;
+        light->skeleton = pose;
+        pose->super = cameraPtr->camPos;
+        SignDirection64(pose, 4096 - SignAngle64(section->centre.vx - before->centre.vx,
+                                                 section->centre.vz - before->centre.vz));
+        SetSkeletonPosition(pose, section->centre.vx, section->centre.vy - 2000, section->centre.vz);
+    }
+}
+
+/* The start lights at `countdown` of the race's count (the thresholds are XL's own). */
+int Port64Lights(int countdown, int advance)
+{
+    if (!lightCount64 || !PortOriginalTrackIs64()) return 0;
+    if (advance) {
+        lightStage = countdown >= REGION(67, 84) ? 0 : countdown >= REGION(34, 42) ? 1 : countdown > 0 ? 2 : 3;
+        lightFrame = lightTick++;
+        LightLamps64(&lights64[0], lightTick);
+    }
+    PortOriginalLight(lightStage, lightFrame);
+    for (int i = 0; i < lightCount64; i++) {
+        lights64[i].skeleton->update = 1;
+        AsmDrawObject(&lights64[i], cameraPtr->camPos, 0);
+        PortFarObject(&lights64[i]);
+    }
     return 1;
 }
 

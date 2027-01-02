@@ -114,6 +114,10 @@ if [ "${WIPEOUT_TEST_GL:-0}" = 1 ]; then
         $gpu_objects $(pkg-config --libs sdl3) $gl_libs -lm -o "$test_build/gpu_mesh"
     "$test_build/gpu_mesh"
     ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
+        $gpu_defines -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_gpu_n64.c platform/render/state.c platform/render/device_gl.c \
+        $gpu_objects $(pkg-config --libs sdl3) $gl_libs -lm -o "$test_build/gpu_n64"
+    "$test_build/gpu_n64"
+    ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
         $gpu_defines -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) tools/bugtest/test_gpu_downsample.c platform/render/state.c platform/render/device_gl.c \
         $gpu_objects $(pkg-config --libs sdl3) $gl_libs -lm -o "$test_build/gpu_downsample"
     "$test_build/gpu_downsample"
@@ -141,6 +145,10 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
     game/src/skeleton.c platform/psx/libgte.c game/src/utils.c $(pkg-config --libs sdl3) -lm \
     -lm -o "$test_build/far_lifetime"
 "$test_build/far_lifetime"
+
+${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
+    -include platform/include/port.h -iquote game/include tools/bugtest/test_twins.c -lm -o "$test_build/twins"
+"$test_build/twins"
 
 for test in guest_sky guest_animation; do
     ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard \
@@ -191,7 +199,7 @@ ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-decla
     -include platform/include/port.h -iquote game/include -Iplatform -Iplatform/psx $(pkg-config --cflags sdl3) \
     tools/bugtest/test_steering.c platform/psx/pad.c game/src/pad.c $(pkg-config --libs sdl3) -lm -o "$test_build/steering"
 "$test_build/steering"
-for test in steering_target steering_ghost guest_motion guest_sign; do
+for test in steering_target steering_ghost guest_motion guest_sign guest_start; do
     ${CC:-cc} -O1 -ffunction-sections -fdata-sections $discard -Wno-deprecated-declarations -Wno-pointer-sign \
         -include platform/include/port.h -iquote game/include "tools/bugtest/test_$test.c" -lm -o "$test_build/$test"
     "$test_build/$test"

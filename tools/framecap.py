@@ -163,8 +163,19 @@ def shade(frame, p, t, l):
     def fetch(x, y):
         return mem[(y & 511) * 1024 + (x & 1023)]
     iu, iv = int(math.floor(u)) & 255, int(math.floor(v)) & 255
-    iu = (iu & ~(d['windowMaskX'] * 8)) | ((d['windowOffsetX'] & d['windowMaskX']) * 8)
-    iv = (iv & ~(d['windowMaskY'] * 8)) | ((d['windowOffsetY'] & d['windowMaskY']) * 8)
+    if d['dither'] & 0x100:  # a Wipeout 64 texture (platform/n64look.h)
+        def wrap(at, size, edge):
+            if edge == 0:
+                return max(0, min(at, size - 1))
+            if edge == 2:
+                at &= 2 * size - 1
+                return at if at < size else 2 * size - 1 - at
+            return at & (size - 1)
+        iu = d['windowMaskX'] + wrap(int(math.floor(u)), d['windowOffsetX'], d['dither'] >> 4 & 3)
+        iv = d['windowMaskY'] + wrap(int(math.floor(v)), d['windowOffsetY'], d['dither'] >> 6 & 3)
+    else:
+        iu = (iu & ~(d['windowMaskX'] * 8)) | ((d['windowOffsetX'] & d['windowMaskX']) * 8)
+        iv = (iv & ~(d['windowMaskY'] * 8)) | ((d['windowOffsetY'] & d['windowMaskY']) * 8)
     if d['depth'] == 0:
         index = (fetch(d['pageX'] + (iu >> 2), d['pageY'] + iv) >> ((iu & 3) * 4)) & 15
         texel = fetch(d['clutX'] + index, d['clutY'])
@@ -218,6 +229,8 @@ def notes(p, h):
         n.append('transparent texel')
     if p.draw['semi'] == 4:
         n.append('Saturn checkerboard mesh')
+    elif p.draw['semi'] == 5:
+        n.append('blended by corner opacity')
     elif p.draw['semi'] >= 0 and p.kind != 3:
         n.append('blend ' + BLENDS[p.draw['semi'] & 3])
     if h['alpha'] < 254.5 and p.kind != 3:

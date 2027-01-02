@@ -23,8 +23,8 @@ class Track:
         self.menu_landmarks = None              # optional (model, road, project) callback
         self.menu_colours = ((.5, .5, .5), (.3, .3, .3), (.8, .8, .8), (1, .8, .1))
 
-    def tile(self, name, picture):
-        self.tiles.append(Tile(name, picture))
+    def tile(self, name, picture, alpha=None):
+        self.tiles.append(Tile(name, picture, alpha))
         return name
 
     def texture(self, name, picture, **more):

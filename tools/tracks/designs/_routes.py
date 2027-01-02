@@ -249,6 +249,21 @@ def _taper_rail(path, side):
         line.wall_scale[side] = (.45, .55)
 
 
+def _pit_detour(r, drift=0):
+    # Open a full repair lane before the split and taper both sides of
+    # the divider so the rails meet at the tips without a vertical lip.
+    _service_loop(r, width=3400, drift=drift)
+    a, b = r.pits
+    _taper_rail(r.sections[a+2:b], -1)
+    path = next(lane['sections'] for lane in r.lanes if lane['red'])
+    # On a grade the two ends of the diagonal have different normals.
+    # Match the divider's normal at the shared rail tip.
+    path[0].back.up = r.sections[a+2].back.up
+    path[-1].front.up = r.sections[b].back.up
+    _taper_rail(path, 1)
+    return r
+
+
 def theed():
     # A high aqueduct splits just before the first cascade. The river then
     # gathers speed through three terraces and empties into the basin.
@@ -265,7 +280,7 @@ def theed():
     # the outside line climbs above the water and banks back to the merge.
     r.height(5.48, 6850)
     r.fork(5.12, 5.87, 10100, lift=8500, arch=True)
-    r.pit_lane(22.21, 22.51, offset=4920)
+    r.pit_lane(22.21, 22.51, offset=5900)
     r.width(5, 3600)
     # The spillway falls away to the right, then reverses under the
     # arches. Leave room to brake before the blind left at the bottom.
@@ -278,13 +293,7 @@ def theed():
     r.width(11, 4050)
     r.width(16, 3400)
     _viaduct(r.build())
-    # Let the player finish the last turn before peeling off left.
-    # The repair strip still takes a separate line around the divider.
-    _service_loop(r, width=2690, drift=0)
-    a, b = r.pits
-    _taper_rail(r.sections[a+2:b], -1)
-    _taper_rail(r.lanes[-1]['sections'], 1)
-    return r
+    return _pit_detour(r, drift=480)
 
 
 def kobe():
@@ -298,7 +307,7 @@ def kobe():
         (209, 23, 3, 10), (209, -5, 7, 12), (186, -28, 11, 19),
         (106, -28, 5, 10), (106, 4, 1, 3.7), (78, 4, 0, 7), (78, -57, -2, 11),
         (51, -76, -1, 12), (34, -51, 0, 8), (0, -51, 0, 10)), bank=.85)
-    r.pit_lane(19.17, 19.82)
+    r.pit_lane(19.24, 19.76, offset=6100)
     # Two displaced spans of the bridge. Deflect only the straight
     # between the towers, joining at zero slope and curvature.
     u = np.clip((np.arange(r.count)*r.scale-r.s(16.1))/(r.s(16.9)-r.s(16.1)), 0, 1)
@@ -319,7 +328,7 @@ def kobe():
     r.width(19.39, 3950)
     r.width(21.32, 3480)
     r.width(23, 4250)
-    return r.build()
+    return _pit_detour(r.build())
 
 
 def hekla():
@@ -335,7 +344,7 @@ def hekla():
         (157, 27, -5, 13), (144, 3, -5, 9), (159, -23, -2, 7), (135, -41, -2, 10),
         (111, -21, -4, 10), (85, -28, -3, 9), (65, -58, 0, 15), (0, -58, 0, 15)),
         bank=1.25, max_bank=21)
-    r.pit_lane(26.31, 26.89)
+    r.pit_lane(26.27, 26.74, offset=6300)
     # Two shelves of the fault. The first landing is also the run-up
     # for the second jump, with a bank change between the two lips.
     r.jump(13.21, 5400, 1900, 235)
@@ -359,7 +368,15 @@ def hekla():
     r.width(16.58, 3110)
     r.width(17.91, 3980)
     r.width(21, 3420)
-    return r.build()
+    _pit_detour(r.build())
+    # The basalt rails flare outward more than the other tracks' rails.
+    # Keep the divider upright until the two decks have separated.
+    a, b = r.pits
+    for path, side in [(r.sections[a+2:b], -1), (r.lanes[0]['sections'], 1)]:
+        for i in (1, -1):
+            path[i].back.wall_scale[side] = (.15, .55)
+            path[2*i].back.wall_scale[side] = (.65, 1)
+    return r
 
 
 def bespin():
@@ -376,10 +393,6 @@ def bespin():
         (229, 10, 0, 8), (230, -17, 1, 9), (204, -38, 2, 9), (138, -38, 3, 10),
         (119, -6, 5, 9), (97, -3, 7, 7), (70, -42, 2, 10), (45, -37, 0, 8),
         (22, -65, 1, 9), (0, -53, 1, 9)), bank=1.2, max_bank=19)
-    # Let the player drift left after the grid rather than commit to
-    # a side road directly underneath the start gantry.
-    r.width(.23, 5100)
-    r.width(.74, 5100)
     r.width(1.05, 3610)
     # The dive tightens towards the shaft. The banking builds in two
     # stages, releasing as the road shoots out below the entry.
@@ -396,4 +409,6 @@ def bespin():
     r.width('well8', 4100)
     r.width(24, 3620)
     r.width(32, 3900)
-    return _viaduct(r.build())
+    # Leave the start gantry clear and merge before the first bend.
+    r.pit_lane(.32, .68, offset=5650)
+    return _pit_detour(_viaduct(r.build()))

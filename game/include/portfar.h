@@ -39,6 +39,13 @@ int PortFarFaceDrawn(Face *face);
    view). The far view draws the rest (PortFarObjectDrawn: NULL when the game did not draw it). */
 unsigned char *PortFarObjectPrimitives(Object *object);
 const unsigned char *PortFarObjectDrawn(Object *object, int *complete);
+/* Scenery polygons that lie on the same corners (portfar.c), of which one is drawn: found when the scene is loaded.
+   While the scenery is drawn, PortTwinsOf gives each of an object's primitives its number among them (0: none), or
+   NULL; PortTwinDrawn takes the packet drawn for one this frame. */
+void PortTwinsFind(Object *objects);
+void PortTwinsDrawing(int on);
+const int *PortTwinsOf(Object *object);
+void PortTwinDrawn(int number, void *packet);
 void PortFarMarkShip(int ship);
 /* DrawShadow gave the ship a shadow this frame (the far view gives the other ships drawn theirs). */
 void PortShadowDrawn(int ship);
@@ -87,6 +94,7 @@ char *PortNearAlloc(int bytes);
 void PortTrackFar(TrackSection *section, const PortView *view);
 void PortDrawObjectFar(Object *object, const PortView *view, const CVECTOR *colour);
 void PortDrawSkyFar(Object *sky, const PortView *view);
+void PortN64Scene(int on); /* the scenery is Wipeout 64's (platform/n64look.h) */
 
 /* Frame interpolation (objdraw.c, gte.h): the next model the game draws is drawing number `instance` of it this
    frame (the ships share models: their ship number). */

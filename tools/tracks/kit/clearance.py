@@ -81,13 +81,22 @@ def intrusions(track):
         across = (sec.back.right + sec.front.right)/2 - sec.centre
         along = sec.front.mid - sec.centre
         up = (sec.back.up + sec.front.up)/2
+        middle = sec.centre
+        if hasattr(sec, 'walls'):
+            # The disc's own sections are uneven: fit the box inside the road's corners and under its roof.
+            back, front = (sec.back.left+sec.back.right)/2, (sec.front.left+sec.front.right)/2
+            middle, along = (back+front)/2, (front-back)/2
+            across = (sec.back.right-sec.back.left+sec.front.right-sec.front.left)/4
+            local = (np.array([sec.back.left, sec.back.right, sec.front.left, sec.front.right])-middle) @ np.linalg.inv([across, along, up])
+            across, along = across*np.abs(local[:, 0]).min(), along*np.abs(local[:, 1]).min()
+            high = np.array([.9, .94, min(2250, sec.headroom-150) if sec.roof else 2250.])
         axes = np.array([across, along, up])
-        centre = sec.centre + ((low+high)/2) @ axes
+        centre = middle + ((low+high)/2) @ axes
         reach = ((high-low)/2) @ np.abs(axes)
         near = np.nonzero(((lo <= centre+reach) & (hi >= centre-reach)).all(1))[0]
         if not len(near):
             continue
-        local = (vertices[near]-sec.centre) @ np.linalg.inv(axes)
+        local = (vertices[near]-middle) @ np.linalg.inv(axes)
         inside = ((local.min(1) <= high) & (local.max(1) >= low)).all(1)
         seen = set()
         for k in np.nonzero(inside)[0]:

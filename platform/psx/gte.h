@@ -110,6 +110,8 @@ uint64_t GteKeyMix(uint64_t a, uint64_t b);
    (dx, dy, dz) from in view space. */
 void GteRecordAnchor(uint32_t handle, uint64_t anchor, double dx, double dy, double dz);
 void GteRecordView(uint32_t handle, double x, double y, double z);
+/* After recording a far scenery vertex, join it to an existing corner of the same surface. */
+void GteJoinSceneryCorner(uint32_t handle);
 /* On while the display interpolates: the projections of the frame before are kept. */
 void GteKeepPast(int on);
 /* A vertex of the frame being drawn as it is a fraction `along` (0..1) of the way from the frame before:

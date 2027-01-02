@@ -15,6 +15,7 @@ extern int collideMinAlpha;
 #include "dynam.h"
 #include "hud.h"
 #include "portorig.h" /* Port: the guest tracks */
+#include "portcross.h"
 
 extern ConfigData *gameData;
 extern int attractDelayFrames;
@@ -92,6 +93,7 @@ void Ship2ShipCollision(ShipData *shipIndex, Object **shipShapes, int i, int j) 
   VECTOR soundPos;
   VECTOR sparkPos;
   VECTOR closing; /* Port: how fast the two met, for the pads' motors */
+  if (PortInCrossing(&shipIndex[i]) || PortInCrossing(&shipIndex[j])) return; /* Port: held to their curves */
   distance.vx = (shipIndex[i].ppivot.vx - shipIndex[j].ppivot.vx) >> 3;
   distance.vy = (shipIndex[i].ppivot.vy - shipIndex[j].ppivot.vy) >> 3;
   distance.vz = (shipIndex[i].ppivot.vz - shipIndex[j].ppivot.vz) >> 3;

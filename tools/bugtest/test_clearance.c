@@ -5,6 +5,7 @@ int portPal;
 static int guest64, guestTrack = -1;
 int PortOriginalTrack(void) { return guestTrack; }
 int PortOriginalTrackIs64(void) { return guest64; }
+int PortOriginalTrackIsXl(void) { return 0; }
 int PortOriginalTrackIsNew(void) { return 0; }
 int main(void)
 {

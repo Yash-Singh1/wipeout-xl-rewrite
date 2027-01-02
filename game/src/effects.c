@@ -1104,6 +1104,7 @@ void InitDroidThings(Object **objects, char *names, Skeleton *parent, Checkpoint
     count = 3;
     spacing = 7;
     step = 7;
+    if (PortNewTrackDressed()) spacing = step = 4; /* Port: its grid is half as many sections */
     if (strncmp(objects[0]->name, nameLight, 5) == 0) {
         objects[1] = NewInstance(objects[0]);
         objects[2] = NewInstance(objects[0]);
@@ -1190,6 +1191,7 @@ void UpdateLightStart(Object **objects, ShipData *ships, DroidData *droids, shor
     Object       *object;
     FT4          *face;
 
+    if (Port64Lights(startCountdown, mode == -1)) return; /* Port: Wipeout 64's own (portorig.c) */
     if (raceType == 1 || raceType == 99 || raceType == 3) {
         count = 1;
     }

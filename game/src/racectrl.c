@@ -19,8 +19,10 @@
 #include "portnew.h"
 #include "portfar.h" /* Port: the far view */
 #include "dynam.h"
+#include "droid.h"
 #include "pad.h"
 #include "../../platform/controls.h" /* Port: keyboard and gamepad glyphs and contexts */
+#include "portcourse.h"
 
 /* $gp-relative globals are tentative definitions; the rest are extern. */
 extern Texture         *textureTable[];
@@ -232,6 +234,7 @@ static void PreviewPads(FlightPad *pads, int count, int tick)
 }
 
 static void RegisterFlightEffects(int trackNumber, Object *sky);
+static void RegisterFlightDroid(void);
 static void DrawFlightEffects(ConfigData *config, DroidData *droids, int tick);
 static void DrawRaceSky(Object *sky, int number, int advance);
 
@@ -267,10 +270,12 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
     WADInitVertices(wad);WADInitFaces(wad);WADInitSections(wad);WADInitViewList(wad);
     tempTextureCount=TextureTableCount;TextureTableCount=PortOriginalLibraryBase(tempTextureCount); /* Port: 0 but for a guest's large library (portorig.c) */
     LoadCmpFiles(WADLoadCompressedTextureSequence(wad));
+    Port64Library(PortOriginalLibraryBase(tempTextureCount),TextureTableCount); /* Port */
     tiles=WADLoadTtfFile(wad,&locals.tileCount);
     TextureTableCount=PortOriginalLibraryPlaced(tiles,locals.tileCount,tempTextureCount); /* Port: tempTextureCount but ... (portorig.c) */
     locals.skyIndex=WADInitScene(prmObjects,&prmCount,raceCamera.camPos,gameData,wad);
     sceneTextureCount=TextureTableCount;closewadfile(wad);
+    PortTwinsFind(prmObjects[0]); /* Port: scenery polygons laid over one another */
     for(j=0;j<6;j++) {
         CHECKPOINTS[j].bonusSeconds=0;
         CHECKPOINTS[j].section=-1;
@@ -361,6 +366,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
     buildGameKeyPad(padBuf1,playerControl);initShipData(track->sections,shipIndex,gameData);
     if(gameData->actTrackNum==13) { LoadBirdGFX(); RegisterFlightBirds(); }
     InitRescueDroid(&rescueData,shipShapeTable,&shipIndex[ownShip]);
+    RegisterFlightDroid();
     CameraUpdate=UpdateCameraRaceStart;InitCamera(&raceCamera,shipIndex[ownShip].nearTrkSect);
     spareMax=0;InitTrails();AsmGenerateTiles(tiles,locals.tileCount);
     InitRaceResetData(&locals.resetData,shipIndex,gameData,weaponIndex,weaponBars,&rescueData,shipShapeTable,(CheckPoints *)CHECKPOINTS);
@@ -380,7 +386,9 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
     trackNameScroll=480;gameData->raceInfo=0;medalDisplay=0;
     portFlight.menu = 0;
     const int allowFlight = gameType == GAME_SINGLE_PLAYER && !attractMode && !PortTracing();
-    if (!allowFlight) portFlight.request = 0;
+    /* Attract mode can run while the player is choosing a track. */
+    portFlight.request = allowFlight && portFlight.nextRace;
+    if (allowFlight) portFlight.nextRace = 0;
     portFlight.name = PortRaceTrackName(gameData->actTrackNum);
     portFlight.startLine = startLinePos[gameData->actTrackNum];
     portFlight.gates = 0;
@@ -408,6 +416,11 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
             portFlight.available = allowFlight && !raceEndTimer;
             portFlight.paused = pauseState.selection >= 0;
             portFlight.results = linkSendFlag != 0;
+            if (PortCourseWanted()) {
+                /* Another track chosen in the debug console: this race ends for it (portcourse.c) */
+                portFlight.available = portFlight.request = 0;
+                raceEndTimer = 1;
+            }
             if (!portFlight.available) portFlight.request = 0;
             if ((portFlight.request || portFlight.active) &&
                 PortFlightFrame(&raceCamera, track, shipIndex[ownShip].nearTrkSect)) {
@@ -430,7 +443,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                     static BLK_FILL slate[2];
                     slate[CurrentScreen] = *back;
                     back = &slate[CurrentScreen];
-                    back->r0 = 36; back->g0 = 40; back->b0 = 48;
+                    back->r0 = 24; back->g0 = 24; back->b0 = 56;
                     PortFlightDrawModel();
                 } else {
                     /* Use the same ambient updates as a race, without
@@ -464,7 +477,7 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
                 PortFade(0);
                 if (!portFlight.studio.model) {
                     if (zepCount) SetSkeletonPosition(zeppelinObj->skeleton, zeppelinBaseX, zeppelinBaseY, oldZ);
-                    if (!portFlight.hideSky) DrawRaceSky(prmObjects[locals.skyIndex], gameData->actTrackNum, !hold);
+                    if (!portFlight.hideSky) DrawRaceSky(Port64ViewSky(prmObjects[locals.skyIndex], &raceCamera), gameData->actTrackNum, !hold);
                     PortFade(0);
                     if (!portFlight.hideScene) DrawFlightEffects(gameData, (DroidData *)CHECKPOINTS, tick);
                     if (!hold) {
@@ -561,9 +574,11 @@ void race(ConfigData *gameData, int attractMode, int idleLimit)
             PortWideScene(); /* Port: widescreen shows the race wide */
             PortInfoRaceDrawn(); /* Port: ... and the frame recorder's info.json says it is a race (portinfo.c) */
             if(medalDisplay) PortHudInPlace(); /* Port: ... the results' text and medal where the game puts them */
-            DrawRaceSky(prmObjects[locals.skyIndex], gameData->actTrackNum, pauseState.selection == -1);
+            Object *sky = Port64Sky(prmObjects[locals.skyIndex], raceCamera.section->secNo, shipIndex[ownShip].attr & DIRECTION); /* Port */
+            DrawRaceSky(sky, gameData->actTrackNum, pauseState.selection == -1);
             if(prevCameraUpdate!=CameraUpdate) {UnsetParticles(particleSlots);prevCameraUpdate=CameraUpdate;}
             AsmDrawParticles(particleSlots,raceCamera.camPos,pauseState.selection+1);DrawExplode();
+            Port64Sparks(pauseState.selection==-1); /* Port */
             if(gameData->actTrackNum==13) DrawBirds();
             DrawRing();if(sillyShips) UpdateSharkModel();
             if(gameType!=GAME_SINGLE_PLAYER && !(shipIndex[remoteShip].combatAttr&DESTROYED)) DrawLinkSign(shipIndex);
@@ -887,7 +902,7 @@ static void RegisterFlightEffects(int trackNumber, Object *sky)
                 PortFlightEffect(startDroidObjects[i], (FlightEffect){"Signal pulse", 20, 10, NULL, SignalFrame});
         }
         int count = raceType == RACE_TIME_TRIAL || raceType == RACE_ONE_ON_ONE || raceType == 99 ? 1 : 3;
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count && !PortOriginalTrackIs64(); i++)
             PortFlightEffect(lightGroups[i], (FlightEffect){"Start lights", 112, 0, NULL, StartLightFrame});
     }
     if (PortOriginalTrack() >= 0) return;
@@ -920,6 +935,105 @@ static void RegisterFlightEffects(int trackNumber, Object *sky)
         for (i = 0; i < 6; i++)
             PortFlightEffect(monoRailObjs[i], (FlightEffect){"Monorail", 316, 0, TrainPose, .scenePose = TrainScenePose});
     }
+}
+
+/* The rescue droid on its patrol over the jump, as in a race after the start: one of the viewer's own, with a model
+   of its own to select, so that the race's stays where it was. */
+enum { PATROL_MOST = 900 };
+static RescueData flightDroid;
+static ShipData flightNobody; /* (no ship to rescue) */
+static Object flightDroidModel;
+static Skeleton flightDroidPose;
+static Object *flightDroidShapes[RescueDroidModel + 1];
+static const CVECTOR flightDroidLight = {128, 128, 128}; /* (the road's light over a jump is often dark) */
+static struct { int x, z, turn; } patrol[PATROL_MOST + 1];
+static int patrolLength, patrolHeight;
+extern short lightPhase[2];
+
+static void StartFlightDroid(RescueData *d)
+{
+    InitRescueDroid(d, shipShapeTable, &flightNobody);
+    d->pos.vx = d->section->centre.vx;
+    d->pos.vy = d->section->centre.vy - 5000;
+    d->pos.vz = d->section->centre.vz;
+}
+
+static void PlaceFlightDroid(void)
+{
+    SetSkeletonPosition(&flightDroidPose, flightDroid.pos.vx, flightDroid.pos.vy, flightDroid.pos.vz);
+    SetSkeletonDirectionHPR(&flightDroidPose, flightDroid.hdg, flightDroid.pitch, flightDroid.roll);
+    flightDroidPose.update = 1;
+}
+
+static void PatrolPose(Object *object, int frame, FlightPose *pose)
+{
+    if (frame > patrolLength) frame = patrolLength;
+    pose->position[0] = patrol[frame].x;
+    pose->position[1] = patrolHeight;
+    pose->position[2] = patrol[frame].z;
+    pose->rotation[1] = -patrol[frame].turn * 360.0 / 4096;
+}
+
+static void PatrolLights(Object *object, int frame)
+{
+    short saved = lightPhase[1];
+
+    if (!object) return;
+    lightPhase[1] = frame * 140;
+    ColourDroidLights(object);
+    lightPhase[1] = saved;
+}
+
+static void RegisterFlightDroid(void)
+{
+    Object *model = shipShapeTable[RescueDroidModel];
+    RescueData d;
+    int i, n, heading, turned = 0;
+
+    flightDroidShapes[RescueDroidModel] = NULL;
+    StartFlightDroid(&flightDroid);
+    if (!model || (PortOriginalTrackIsNew() && !(flightDroid.section->flags & TRACK_JUMP))) return; /* (it only climbs away) */
+    flightDroidModel = *model;
+    strcpy(flightDroidModel.name, "Rescue droid");
+    flightDroidModel.next = NULL;
+    flightDroidPose = *model->skeleton;
+    flightDroidModel.skeleton = &flightDroidPose;
+    flightDroidShapes[RescueDroidModel] = &flightDroidModel;
+    PlaceFlightDroid();
+    /* Its clip is one turn of the circle it settles into, closed on itself. */
+    d = flightDroid;
+    for (i = 0; i < 600; i++) UpdateDroidCircle(&d, &flightNobody, NULL);
+    patrolHeight = d.pos.vy;
+    heading = d.hdg;
+    for (n = 0; ; n++) {
+        patrol[n].x = d.pos.vx;
+        patrol[n].z = d.pos.vz;
+        patrol[n].turn = heading + turned;
+        if (n == PATROL_MOST || abs(turned) >= 4096) break;
+        UpdateDroidCircle(&d, &flightNobody, NULL);
+        turned += d.vhdg;
+    }
+    int gapX = patrol[0].x - patrol[n].x, gapZ = patrol[0].z - patrol[n].z;
+    for (i = 1; i <= n; i++) {
+        patrol[i].x += gapX * i / n;
+        patrol[i].z += gapZ * i / n;
+    }
+    patrolLength = n;
+    PortFlightEffect(&flightDroidModel, (FlightEffect){"Patrol", n, 0, PatrolPose, PatrolLights, .light = &flightDroidLight});
+}
+
+static void DrawFlightDroid(int tick, int hold)
+{
+    if (!flightDroidShapes[RescueDroidModel]) return;
+    if (!tick) StartFlightDroid(&flightDroid);
+    if (hold) {
+        PlaceFlightDroid();
+        DrawRescueDroid(&flightDroid, flightDroidShapes);
+    } else {
+        UpdateDroidCircle(&flightDroid, &flightNobody, flightDroidShapes);
+        ColourDroidLights(&flightDroidModel);
+    }
+    PortFarObject(&flightDroidModel);
 }
 
 /* Temporary event positions and a private weather pool keep exploration
@@ -957,6 +1071,7 @@ static void DrawFlightEffects(ConfigData *config, DroidData *droids, int tick)
     }
     int hold = portFlight.frozen;
     if (number == 13) DrawFlightBirds(!hold);
+    DrawFlightDroid(tick, hold);
     if (!PortOriginalLooks()) {
         int countdown = startCountdown, update = lightUpdate, phase = lightChaseStep, clock = lightUpdateTick;
         UpdateStartDroid(startDroidObjects, shipIndex, droids, startTextureBase, config, hold ? 0 : -1);
@@ -970,7 +1085,7 @@ static void DrawFlightEffects(ConfigData *config, DroidData *droids, int tick)
         startCountdown = 0;
         lightUpdate = PAL_TIME(480);
         lightChaseStep = (tick / 2) % 8;
-        UpdateLightStart(lightGroups, shipIndex, droids, startTextureBase, config, -1);
+        if (!Port64Lights(0, !hold)) UpdateLightStart(lightGroups, shipIndex, droids, startTextureBase, config, -1);
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < faces; j++)
                 ((FT4 *)lightGroups[i]->primitives)[j].colour = saved[i][j];
@@ -980,6 +1095,7 @@ static void DrawFlightEffects(ConfigData *config, DroidData *droids, int tick)
         lightUpdateTick = clock;
     }
     AsmDrawParticles(weather, raceCamera.camPos, hold);
+    Port64Sparks(!hold);
     VECTOR *camera = (VECTOR *)raceCamera.camPos->relative.t;
     if (!hold && (number == 2 || number == 7 || cheatRain || PortNewTrackWeather() == 1)) AddRain(weather, 1, camera);
     if (!hold && (number == 8 || PortNewTrackWeather() == 2)) AddSnow(weather, 20, camera);

@@ -1,4 +1,5 @@
 #include "functions.h"
+#include "portcross.h"
 
 /* Finds the section nearest the ship, stores it in nearTrkSect and sets FLYING
    when the ship is more than 3700 units above the track. Returns the distance. */
@@ -15,6 +16,13 @@ int SectionSearch(ShipData *playerShip)
     short         juncChecked = 0;
     short         sectionFlags;
 
+    if (PortCrossing(playerShip)) return 0; /* Port */
+    if ((nearestSection = PortNearSection(playerShip->nearTrkSect, playerShip->ppivot, 2, &smallestMag))) { /* Port */
+        if (smallestMag > 3700) playerShip->attr |= FLYING;
+        else playerShip->attr &= ~FLYING;
+        playerShip->nearTrkSect = nearestSection;
+        return smallestMag;
+    }
     trk = playerShip->nearTrkSect;
     for (i = 0; i < 3; i++) {
         trk = trk->prevSection.ptr;
@@ -92,6 +100,7 @@ TrackSection *FindNearestSection(TrackSection *trk, VECTOR pos)
     short         juncChecked = 0;
     short         sectionFlags;
 
+    if ((nearestSection = PortNearSection(trk, pos, 0, &smallestMag))) return nearestSection; /* Port */
     for (i = 0; i < 3; i++) {
         trk = trk->prevSection.ptr;
     }

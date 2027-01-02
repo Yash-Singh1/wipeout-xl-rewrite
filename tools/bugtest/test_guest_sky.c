@@ -1,58 +1,103 @@
-/* The ROM's sky model is a cube with twelve columns and two rows. */
+/* Wipeout 64's sky is a panorama of its last six pictures; its scenery repeats textures and blends its steam. */
 #include "../../platform/original.c"
 #include <assert.h>
 
+/* A 4-bit TIM of w x h texels. */
+static uint8_t *Tim(int w, int h, int flags, size_t *size)
+{
+    *size = 64 + (size_t)(w * h / 2);
+    uint8_t *tim = SDL_calloc(1, *size);
+    PutLe32(tim, 16); PutLe32(tim + 4, 8 | flags);
+    PutLe32(tim + 8, 44); PutLe16(tim + 16, 16); PutLe16(tim + 18, 1);
+    PutLe32(tim + 52, 12 + w * h / 2); PutLe16(tim + 60, w / 4); PutLe16(tim + 62, h);
+    return tim;
+}
+
+/* A model of one gouraud quad. */
+static void Quad(uint8_t *file, const char *name, int flags, int across, int down)
+{
+    uint8_t *p = file + 144 + 32;
+    memset(file, 0, 220);
+    strcpy((char *)file, name);
+    PutBe16(file + 16, 4); PutBe16(file + 32, 1);
+    PutBe16(p, 8); PutBe16(p + 2, flags);
+    p[20] = 31; p[23] = 15; p[24] = 31; p[25] = 15;
+    p[26] = (uint8_t)across; p[27] = (uint8_t)down;
+}
+
 int main(void)
 {
-    uint8_t model[1488] = {0}, tim[2560] = {0};
-    uint8_t *images[12] = {0};
-    size_t lengths[12] = {0};
-    TimList sky = {images, lengths, 12};
-    int column, row, i;
+    uint8_t model[144] = {0}, file[220], *p = file + 176;
+    TimList sky = {0}, scene = {0};
+    N64Material m;
+    size_t size;
+    int i;
 
-    PutBe16(model + 16, 36);
-    PutBe16(model + 32, 24);
-    PutLe32(tim, 16); PutLe32(tim + 4, 9); PutLe32(tim + 8, 524);
-    PutLe16(tim + 16, 256); PutLe16(tim + 18, 1);
-    PutLe32(tim + 532, 12); PutLe16(tim + 540, 28); PutLe16(tim + 542, 36);
-    images[0] = tim; lengths[0] = sizeof(tim);
-    for (row = 0; row < 3; row++) {
-        for (column = 0; column < 12; column++) {
-            int face = column / 3, along = -3000 + (column % 3) * 2000;
-            int x = face == 0 ? 3000 : face == 1 ? -along : face == 2 ? -3000 : along;
-            int z = face == 0 ? along : face == 1 ? 3000 : face == 2 ? -along : -3000;
-            uint8_t *v = model + 144 + (row * 12 + column) * 8;
-            PutBe16(v, x); PutBe16(v + 2, 1478 - row * 1478); PutBe16(v + 4, z);
-        }
+    for (i = 0; i < 18; i++) {
+        uint8_t *tim = Tim(56, 36, 0, &size);
+        TimAdd(&sky, tim, size);
     }
-    for (column = 0; column < 12; column++) {
-        for (row = 0; row < 2; row++) {
-            uint8_t *poly = model + 432 + (column * 2 + row) * 44;
-            int next = (column + 1) % 12;
-            PutBe16(poly, 8);
-            PutBe16(poly + 4, (row + 1) * 12 + column);
-            PutBe16(poly + 6, (row + 1) * 12 + next);
-            PutBe16(poly + 8, row * 12 + column);
-            PutBe16(poly + 10, row * 12 + next);
-            memset(poly + 18, 127, 8); /* old model's out-of-image UVs */
+    uint8_t *made = Wipeout64Sky(model, sizeof(model), &sky, 0, &size);
+    assert(made && Be16(made + 16) == 62 && Be16(made + 32) == 72);
+    uint8_t *at = made + 144 + 62 * 8;
+    int textured = 0;
+    for (i = 0; i < 72; i++) {
+        int type = Be16(at);
+        assert(PrimBytes64(type));
+        for (int k = 0; k < (type == 5 ? 3 : 4); k++) assert(Be16(at + 4 + 2 * k) < 62);
+        if (type == 8) {
+            /* the upper picture of each pair is the second */
+            assert(Be16(at + 12) == 12 + textured / 2 % 3 * 2 + !(textured & 1));
+            assert(Be16(at + 2) == N64_PRIM && at[18] == 0 && at[19] == 0 && at[24] == 55 && at[25] == 35);
+            assert((int16_t)Be16(made + 146 + 8 * Be16(at + 4)) < (int16_t)Be16(made + 146 + 8 * Be16(at + 8)));
+            textured++;
         }
+        at += PrimBytes64(type);
     }
-    assert(Wipeout64Sky(model, sizeof(model), &sky));
-    for (column = 0; column < 12; column++) {
-        for (row = 0; row < 2; row++) {
-            uint8_t *poly = model + 432 + (column * 2 + row) * 44;
-            assert(Be16(poly + 12) == (column / 2) * 2 + row);
-            for (i = 0; i < 4; i++) {
-                assert(poly[18 + i * 2] < 56);
-                assert(poly[19 + i * 2] < 36);
-                assert(poly[18 + i * 2] / 28 == column % 2);
-            }
-            assert(poly[19] == 0 && poly[23] == 35);
-        }
+    assert(textured == 24 && at == made + size);
+    SDL_free(made);
+    assert(!Wipeout64Sky(model, 100, &sky, 0, &size));
+    sky.count = 5;
+    assert(!Wipeout64Sky(model, sizeof(model), &sky, 0, &size));
+    sky.count = 18;
+    TimFree(&sky);
+
+    {
+        uint8_t *tim = Tim(32, 16, 0x50, &size), flags[1] = {tim[4]};
+        TimAdd(&scene, tim, size);
+        PutLe16(tim + 20, 0x8000); PutLe16(tim + 22, 0x8001);
+        ClearBlack(&scene);
+        assert(Le16(tim + 20) == 0 && (uint16_t)Le16(tim + 22) == 0x8001);
+        tim[64] = 7;
+        FlipRows(tim, size);
+        assert(tim[64] == 0 && tim[64 + 15 * 16] == 7);
+
+        Quad(file, "wall", 0x45, 4, 2);
+        Shade64(file, sizeof(file), 3, &scene, flags, NULL);
+        assert(Be16(p + 2) == (1 | N64_PRIM | N64_PRIM_MATERIAL));
+        assert(PortOriginalMaterial(Be16(p + 26), &m));
+        assert(m.w == 32 && m.h == 16 && m.across == 4 && m.down == 2 && !m.blended);
+        assert(m.edgeX == N64_MIRROR && m.edgeY == N64_REPEAT);
+        assert(N64Wrap(33, 32, m.edgeX) == 30 && N64Wrap(17, 16, m.edgeY) == 1 && N64Wrap(40, 32, N64_CLAMP) == 31);
+
+        Quad(file, "wall", 1, 0, 0);
+        Shade64(file, sizeof(file), 3, &scene, flags, NULL);
+        assert(Be16(p + 2) == (1 | N64_PRIM));
+
+        Quad(file, "J_STEAM3", 0, 0, 0);
+        Shade64(file, sizeof(file), 5, &scene, flags, NULL);
+        assert(PortOriginalMaterial(Be16(p + 26), &m) && m.blended);
+        assert(m.alpha[0] == 255 && m.alpha[1] == 0 && m.alpha[2] == 255 && m.alpha[3] == 0);
+
+        Quad(file, "flame1", 0, 0, 0);
+        Shade64(file, sizeof(file), 4, &scene, flags, NULL);
+        assert(PortOriginalMaterial(Be16(p + 26), &m) && m.blended && m.alpha[3] == 0x7F);
+
+        Quad(file, "startfront", 0, 0, 0);
+        Shade64(file, sizeof(file), 4, &scene, flags, "body");
+        assert(Be16(p + 2) == 0);
+        TimFree(&scene);
     }
-    assert(!Wipeout64Sky(model, sizeof(model) - 1, &sky));
-    PutBe16(model + 436, 36);
-    assert(!Wipeout64Sky(model, sizeof(model), &sky));
     {
         uint8_t sections[4 * SECTION_BYTES] = {0}, faces[4 * FACE_BYTES] = {0}, *checkpoints;
         size_t checkpointSize;
@@ -74,6 +119,6 @@ int main(void)
         assert(Le16(checkpoints + 12) == -1 && Le16(checkpoints + 14) == 0);
         SDL_free(checkpoints);
     }
-    puts("guest sky tiles, UVs and original checkpoint positions: OK");
+    puts("guest sky panorama, scenery materials and original checkpoint positions: OK");
     return 0;
 }

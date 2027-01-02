@@ -6,6 +6,7 @@
 #include "ayrace.h"
 #include "portorig.h" /* Port: the original Wipeout's tracks */
 #include "../../platform/trace.h" /* Port: test hooks */
+#include "portcourse.h"
 
 /* Port: the PC version's text in place of the console's (pc/pctext.c), in its sizes and colours. Its letters are of
    one size, 8 (its code has 8 where the console's has 12 or 16: the results, the warnings, the hall of fame), its
@@ -1208,28 +1209,31 @@ short CalcPosition(ShipData *ships)
 
 void AssignMedals(ConfigData *config)
 {
+    /* Port: an original track's races give no medals for Talon's Reach, nor the console's launcher any; the results
+       still show the medal, in its colour */
+    const int kept = PortOriginalTrack() < 0 && !PortCourseLaunched();
     short goldCount = 0;
     short trackIndex;
 
-    if (PortOriginalTrack() >= 0) {
-        return; /* Port: an original track's races give no medals for Talon's Reach */
-    }
     if (raceType == RACE_ARCADE || raceType == RACE_CHALLENGE) {
         if ((unsigned int) ((u_short) finishPosition - 1) < 3U) {
             switch (finishPosition) {
             case 1:
-                if (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum]) trackMedals[config->trackNum] = 1;
+                if (kept && (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum])) trackMedals[config->trackNum] = 1;
                 envmapr = 255; envmapg = 128; envmapb = 0;
                 break;
             case 2:
-                if (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum]) trackMedals[config->trackNum] = 2;
+                if (kept && (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum])) trackMedals[config->trackNum] = 2;
                 envmapr = 224; envmapg = 224; envmapb = 224;
                 break;
             case 3:
-                if (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum]) trackMedals[config->trackNum] = 3;
+                if (kept && (trackMedals[config->trackNum] == 0 || (short) finishPosition < trackMedals[config->trackNum])) trackMedals[config->trackNum] = 3;
                 envmapr = 192; envmapg = 32; envmapb = 0;
                 break;
             }
+        }
+        if (!kept) {
+            return;
         }
         for (trackIndex = 0; trackIndex < 8; trackIndex++) {
             if (trackMedals[trackIndex] == 1) goldCount++;

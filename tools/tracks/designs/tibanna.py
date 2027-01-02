@@ -13,14 +13,14 @@ def make():
     gold = rgb('ffd181')
     s.deck(windows, 870)
 
-    # Signal the broad repair lane on the approach to the grid.
+    # Signal the broad repair lane beyond the grid.
     pit = s.sign('PIT', '9f1f14', 'fff3da')
-    m = s.model(.21)
+    m = s.model(.39, -4600)
     m.box(-3350, -2980, -940, 4250, -230, 220, shell)
     m.box(-3300, -130, 3280, 4270, -140, 140, iron)
     m.face([(-3210,4170,-165), (-220,4170,-165), (-220,3380,-165), (-3210,3380,-165)], pit, lit=False)
-    for at in s.row(.23, .75, 3300):
-        m = s.model(at, -2950)
+    for at in s.row(.32, .76, 3300):
+        m = s.model(at, -7900)
         m.box(-120, 120, -430, 610, -180, 180, iron, sides='lrfbu')
         m.box(-150, 150, 610, 1170, -210, 210, colour=(1,.17,.08), lit=False)
     # The inhabited decks taper to a needle far beneath the promenades.

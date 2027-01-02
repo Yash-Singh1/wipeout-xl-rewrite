@@ -72,13 +72,13 @@ typedef struct GpuVertex {
 typedef struct GpuDrawState {
     int textured;
     int raw;           /* texture without colour modulation */
-    int semi;          /* -1 opaque, blend mode 0-3, or 4: Saturn screen-space mesh */
+    int semi;          /* -1 opaque, blend mode 0-3, 4: Saturn screen-space mesh, or 5: by the vertices' alpha */
     int depth;         /* texture colours: 0 = 4-bit, 1 = 8-bit, 2 = 15-bit, 3 = the glyph page, 4 = a
                           texture of the track (GpuSetTrackTexture), pageX its number */
     int pageX, pageY;  /* texture page origin in video memory */
     int clutX, clutY;  /* palette origin */
     int windowMaskX, windowMaskY, windowOffsetX, windowOffsetY; /* texture window, in 8-texel units */
-    int dither;
+    int dither;        /* (and above its bit, how a Wipeout 64 texture repeats: n64look.h) */
     int fade;          /* the port's distance fade: the vertices' alpha (GpuVertex.a) blends it out */
     int hudColourOverlay; /* coloured HUD fill attenuates the background; black stays transparent */
 } GpuDrawState;

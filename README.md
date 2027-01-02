@@ -9,8 +9,8 @@ The goal of this project is to keep the original behavior as much as possible wh
 - Widescreen support
 - Split-screen for one on one mode
 - Loading in Wipeout and Wipeout 64 tracks (this won't be perfect but it works pretty well right now)
-- Five [Concept circuits](tools/tracks/README.md) and support for [custom tracks](tools/tracks/README.md#make-a-track). Open **Files → Show tracks folder** in the debug console, add a trusted `.trk` file and restart. Choose **Racing Class → CONCEPT** and use left and right to switch tracks.
-- [Track viewer](tools/tracks/README.md#explore-a-course-in-3d) for every single-player circuit. Press **F6** on Racing Class, during the race, in the pause menu or on the results screen. Click the track name for course details. **R** previews a lap, **Space** pauses motion and **P** turns the cursor into a live pixel magnifier in either viewer. **Enter** returns to the race, pause menu or results.
+- Five optional [Concept circuits](tools/tracks/README.md) and support for [custom tracks](tools/tracks/README.md#make-a-track). Both are off by default. Press **~**, turn on **Files → Enable Concept tracks**, and choose **Racing Class → CONCEPT** and use left and right to switch tracks.
+- [Track viewer](tools/tracks/README.md#explore-a-course-in-3d) for every single-player circuit. Press **~**, choose **Track Viewer**, pick a track from the list and click **Open in viewer** to go straight there. **F6** is a shortcut on Racing Class, during the race, in the pause menu or on the results screen. Click the track name for course details. **R** previews a lap, **Space** pauses motion and **P** turns the cursor into a live pixel magnifier in either viewer. **Enter** returns to the race, pause menu or results.
 - Higher render distance (configurable if you prefer older style)
 - Custom music
 - Touch controls for mobile and web (WIP)
@@ -262,14 +262,26 @@ which only the desktop programs hold: on a phone they find no partner, as on the
 
 ## Debug console
 
-The ~ key (below Esc) opens a console over the whole game window: frame rates and a
-frame-rate overlay, the draw distance (the console's or the whole track) and
-its fade, the frame rate, widescreen, the resolution, HD textures, skipping the intro movie and the start-up logos, full screen, the
-frame recorder (off by default; up to 240 pictures a second, the ones between the game's frames too; Tab: the last 3 seconds, or from one Tab to the next, with every
-primitive behind any pixel; while recording, its frames come in as they are drawn, `,` and `.` step back and
-forward a frame, and − / + zoom the picture, kept at the resolution it was drawn at), and where the settings and the memory cards are. Changes are saved at once to
-`wipeoutxl.ini` in the user's data folder; a new saves folder takes effect at
-the next start. Dear ImGui (`platform/third_party/imgui`, MIT) draws it.
+Press **~** (below Esc) to open the debug console. Press **Esc** or **~** to close it.
+Pick a page from the sidebar or use the top-left menu in a narrow window.
+**Hold to preview** reveals the game until you release the button.
+
+- **Performance** shows display and game frame rates, a frame-time graph and the FPS overlay switch.
+- **Track Viewer** loads the track you choose straight into the viewer.
+- **Recorder** is off by default. Choose **Last 3 seconds** to freeze and resume with **Tab**, or
+  **Manual recording** to start and stop with **Tab** while the game runs. Capture up to 240 FPS,
+  including interpolated frames. Step with `,` and `.`, zoom with **−** and **+**, and click a
+  pixel to inspect the primitives that drew it. Middle-click to clear the selection.
+  **Record every session** saves your inputs and timing for [tools/replay.sh](tools/replay.sh)
+  from the next launch on.
+- **Graphics**, **Game**, **Controls** and **Audio** cover rendering, startup,
+  controllers, touch input and sound. Hover over a setting label for more detail.
+- **Saves** manages memory cards and imports. **Files** selects discs, optional tracks and folders.
+
+Changes are saved to `wipeoutxl.ini` in the user's data folder. Restart the game after changing
+the saves folder or enabling Concept tracks. Dear ImGui (`platform/third_party/imgui`, MIT) draws the console.
+Its headings use `assets/fonts/lettering.ttf`, an outline font redrawn from the game's letters by
+`tools/gen_lettering.py`.
 
 ## Settings and saves
 
@@ -282,7 +294,7 @@ the next start. Dear ImGui (`platform/third_party/imgui`, MIT) draws it.
 
 When that folder cannot be had or written (AppData moved to a drive that is gone, for example), the game uses the
 first of these it can write: on Windows the program's own folder, then `%LOCALAPPDATA%\Psygnosis\WipeoutXL`; on every
-system `WipeoutXL` in the home folder. The console's Files tab and the log say which folder is in use and why. Disc
+system `WipeoutXL` in the home folder. The console's Files page and the log say which folder is in use and why. Disc
 and other paths inside such a folder are written from there, so it can be moved. The choice is in
 `platform/folder.c`.
 
@@ -293,7 +305,7 @@ fresh settings and saves; to keep yours, copy `wipeoutxl.ini` and the `memcard` 
 folder cannot be written, the game says so and uses the usual one. On a Mac, first move the downloaded app with the
 Finder: until then macOS may run it from a hidden copy, which does not see the file.
 
-To move only the unpacked discs, set **Unpacked discs folder** in the console's Files tab (`disc_dir`).
+To move only the unpacked discs, set **Unpacked discs** in the console's Files page (`disc_dir`).
 
 ## Credits
 

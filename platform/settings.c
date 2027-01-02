@@ -81,6 +81,8 @@ static void Set(const char *key, const char *value)
         PortPathUsed(value, portSettings.originalPath, sizeof(portSettings.originalPath));
     } else if (!strcmp(key, "wipeout64")) {
         PortPathUsed(value, portSettings.wipeout64Path, sizeof(portSettings.wipeout64Path));
+    } else if (!strcmp(key, "concept_tracks")) {
+        portSettings.conceptTracks = number == 1;
     } else if (!strcmp(key, "custom_music")) {
         portSettings.customMusic = number != 0;
     } else if (!strcmp(key, "music_shuffle")) {
@@ -130,6 +132,7 @@ void PortSettingsLoad(void)
     const char *value;
 
     portSettings.graphicsBackend = -1; /* Choose the platform default unless a renderer was saved. */
+    portSettings.conceptTracks = 0;
     SDL_snprintf(path, sizeof(path), "%swipeoutxl.ini", PortDataFolder());
 #ifdef PORT_MOBILE
     portSettings.widescreen = 1; /* a phone or tablet: its wide screen filled (until the player says otherwise) */
@@ -173,6 +176,9 @@ void PortSettingsLoad(void)
         SDL_free(text);
     }
     /* the environment overrides the file for this run */
+    if (portConfig.hidden && (value = SDL_getenv("WIPEOUT_CONCEPT_TRACKS"))) {
+        portSettings.conceptTracks = SDL_atoi(value) == 1;
+    }
     if ((value = SDL_getenv("WIPEOUT_SKIP_INTRO"))) {
         portSettings.skipIntro = SDL_atoi(value) != 0;
     }
@@ -322,6 +328,7 @@ int PortSettingsSave(void)
     PutPath(file, "save_dir", portSettings.saveDir);
     PutPath(file, "disc_dir", portSettings.discDir);
     PutPath(file, "disc", portSettings.discPath);
+    fprintf(file, "concept_tracks = %d\n", portSettings.conceptTracks);
     PutPath(file, "original", portSettings.originalPath);
     PutPath(file, "wipeout64", portSettings.wipeout64Path);
     PutPath(file, "music_folder", portSettings.musicFolder);

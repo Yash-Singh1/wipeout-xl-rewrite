@@ -6,6 +6,7 @@
 
 #include "folder.h"
 #include "newtracks.h"
+#include "settings.h"
 #include "trackdata.h"
 
 int stbi_zlib_decode_buffer(char *obuffer, int olen, const char *ibuffer, int ilen);
@@ -14,7 +15,8 @@ int stbi_zlib_decode_buffer(char *obuffer, int olen, const char *ibuffer, int il
 #define MAX_UNPACKED (32 * 1024 * 1024)
 
 static NewTrack tracks[NEW_TRACK_LIMIT];
-static int trackCount = -1;
+static int trackCount;
+static int loaded;
 
 static uint32_t Le32(const uint8_t *p)
 {
@@ -26,7 +28,8 @@ static int Unpack(NewTrack *t, const uint8_t *data, size_t size)
     size_t length, at = TRACK_PARTS * 4;
     int i;
 
-    if (size < 12 || memcmp(data, "XLT1", 4) || size > MAX_PACKED || Le32(data + 8) != size - 12) {
+    t->dressed = size >= 4 && !memcmp(data, "XLD1", 4);
+    if (size < 12 || (!t->dressed && memcmp(data, "XLT1", 4)) || size > MAX_PACKED || Le32(data + 8) != size - 12) {
         return 0;
     }
     length = Le32(data + 4);
@@ -109,13 +112,15 @@ static int Pictures(const uint8_t *p, size_t size)
 
 static int Valid(const NewTrack *t)
 {
-    size_t sections = t->sizes[TRACK_TRS] / 156;
+    size_t section = t->dressed ? 2 : 156, face = t->dressed ? DRESS_FACE_BYTES / 2 : 10;
+    size_t sections = t->sizes[TRACK_TRS] / section;
     const uint8_t *p = t->parts[TRACK_MOTION];
     size_t size = t->sizes[TRACK_MOTION], at = 4, i;
 
-    if (!sections || sections > 32767 || t->sizes[TRACK_TRS] % 156 ||
+    if (t->dressed && (t->sizes[TRACK_TRV] != DRESS_STAMP_BYTES || memcmp(t->parts[TRACK_TRV], DRESS_STAMP, 8))) return 0;
+    if (!sections || sections > 32767 || t->sizes[TRACK_TRS] % section ||
         !t->sizes[TRACK_TRV] || t->sizes[TRACK_TRV] % 16 || !t->sizes[TRACK_TRF] ||
-        t->sizes[TRACK_TRF] != 10 * t->sizes[TRACK_TEX] || t->sizes[TRACK_TEX] % 2 ||
+        t->sizes[TRACK_TRF] != face * t->sizes[TRACK_TEX] || t->sizes[TRACK_TEX] % 2 ||
         t->sizes[TRACK_CHECKPOINTS] != 36 || t->shipClass < 0 || t->shipClass > 3 ||
         t->weather < 0 || t->weather > 2 || (unsigned)t->startLine >= sections ||
         (unsigned)t->pit[0] >= sections || (unsigned)t->pit[1] >= sections ||
@@ -223,35 +228,46 @@ static void Installed(void)
     }
 }
 
-int NewTrackCount(void)
+/* The program's own tracks and the player's. */
+static void LoadAll(void)
 {
-    const char *one = SDL_getenv("WIPEOUT_TRACK_FILE");
     char what[32];
     int i;
 
-    if (trackCount >= 0) {
-        return trackCount;
-    }
-    trackCount = 0;
-    /* Keep the same menu as the console in lockstep comparisons. Every
-       consumer (guest list, model loader and menu count) must agree. */
-    if (SDL_getenv("WIPEOUT_TRACE") && !(one && one[0])) {
-        return 0;
-    }
-    if (one && one[0]) {
-        /* (tools/tracks: a track being made, tried without building the program again) */
-        Load(one);
-        return trackCount;
-    }
     for (i = 0; i < portTrackDataCount; i++) {
         SDL_snprintf(what, sizeof(what), "%d of the program's", i);
         if (trackCount < NEW_TRACK_LIMIT) Add(portTrackData[i].data, portTrackData[i].size, what, 1);
     }
     Installed();
+}
+
+/* (tools/tracks: a track being made, tried without building the program again: the only one then) */
+static const char *OneFile(void)
+{
+    const char *one = SDL_getenv("WIPEOUT_TRACK_FILE");
+
+    return one && one[0] ? one : NULL;
+}
+
+int NewTrackCount(void)
+{
+    if (!loaded) {
+        loaded = 1;
+        if (OneFile()) {
+            Load(OneFile());
+        } else if (!SDL_getenv("WIPEOUT_TRACE")) { /* (lockstep comparisons: the console's own menus) */
+            LoadAll();
+        }
+    }
     return trackCount;
+}
+
+int NewTracksOffered(void)
+{
+    return OneFile() || (portSettings.conceptTracks && !SDL_getenv("WIPEOUT_TRACE"));
 }
 
 const NewTrack *NewTrackOf(int index)
 {
-    return index >= 0 && index < NewTrackCount() ? &tracks[index] : NULL;
+    return index >= 0 && index < trackCount ? &tracks[index] : NULL;
 }

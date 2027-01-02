@@ -1,5 +1,6 @@
 #include "functions.h"
 #include "racectrl.h"
+#include "portcross.h"
 
 /* $gp-relative globals are tentative definitions; the rest are extern. */
 extern short cameraTarget;
@@ -51,6 +52,7 @@ void UpdateCameraRaceExternal(TrackCamera *camera, ShipData *camShip, RescueData
     nextSection = camera->section->nextSection.ptr;
 
     GetTargetPos(&bestPath, pos, nextSection->centre, camera->section->centre);
+    if (PortInCrossing(camShip)) bestPath = pos; /* Port: no road to lean toward over these gaps */
 
     distance.vx = pos.vx - bestPath.vx;
     distance.vy = pos.vy - bestPath.vy;

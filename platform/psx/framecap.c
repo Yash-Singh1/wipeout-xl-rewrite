@@ -30,6 +30,7 @@
 #include "../platform.h"
 #include "../settings.h"
 #include "../link.h"
+#include "../n64look.h"
 #include "../flight.h"
 
 int PortGameInfo(char *out, int size); /* (game/src/portinfo.c) */
@@ -1040,8 +1041,13 @@ static void Shade(const FrameCapPrim *p, const GpuVertex *t[3], const float l[3]
         const uint16_t *palette = high && (p->draw.clutY & VRAM_HEIGHT) ? high : vram;
         int u = (int)floorf(h->u) & 255, v = (int)floorf(h->v) & 255, texel;
 
-        u = (u & ~(p->draw.windowMaskX * 8)) | ((p->draw.windowOffsetX & p->draw.windowMaskX) * 8);
-        v = (v & ~(p->draw.windowMaskY * 8)) | ((p->draw.windowOffsetY & p->draw.windowMaskY) * 8);
+        if (N64_TILED(p->draw.dither)) {
+            u = p->draw.windowMaskX + N64Wrap((int)floorf(h->u), p->draw.windowOffsetX, N64_EDGE_X(p->draw.dither));
+            v = p->draw.windowMaskY + N64Wrap((int)floorf(h->v), p->draw.windowOffsetY, N64_EDGE_Y(p->draw.dither));
+        } else {
+            u = (u & ~(p->draw.windowMaskX * 8)) | ((p->draw.windowOffsetX & p->draw.windowMaskX) * 8);
+            v = (v & ~(p->draw.windowMaskY * 8)) | ((p->draw.windowOffsetY & p->draw.windowMaskY) * 8);
+        }
         if (p->draw.depth == 0) {
             int index = (Fetch(page, p->draw.pageX + (u >> 2), p->draw.pageY + v) >> ((u & 3) * 4)) & 15;
             texel = Fetch(palette, p->draw.clutX + index, p->draw.clutY);

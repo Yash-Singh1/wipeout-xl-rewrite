@@ -378,8 +378,10 @@ printShipName:
             Print((u_char *)first, 0x50, 0x7F, 8);
             if (cut) Print((u_char *)cut + 1, 0x50, 0x86, 8);
         } else {
-            Print((u_char *)"A CIRCUIT OF THE", 0x50, 0x7F, 8);
-            Print((u_char *)"ORIGINAL WIPEOUT", 0x50, 0x86, 8);
+            int from64 = PortOriginalTrackIs64(), unused = PortOriginalTrackIsXl();
+
+            Print((u_char *)(unused ? "LEFT UNFINISHED" : from64 ? "A CIRCUIT OF" : "A CIRCUIT OF THE"), 0x50, 0x7F, 8);
+            Print((u_char *)(unused ? "ON THE DISC" : from64 ? "WIPEOUT 64" : "ORIGINAL WIPEOUT"), 0x50, 0x86, 8);
         }
         Print((u_char *)(tempGameData->shipClass == 3 ? "PHANTOM CLASS" : tempGameData->shipClass == 2 ? "RAPIER CLASS" :
                           tempGameData->shipClass == 1 ? "VENOM CLASS" : "VECTOR CLASS"), 0x50, 0x8D, 8);

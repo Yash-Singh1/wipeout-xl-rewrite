@@ -2,6 +2,7 @@
 #include "track.h"
 #include "racectrl.h"
 #include "portorig.h" /* Port: the original Wipeout's tracks */
+#include "portcross.h"
 #include "ghost.h"
 #include "dynam.h"
 
@@ -20,6 +21,8 @@ void ShipTrkReaction(ShipData *playerShip, Object **shipShapes)
     int alpha;
     Face *face;
     TrackSection *current, *neighbour, *next;
+
+    if (PortOriginalTrackIsNew() && PortCross(playerShip)) return; /* Port */
 
     /* Port: the console left boost (held in $v1, never loaded on this path) untouched for a negative
        thrustCount, so it kept the caller's $v1. thrustCount is 0 at the start, set to 9 or 13, and only
@@ -55,16 +58,17 @@ void ShipTrkReaction(ShipData *playerShip, Object **shipShapes)
             face++;
         }
         Ship2Track(playerShip, face, shipShapes);
+        /* Port: PortPadPush evens out the dressed unused track's long sections */
         if ((face->flags & SPEED_UP) && (playerShip->attr & LSIDE)) {
-            playerShip->vpivot.vx += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vx - playerShip->nearTrkSect->centre.vx);
-            playerShip->vpivot.vy += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vy - playerShip->nearTrkSect->centre.vy);
-            playerShip->vpivot.vz += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vz - playerShip->nearTrkSect->centre.vz);
+            playerShip->vpivot.vx += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vx - playerShip->nearTrkSect->centre.vx));
+            playerShip->vpivot.vy += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vy - playerShip->nearTrkSect->centre.vy));
+            playerShip->vpivot.vz += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vz - playerShip->nearTrkSect->centre.vz));
         }
         face++;
         if ((face->flags & SPEED_UP) && !(playerShip->attr & LSIDE)) {
-            playerShip->vpivot.vx += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vx - playerShip->nearTrkSect->centre.vx);
-            playerShip->vpivot.vy += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vy - playerShip->nearTrkSect->centre.vy);
-            playerShip->vpivot.vz += PAL_SPEED(playerShip->nearTrkSect->nextSection.ptr->centre.vz - playerShip->nearTrkSect->centre.vz);
+            playerShip->vpivot.vx += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vx - playerShip->nearTrkSect->centre.vx));
+            playerShip->vpivot.vy += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vy - playerShip->nearTrkSect->centre.vy));
+            playerShip->vpivot.vz += PAL_SPEED(PortPadPush(playerShip->nearTrkSect->nextSection.ptr->centre.vz - playerShip->nearTrkSect->centre.vz));
         }
         face--;
         if (!(playerShip->attr & LSIDE)) face++;

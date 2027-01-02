@@ -9,6 +9,7 @@
 #include "effects.h"
 #include "port_platform.h"
 #include "../../platform/psx/gte.h"
+#include "../../platform/n64look.h"
 
 extern TrackData *track;
 extern Object   **trackObjects;
@@ -166,6 +167,558 @@ void PortFarMarkShip(int ship)
     if (ship >= 0 && ship < 15) {
         shipMarks[ship] = frame;
     }
+}
+
+/* ---- scenery polygons laid over one another ----
+
+   Some tracks have a polygon twice, on the same corners, in two colours or with other texels: a hillside triangle
+   of Terramax that two neighbouring pieces of terrain share, a whole hillside of Karbonis V. Both go into the same
+   slot of the ordering table, where the order the objects were drawn in decides which shows, and that order changes
+   from one section's list to the next and between the game's pass and this one. The polygon blinked. Of such a
+   group only one is drawn in a frame: the one that looks most like the scenery around it (ChooseTwins). Where
+   that does not tell them apart it is the one the console shows on top: DrawLandscape draws the last object of
+   the list first, and the packet linked first into a slot is drawn last. */
+#define TWIN_SLACK 4.0 /* world units two copies of a corner may differ by (GteJoinSceneryCorner's) */
+
+typedef struct ScenePolygon {
+    Object *object;
+    int     index, count, flag;
+    double  at[4][3], centre[3], normal[3];
+    int     textured, page, clut;
+    u_char  uv[8];
+    u_char  colour[4][3];
+    int     looked;
+    double  look[3];
+} ScenePolygon;
+
+typedef struct Twin {
+    Object  *object;
+    MATRIX   placed; /* where its object stood when the scene was loaded */
+    int      group;
+    u_long  *packet; /* this frame's */
+} Twin;
+
+typedef struct TwinGroup {
+    int      first, count;
+    uint32_t frame;
+    int      shown; /* the twin that shows in `frame` */
+} TwinGroup;
+
+static Twin      *twins;
+static TwinGroup *twinGroups;
+static int        twinCount, twinGroupCount;
+static struct {
+    Object *object;
+    int    *of; /* each primitive's twin + 1, or 0 */
+    int     count;
+} *twinned;
+static int twinnedCount, twinsOn;
+
+static int ScenePolygonBytes(int type)
+{
+    static const unsigned char bytes[] = {0, sizeof(F3), sizeof(FT3), sizeof(F4), sizeof(FT4), sizeof(G3),
+                                          sizeof(GT3), sizeof(G4), sizeof(GT4), 0, sizeof(SPR), sizeof(SPR)};
+
+    return type > 0 && type < (int)sizeof(bytes) ? bytes[type] : 0;
+}
+
+/* Reads a polygon of the scene in world space; 0 for what is none, or may not be left out. */
+static int ReadScenePolygon(Object *object, Poly prim, ScenePolygon *out)
+{
+    const MATRIX  *m = &object->skeleton->relative;
+    const short   *coords;
+    const CVECTOR *colour;
+    int            type = prim.prim->type, i, k;
+    double         e[2][3], length;
+
+    if (type < TypeF3 || type > TypeGT4 || (prim.f3->flag & (Translucent | N64_PRIM_MATERIAL))) {
+        return 0;
+    }
+    out->object = object;
+    out->flag = prim.f3->flag;
+    out->count = type == TypeF4 || type == TypeFT4 || type == TypeG4 || type == TypeGT4 ? 4 : 3;
+    out->textured = !(type & 1);
+    coords = out->count == 4 ? prim.f4->coords : prim.f3->coords;
+    if (out->textured) {
+        out->page = (u_short)(out->count == 4 ? prim.ft4->tsb : prim.ft3->tsb);
+        out->clut = (u_short)(out->count == 4 ? prim.ft4->cba : prim.ft3->cba);
+        memcpy(out->uv, out->count == 4 ? &prim.ft4->u0 : &prim.ft3->u0, (size_t)out->count * 2);
+    }
+    switch (type) {
+    case TypeF3: colour = &prim.f3->colour; break;
+    case TypeFT3: colour = &prim.ft3->colour; break;
+    case TypeF4: colour = &prim.f4->colour; break;
+    case TypeFT4: colour = &prim.ft4->colour; break;
+    case TypeG3: colour = prim.g3->colour; break;
+    case TypeGT3: colour = prim.gt3->colour; break;
+    case TypeG4: colour = prim.g4->colour; break;
+    default: colour = prim.gt4->colour; break;
+    }
+    out->centre[0] = out->centre[1] = out->centre[2] = 0;
+    for (i = 0; i < out->count; i++) {
+        /* (the scenery's renderer draws textured ones flat, in their first colour: objdraw.c) */
+        int each = type >= TypeG3 && (!out->textured || (out->flag & N64_PRIM));
+        const CVECTOR *lit = &colour[each ? i : 0];
+        const SVECTOR *v;
+
+        if ((u_short)coords[i] >= (u_short)object->vertexCount) {
+            return 0;
+        }
+        v = object->vertices + coords[i];
+        out->colour[i][0] = lit->r;
+        out->colour[i][1] = lit->g;
+        out->colour[i][2] = lit->b;
+        for (k = 0; k < 3; k++) {
+            out->at[i][k] = (m->m[k][0] * (double)v->vx + m->m[k][1] * (double)v->vy + m->m[k][2] * (double)v->vz) / 4096.0 +
+                            m->t[k];
+            out->centre[k] += out->at[i][k] / out->count;
+        }
+    }
+    for (k = 0; k < 3; k++) {
+        e[0][k] = out->at[1][k] - out->at[0][k];
+        e[1][k] = out->at[2][k] - out->at[0][k];
+    }
+    for (k = 0; k < 3; k++) {
+        out->normal[k] = e[0][(k + 1) % 3] * e[1][(k + 2) % 3] - e[0][(k + 2) % 3] * e[1][(k + 1) % 3];
+    }
+    length = sqrt(out->normal[0] * out->normal[0] + out->normal[1] * out->normal[1] + out->normal[2] * out->normal[2]);
+    return length > 16 * TWIN_SLACK * TWIN_SLACK; /* (not a speck, whose corners cannot be told apart) */
+}
+
+static int Near(const double a[3], const double b[3])
+{
+    return fabs(a[0] - b[0]) <= TWIN_SLACK && fabs(a[1] - b[1]) <= TWIN_SLACK && fabs(a[2] - b[2]) <= TWIN_SLACK;
+}
+
+static int Solid(const ScenePolygon *p)
+{
+    int u0 = 255, v0 = 255, u1 = 0, v1 = 0, i;
+
+    if (!p->textured) {
+        return 1;
+    }
+    for (i = 0; i < p->count; i++) {
+        u0 = p->uv[2 * i] < u0 ? p->uv[2 * i] : u0;
+        u1 = p->uv[2 * i] > u1 ? p->uv[2 * i] : u1;
+        v0 = p->uv[2 * i + 1] < v0 ? p->uv[2 * i + 1] : v0;
+        v1 = p->uv[2 * i + 1] > v1 ? p->uv[2 * i + 1] : v1;
+    }
+    return PortTextureSolid(p->page, p->clut, u0, v0, u1, v1);
+}
+
+/* Whether `over` hides all of `under` wherever `under` would show. */
+static int Covers(const ScenePolygon *over, const ScenePolygon *under)
+{
+    int    same[4], used = 0, texels, i, j;
+    double facing = over->normal[0] * under->normal[0] + over->normal[1] * under->normal[1] +
+                    over->normal[2] * under->normal[2];
+
+    if (over->count != under->count || !Near(over->centre, under->centre)) {
+        return 0;
+    }
+    if ((over->flag & SingleSided) && (facing <= 0 || !(under->flag & SingleSided))) {
+        return 0; /* the two sides of a sign, or `under` alone shows from behind */
+    }
+    texels = over->textured && under->textured && over->page == under->page && over->clut == under->clut;
+    for (i = 0; i < over->count; i++) {
+        for (j = 0; j < under->count && ((used >> j & 1) || !Near(over->at[i], under->at[j])); j++) {
+        }
+        if (j == under->count) {
+            return 0;
+        }
+        used |= 1 << j;
+        same[i] = j;
+        texels = texels && over->uv[2 * i] == under->uv[2 * j] && over->uv[2 * i + 1] == under->uv[2 * j + 1];
+    }
+    if (over->count == 4 && (same[1] == 0 || same[1] == 3)) {
+        return 0; /* folded along the other diagonal */
+    }
+    /* Through cut-out texels of its own the other would have shown. */
+    return texels || Solid(over);
+}
+
+static int ByCentre(const void *a, const void *b)
+{
+    double d = (*(ScenePolygon *const *)a)->centre[0] - (*(ScenePolygon *const *)b)->centre[0];
+
+    return d < 0 ? -1 : d > 0;
+}
+
+/* The colour a polygon shows on average: its texels, lit as the scenery's renderer lights them. */
+static const double *Look(ScenePolygon *p)
+{
+    static const int halves[2][3] = {{0, 1, 2}, {1, 3, 2}};
+    double           seen = 0;
+    int              h, a, b, k;
+
+    if (p->looked) {
+        return p->look;
+    }
+    p->looked = 1;
+    for (h = 0; h < p->count - 2; h++) {
+        const int *c = halves[h];
+
+        for (a = 0; a < 8; a++) {
+            for (b = 0; a + b < 8; b++) {
+                double w[3] = {(a + 1 / 3.0) / 8, (b + 1 / 3.0) / 8, (7 - a - b + 1 / 3.0) / 8};
+                double texel[3] = {128, 128, 128};
+
+                if (p->textured) {
+                    double u = 0, v = 0;
+                    int    t;
+
+                    for (k = 0; k < 3; k++) {
+                        u += w[k] * p->uv[2 * c[k]];
+                        v += w[k] * p->uv[2 * c[k] + 1];
+                    }
+                    t = PortTextureTexel(p->page, p->clut, (int)(u + 0.5), (int)(v + 0.5));
+                    if (!t) {
+                        continue;
+                    }
+                    for (k = 0; k < 3; k++) {
+                        texel[k] = (t >> (5 * k) & 31) * 8;
+                    }
+                }
+                for (k = 0; k < 3; k++) {
+                    double lit = (w[0] * p->colour[c[0]][k] + w[1] * p->colour[c[1]][k] + w[2] * p->colour[c[2]][k]) *
+                                 texel[k] / 128;
+
+                    p->look[k] += lit < 255 ? lit : 255;
+                }
+                seen++;
+            }
+        }
+    }
+    for (k = 0; k < 3 && seen > 0; k++) {
+        p->look[k] /= seen;
+    }
+    return p->look;
+}
+
+static double Unlike(ScenePolygon *a, ScenePolygon *b)
+{
+    const double *x = Look(a), *y = Look(b);
+
+    return fabs(x[0] - y[0]) + fabs(x[1] - y[1]) + fabs(x[2] - y[2]);
+}
+
+static double Dot(const double a[3], const double b[3])
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/* How much `q` carries on the surface of `p`: the length of the edge they share, less the more it bends there. */
+static double CarriesOn(const ScenePolygon *p, const ScenePolygon *q)
+{
+    static const int sides[2][4][2] = {{{0, 1}, {1, 2}, {2, 0}}, {{0, 1}, {0, 2}, {1, 3}, {2, 3}}};
+    double           facing = Dot(p->normal, q->normal) / sqrt(Dot(p->normal, p->normal) * Dot(q->normal, q->normal));
+    int              shared = 0, i, j;
+
+    if (!(p->flag & q->flag & SingleSided)) {
+        facing = fabs(facing);
+    }
+    if (facing <= 0) {
+        return 0;
+    }
+    for (i = 0; i < p->count; i++) {
+        for (j = 0; j < q->count; j++) {
+            if (Near(p->at[i], q->at[j])) {
+                shared |= 1 << i;
+                break;
+            }
+        }
+    }
+    if (!(shared & (shared - 1))) {
+        return 0;
+    }
+    for (i = 0; i < p->count; i++) {
+        const int *side = sides[p->count - 3][i];
+
+        if ((shared >> side[0] & 1) && (shared >> side[1] & 1)) {
+            double e[3];
+
+            for (j = 0; j < 3; j++) {
+                e[j] = p->at[side[0]][j] - p->at[side[1]][j];
+            }
+            facing *= facing;
+            return sqrt(Dot(e, e)) * facing * facing;
+        }
+    }
+    return 0;
+}
+
+static int PatchOf(int *patch, int g)
+{
+    while (patch[g] != g) {
+        g = patch[g] = patch[patch[g]];
+    }
+    return g;
+}
+
+/* Puts first in each group the copy that looks most like the scenery around it. Copies side by side that come
+   from the same two objects, a hillside laid twice, are chosen together, so that no seam runs through them.
+   `of[group->first ...]` are the polygons of each group, in the console's order. */
+static void ChooseTwins(ScenePolygon *all, int count, const int *groupOf, int *of)
+{
+    int    *patch = malloc((size_t)twinGroupCount * sizeof(int));
+    double *unlike = calloc((size_t)twinCount, sizeof(double));
+    double *reach = calloc((size_t)count, sizeof(double));
+    int     g, i, r, k;
+
+    if (!patch || !unlike || !reach) {
+        goto done;
+    }
+    for (i = 0; i < count; i++) {
+        for (k = 0; k < all[i].count; k++) {
+            double e[3] = {all[i].at[k][0] - all[i].centre[0], all[i].at[k][1] - all[i].centre[1],
+                           all[i].at[k][2] - all[i].centre[2]};
+            double d = sqrt(Dot(e, e));
+
+            reach[i] = d > reach[i] ? d : reach[i];
+        }
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        patch[g] = g;
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        TwinGroup    *group = &twinGroups[g];
+        ScenePolygon *p = &all[of[group->first]];
+
+        for (i = 0; i < count; i++) {
+            ScenePolygon *q = &all[i];
+            double        e[3] = {q->centre[0] - p->centre[0], q->centre[1] - p->centre[1], q->centre[2] - p->centre[2]};
+            double        far = reach[of[group->first]] + reach[i] + 2 * TWIN_SLACK, weight;
+
+            if (groupOf[i] == g || Dot(e, e) > far * far || (weight = CarriesOn(p, q)) <= 0) {
+                continue;
+            }
+            if (groupOf[i] >= 0) {
+                TwinGroup *other = &twinGroups[groupOf[i]];
+
+                for (r = 0; r < group->count && r < other->count &&
+                            all[of[group->first + r]].object == all[of[other->first + r]].object; r++) {
+                }
+                if (r == group->count && r == other->count) {
+                    patch[PatchOf(patch, groupOf[i])] = PatchOf(patch, g);
+                }
+                continue;
+            }
+            for (r = 0; r < group->count; r++) {
+                unlike[group->first + r] += weight * Unlike(&all[of[group->first + r]], q);
+            }
+        }
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        int whole = PatchOf(patch, g);
+
+        for (r = 0; whole != g && r < twinGroups[g].count; r++) {
+            unlike[twinGroups[whole].first + r] += unlike[twinGroups[g].first + r];
+        }
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        const double *sum = &unlike[twinGroups[g].first];
+        int           best = 0;
+
+        if (PatchOf(patch, g) != g) {
+            continue;
+        }
+        for (r = 1; r < twinGroups[g].count; r++) {
+            if (sum[r] >= sum[best] * 0.95) {
+                continue; /* too little in it to leave the console's order */
+            }
+            for (i = 0; i < twinGroupCount; i++) {
+                const int *copies = &of[twinGroups[i].first];
+
+                if (PatchOf(patch, i) != g) {
+                    continue;
+                }
+                for (k = 0; k < twinGroups[i].count && (k == r || Covers(&all[copies[r]], &all[copies[k]])); k++) {
+                }
+                if (k < twinGroups[i].count) {
+                    break;
+                }
+            }
+            best = i == twinGroupCount ? r : best;
+        }
+        twinGroups[g].shown = best;
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        int *copies = &of[twinGroups[g].first], chosen;
+
+        r = twinGroups[PatchOf(patch, g)].shown;
+        chosen = copies[r];
+        memmove(copies + 1, copies, (size_t)r * sizeof(int));
+        copies[0] = chosen;
+    }
+    for (g = 0; g < twinGroupCount; g++) {
+        twinGroups[g].shown = 0;
+    }
+done:
+    free(patch);
+    free(unlike);
+    free(reach);
+}
+
+void PortTwinsFind(Object *objects)
+{
+    ScenePolygon *all, **swept;
+    Object      **list, *object;
+    int          *root, *members, *of = NULL;
+    int           total = 0, listed = 0, count = 0, i, j, n, t;
+
+    for (i = 0; i < twinnedCount; i++) {
+        free(twinned[i].of);
+    }
+    free(twinned);
+    free(twins);
+    free(twinGroups);
+    twinned = NULL;
+    twins = NULL;
+    twinGroups = NULL;
+    twinnedCount = twinCount = twinGroupCount = 0;
+    if (PortTracing() || PortOriginalTrackIsNew()) {
+        return; /* (the port's own tracks have none, and much of their scenery moves) */
+    }
+    for (object = objects; object; object = object->next, listed++) {
+        total += (u_short)object->primitiveCount;
+    }
+    list = malloc(((size_t)listed + 1) * sizeof(*list));
+    all = calloc((size_t)total + 1, sizeof(*all));
+    swept = malloc(((size_t)total + 1) * sizeof(*swept));
+    root = malloc(((size_t)total + 1) * sizeof(*root));
+    members = calloc((size_t)total + 1, sizeof(*members));
+    if (!list || !all || !swept || !root || !members) {
+        goto done;
+    }
+    for (object = objects, i = 0; object; object = object->next) {
+        list[i++] = object;
+    }
+    while (listed-- > 0) { /* in the console's order, the topmost first */
+        Poly prim;
+        int  size;
+
+        object = list[listed];
+        prim.prim = object->primitives;
+        for (i = 0; i < (u_short)object->primitiveCount && (size = ScenePolygonBytes(prim.prim->type)); i++) {
+            if (ReadScenePolygon(object, prim, &all[count])) {
+                all[count].index = i;
+                root[count] = count;
+                swept[count] = &all[count];
+                count++;
+            }
+            prim.ptr += size;
+        }
+    }
+    qsort(swept, (size_t)count, sizeof(*swept), ByCentre);
+    for (i = 0; i < count; i++) {
+        for (j = i + 1; j < count && swept[j]->centre[0] - swept[i]->centre[0] <= TWIN_SLACK; j++) {
+            int a = (int)(swept[i] - all), b = (int)(swept[j] - all);
+            int over = a < b ? a : b, under = a < b ? b : a;
+
+            if (over < root[under] && Covers(&all[over], &all[under])) {
+                root[under] = over;
+            }
+        }
+    }
+    for (i = 0; i < count; i++) {
+        if (root[root[i]] != root[i]) {
+            root[i] = Covers(&all[root[root[i]]], &all[i]) ? root[root[i]] : i;
+        }
+        if (root[i] != i) {
+            twinCount += members[root[i]]++ ? 1 : 2;
+            twinGroupCount += members[root[i]] == 1;
+        }
+    }
+    if (!twinCount) {
+        goto done;
+    }
+    twins = calloc((size_t)twinCount, sizeof(*twins));
+    twinGroups = calloc((size_t)twinGroupCount, sizeof(*twinGroups));
+    twinned = calloc((size_t)twinCount, sizeof(*twinned));
+    of = malloc((size_t)twinCount * sizeof(*of));
+    for (i = j = n = 0; i < count; i++) {
+        TwinGroup *group;
+
+        if (root[i] == i) {
+            if (!members[i]) {
+                members[i] = -1;
+                continue;
+            }
+            twinGroups[n].first = j;
+            j += members[i] + 1;
+            members[i] = n++; /* (from here on its group, or -1) */
+        }
+        members[i] = members[root[i]];
+        group = &twinGroups[members[i]];
+        of[group->first + group->count++] = i;
+    }
+    ChooseTwins(all, count, members, of);
+    for (n = 0; n < twinGroupCount; n++) {
+        for (j = twinGroups[n].first; j < twinGroups[n].first + twinGroups[n].count; j++) {
+            Twin *twin = &twins[j];
+
+            twin->object = all[of[j]].object;
+            twin->placed = twin->object->skeleton->relative;
+            twin->group = n;
+            for (t = 0; t < twinnedCount && twinned[t].object != twin->object; t++) {
+            }
+            if (t == twinnedCount) {
+                twinned[t].object = twin->object;
+                twinned[t].count = (u_short)twin->object->primitiveCount;
+                twinned[t].of = calloc((size_t)twinned[t].count, sizeof(int));
+                twinnedCount++;
+            }
+            twinned[t].of[all[of[j]].index] = j + 1;
+        }
+    }
+done:
+    free(list);
+    free(all);
+    free(swept);
+    free(root);
+    free(members);
+    free(of);
+}
+
+void PortTwinsDrawing(int on)
+{
+    twinsOn = on;
+}
+
+const int *PortTwinsOf(Object *object)
+{
+    int i;
+
+    for (i = 0; twinsOn && i < twinnedCount; i++) {
+        if (twinned[i].object == object) {
+            return twinned[i].count == (u_short)object->primitiveCount ? twinned[i].of : NULL;
+        }
+    }
+    return NULL;
+}
+
+void PortTwinDrawn(int number, void *packet)
+{
+    int        at = number - 1, under;
+    Twin      *twin = &twins[at];
+    TwinGroup *group = &twinGroups[twin->group];
+    uint32_t   now = GteFrameNumber();
+
+    if (memcmp(&twin->placed, &twin->object->skeleton->relative, sizeof(MATRIX))) {
+        return; /* its object has moved since */
+    }
+    twin->packet = packet;
+    if (group->frame != now) {
+        group->frame = now;
+        group->shown = at;
+        return;
+    }
+    if (group->shown == at) {
+        return;
+    }
+    under = at < group->shown ? group->shown : at;
+    group->shown = at < group->shown ? at : group->shown;
+    *twins[under].packet &= 0x00FFFFFFu; /* emptied: the table passes over it */
 }
 
 /* ---- transforms ---- */
@@ -438,6 +991,7 @@ static void DrawFarScenery(void)
         return;
     }
     PortExactDepth(PortOriginalTrackIsNew());
+    PortTwinsDrawing(1);
     for (object = trackObjects[0]; object; object = object->next) {
         PortView view;
 
@@ -454,6 +1008,7 @@ static void DrawFarScenery(void)
             PortDrawObjectFar(object, &view, NULL);
         }
     }
+    PortTwinsDrawing(0);
     PortExactDepth(0);
 }
 

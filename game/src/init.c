@@ -87,6 +87,7 @@ short WADInitScene(Object **objects, u_short *objectCount, Skeleton *camera, Con
         }
     }
     object = WADLoadPrm(wad, (short)sceneTextures);
+    Port64Scene(object); /* Port */
     objects[(short)(*objectCount)++] = object;
     objectIndex = 0;
     if ((short)*objectCount > 0) {
@@ -106,6 +107,7 @@ short WADInitScene(Object **objects, u_short *objectCount, Skeleton *camera, Con
     object->skeleton->super = camera->super;
     SetSkeletonPosition(objects[(short)sky]->skeleton, 0, skyPos[config->trackNum], 0);
     PortOriginalPlaceSky(objects[(short)sky]); /* Port: Wipeout 64's sky (portorig.c) */
+    Port64Scene(objects[(short)sky]);
     SceneRadiusCheck(objects[0]);
     return (short)sky;
 }

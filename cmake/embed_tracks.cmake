@@ -1,4 +1,4 @@
-# Writes the port's own tracks (assets/tracks/*.trk) as a C file: cmake -DOUT=file.c -DDIR=assets/tracks -P this.
+# Writes the port's own tracks (assets/tracks/*.trk), landmarks and console fonts as a C file: cmake -DOUT=file.c -DDIR=assets/tracks -P this.
 set(text "/* Made by cmake/embed_tracks.cmake from assets/tracks. */\n#include \"trackdata.h\"\n")
 macro(embed symbol pattern)
     file(GLOB files "${pattern}")
@@ -20,4 +20,6 @@ endmacro()
 embed(portTrackData "${DIR}/*.trk")
 string(APPEND text "const int portTrackDataCount = ${n};\n")
 embed(portLandmarks "${DIR}/../landmarks/*.prm")
+embed(portFonts "${DIR}/../fonts/Saira*.ttf")
+embed(portLettering "${DIR}/../fonts/lettering.ttf")
 file(WRITE ${OUT} "${text}")

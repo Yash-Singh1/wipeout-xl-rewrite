@@ -72,9 +72,12 @@ def run(track, out, frames, every=60, first=0, last=None, scale=2, menu=False, s
                    WIPEOUT_HIDDEN='1', WIPEOUT_MUTE='1', WIPEOUT_NO_GAMEPAD='1', WIPEOUT_CD_SPEED='8', WIPEOUT_FRAMES=str(frames),
                    WIPEOUT_SAVE_DIR=os.path.join(work, 'saves') + '/', WIPEOUT_KEYS=os.path.join(work, 'keys'),
                    WIPEOUT_RENDER_SCALE=str(scale), WIPEOUT_WIDESCREEN='1' if wide else '0')
-        # Concept tests scroll to the last row. An inherited guest disc would
+        env.pop('WIPEOUT_CONCEPT_TRACKS', None)
+        env.pop('WIPEOUT_TRACK_FILE', None)
+        # Concept tests opt in and scroll to the last row. An inherited guest disc would
         # add a WIPEOUT row below it and silently race a different course.
         if row == 5:
+            env['WIPEOUT_CONCEPT_TRACKS'] = '1'
             env.pop('WIPEOUT_ORIGINAL', None)
             env.pop('WIPEOUT_64', None)
         if track:

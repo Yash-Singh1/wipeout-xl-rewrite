@@ -6,6 +6,7 @@ int portPal;
 static int guest64 = 1;
 int PortOriginalTrack(void) { return guest64 ? 0 : -1; }
 int PortOriginalTrackIs64(void) { return guest64; }
+int PortOriginal64Index(void) { return -1; }
 static Skeleton camera;
 static TrackCamera view = {&camera};
 TrackCamera *cameraPtr = &view;

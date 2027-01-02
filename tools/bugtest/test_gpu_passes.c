@@ -23,6 +23,7 @@ int PortLinkRole(void) { return 0; }
 int PortLinkSplit(void) { return 0; }
 void PortVideoBetweenFrames(void) {}
 void PortVideoPresent(void) {}
+void FrameCapViewerPresent(int x, int y, int w, int h) {}
 void PortDrawableSize(int *w, int *h) { *w = 320; *h = 240; }
 void HdTexSetScale(int n) {}
 int HdTexActive(void) { return hdEnabled || referenceMode; }

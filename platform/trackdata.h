@@ -12,5 +12,7 @@ typedef struct PortTrackData {
 extern const PortTrackData portTrackData[];
 extern const int portTrackDataCount;
 extern const PortTrackData portLandmarks[];
+extern const PortTrackData portFonts[]; /* the debug console's text (assets/fonts) */
+extern const PortTrackData portLettering[]; /* and its headings (tools/gen_lettering.py) */
 
 #endif

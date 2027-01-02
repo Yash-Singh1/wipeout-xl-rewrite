@@ -1,6 +1,8 @@
 #include "functions.h"
 #include "track.h"
 #include "droid.h"
+#include "portorig.h"
+#include "../../platform/flight.h"
 
 extern TrackData    *track;
 extern VECTOR        droidTarget;
@@ -153,6 +155,11 @@ void UpdateDroidStart(RescueData *droid, ShipData *ships, Object **shapes)
         cosHdg = rcos(droid->hdg);
         force = cosHdg * rcos(droid->pitch);
         droid->vhdg = -8;
+        if (PortOriginalTrackIs64()) { /* Port */
+            int climb = droid->acc.vy;
+            droid->vhdg = Port64DroidTurn(&climb);
+            droid->acc.vy = climb;
+        }
         droid->acc.vz = force >> 15;
     } else if ((s16) count == 0x302) {
         droid->acc.vy -= 0x5A;
@@ -295,10 +302,27 @@ void UpdateDroidRescue(RescueData *rescueDroid, ShipData *ship, Object **shapes)
 }
 
 
+/* Port: apart from SetDroidVectors for the track viewer, which also draws the droid held still. */
+void DrawRescueDroid(RescueData *d, Object **shapes)
+{
+    Face *face = track->faces + d->section->faceStart;
+
+    while (!(face->flags & TRACK_BASE)) {
+        face++;
+    }
+    /* The near renderer has a signed 16-bit transform range. */
+    if ((PortOriginalTrackIsNew() || portFlight.active) &&
+        (abs(d->pos.vx + cameraPtr->camPos->relative.t[0]) > 30000 ||
+         abs(d->pos.vy + cameraPtr->camPos->relative.t[1]) > 30000 ||
+         abs(d->pos.vz + cameraPtr->camPos->relative.t[2]) > 30000)) {
+        return;
+    }
+    AsmDrawObjectLit(shapes[RescueDroidModel], cameraPtr->camPos, 0, (CVECTOR *)&face->red);
+}
+
+
 void SetDroidVectors(RescueData *d, Object **shapes)
 {
-    Face *face;
-
     d->vel.vx += d->acc.vx;
     d->vel.vy += d->acc.vy;
     d->vel.vz += d->acc.vz;
@@ -310,21 +334,11 @@ void SetDroidVectors(RescueData *d, Object **shapes)
     d->pos.vz += d->vel.vz >> 6;
     d->hdg += d->vhdg;
     d->hdg = ang(d->hdg);
+    if (!shapes) return; /* Port: only moved, for the track viewer's clip of its patrol */
     SetSkeletonPosition(shapes[RescueDroidModel]->skeleton, d->pos.vx, d->pos.vy, d->pos.vz);
     SetSkeletonDirectionHPR(shapes[RescueDroidModel]->skeleton, d->hdg, d->pitch, d->roll);
     shapes[RescueDroidModel]->skeleton->update = 1;
-    face = track->faces + d->section->faceStart;
-    while (!(face->flags & TRACK_BASE)) {
-        face++;
-    }
-    /* The near renderer has a signed 16-bit transform range. */
-    if (PortOriginalTrackIsNew() &&
-        (abs(d->pos.vx + cameraPtr->camPos->relative.t[0]) > 30000 ||
-         abs(d->pos.vy + cameraPtr->camPos->relative.t[1]) > 30000 ||
-         abs(d->pos.vz + cameraPtr->camPos->relative.t[2]) > 30000)) {
-        return;
-    }
-    AsmDrawObjectLit(shapes[RescueDroidModel], cameraPtr->camPos, 0, (CVECTOR *)&face->red);
+    DrawRescueDroid(d, shapes);
 }
 
 

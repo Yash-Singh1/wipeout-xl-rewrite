@@ -45,20 +45,45 @@ def water_surfaces(t):
         river.append(mix(shade, 'd4ede0', np.clip((slope-.47)*2.8, 0, .82)))
     water = t.flipbook('river', river, 3)
 
-    # Falling streaks travel at two speeds. The head breaks into
-    # individual streams before spreading out into froth at the foot.
-    depth = np.linspace(0, 1, 128)[:, None]
-    body = noise(64, 128, 13, 82, 3, (.45, 3.4))
-    fine = noise(64, 128, 9, 37, 3, (.24, 2.6))
-    curl = noise(64, 128, 5, 71, 3, (.7, .8))
+    # Water in free fall. The picture meets itself top and bottom and is
+    # laid along each fall at one scale. Broad surges and comets of white
+    # water travel down it in short steps, so the eye can follow them.
+    w, h, n = 64, 128, 32
+    y, x = np.mgrid[:h, :w]
+    body = noise(w, h, 16, 82, 3, (.6, 2.2))
+    fine = noise(w, h, 8, 37, 2, (.4, 3.))
+    surge = noise(w, h, 32, 55, 2, (1.3, .9))
+    rng = np.random.default_rng(417)
+    comets = np.zeros((h, w))
+    for _ in range(22):
+        cx, cy, r, tail = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(1.8, 4.2), rng.uniform(18, 46)
+        dx = (x-cx+w/2) % w - w/2
+        dy = (cy-y+h/2) % h - h/2          # above the head
+        along = np.where(dy < 0, np.exp(-(dy/4)**2), np.clip(1-dy/tail, 0, 1)**1.3)
+        wide = r*(1-.5*np.clip(dy/tail, 0, 1))
+        comets = np.maximum(comets, along*np.exp(-(dx/wide)**2)*rng.uniform(.65, 1))
     streams = []
+    for frame in range(n):
+        step = frame*h//n
+        slow = np.roll(body, step, 0)
+        fast = np.roll(fine, 2*step, 0)
+        wave = np.roll(surge, step, 0)
+        white = np.clip(.5 + 1.4*(slow-.5) + .8*(fast-.5) + .7*(wave-.5), 0, 1)
+        face = mix(rgb('245c69'), 'b4e2da', white)
+        streams.append(mix(face, 'fffef1', np.clip(np.roll(comets, step, 0)*1.3*(.55+.8*fast), 0, 1)))
+    falls = t.flipbook('cascade', streams, 1)
+
+    # Froth where the water lands: it churns in place, thickest at the foot.
+    y, x = np.mgrid[:32, :64]
+    churn = noise(64, 32, 8, 71, 3, (1, .8))
+    boil = noise(64, 32, 6, 19, 2)
+    depth = y/31.
+    froth = []
     for frame in range(16):
-        layers = np.roll(body, frame*8, 0)*.6 + np.roll(fine, frame*16, 0)*.4
-        white = np.clip(1.45*layers-.35 + .29*depth + .46*np.exp(-depth*23), 0, 1)
-        face = mix(rgb('27616b'), 'bde8df', white)
-        flecks = np.roll(curl, frame*8, 0) + layers*.43 + depth**6*.51
-        streams.append(mix(face, 'fffef1', np.clip((flecks-.91)*3.1, 0, 1)))
-    falls = t.flipbook('cascade', streams, 2)
+        a = np.roll(churn, -frame*2, 0)*.6 + np.roll(boil, frame*4, 1)*.4
+        edge = np.clip(np.minimum(x, 63-x)/8, 0, 1)
+        froth.append(rgb('e8f6f0') * (edge*np.clip((a + depth*.9 - .8)*1.8, 0, 1))[..., None])
+    froth = t.flipbook('froth', froth, 2, kind='glow')
 
     # Spray rises away from the impact. Small puffs grow and dissolve
     # independently so the edge never moves as a single rigid card.
@@ -75,7 +100,36 @@ def water_surfaces(t):
             mist += np.exp(-d)*np.sin(np.pi*age)**2
         edge = np.sin(x*np.pi/63)**.55 * np.clip((31-y)/4, 0, 1)
         spray.append(rgb('b2dad8') * (edge*np.clip(mist*.72, 0, 1))[..., None])
-    return water, falls, t.flipbook('spray', spray, 2, kind='glow')
+    return water, falls, froth, t.flipbook('spray', spray, 2, kind='glow')
+
+
+def pour(m, rows, falls, length=5200, start=0., flip=0, across=1):
+    """A sheet of falling water through rows of (left, right, colour), the
+    picture repeated every `length` units without a break at the bends."""
+    v = start
+    for (a, b, c), (aa, bb, cc) in zip(rows, rows[1:]):
+        a, b, aa, bb = map(np.asarray, (a, b, aa, bb))
+        run = np.linalg.norm((aa+bb-a-b)/2)/length
+        cuts = [0, *[(k-v)/run for k in range(int(np.floor(v))+1, int(np.ceil(v+run)))], 1]
+        at = lambda f: (a+(aa-a)*f, b+(bb-b)*f, c+(cc-c)*f)
+        for f0, f1 in zip(cuts, cuts[1:]):
+            if f1-f0 < 1e-4:
+                continue
+            base = np.floor(v+run*(f0+f1)/2)
+            v0, v1 = np.clip([v+run*f0-base, v+run*f1-base], 0, 1)
+            (l0, r0, c0), (l1, r1, c1) = at(f0), at(f1)
+            for i in range(across):
+                u0, u1 = i/across, (i+1)/across
+                m.face([l0+(r0-l0)*u0, l0+(r0-l0)*u1, l1+(r1-l1)*u1, l1+(r1-l1)*u0], falls,
+                       uv=[(flip,v0),(1-flip,v0),(1-flip,v1),(flip,v1)], colour=[c0,c0,c1,c1], both=True, lit=False)
+        v += run
+
+
+def churn(m, a, b, aa, bb, froth, out, reach=2200):
+    """Froth over the foot of the sheet from a-b down to aa-bb."""
+    a, b, aa, bb, out = map(np.asarray, (a, b, aa, bb, out))
+    f = min(1, reach/np.linalg.norm(aa-a))
+    m.face([aa+(a-aa)*f+out, bb+(b-bb)*f+out, bb+out, aa+out], froth, colour=.5, lit=False, glow=True, both=True)
 
 
 def make():
@@ -83,7 +137,7 @@ def make():
     t = s.t
     arcade, copper, cliff, trees = [s.tex(i) for i in range(4, 8)]
     limestone = s.tex(10)
-    water, falls, foam = water_surfaces(t)
+    water, falls, froth, foam = water_surfaces(t)
     place.ground(t, 'river', lambda x, z: -10100, water, cell=10600, around=25000, light=False)
     s.deck(limestone, 1250, colour=(1.4, 1.31, .97))
 
@@ -156,19 +210,17 @@ def make():
                 m.box(-980, 980, -3210, -990, -w-220, w+220, cliff, taper=.9)
 
                 # A rounded lip, a narrowing free fall, then a short run of
-                # white water across the shelf. Keep V continuous over each bend.
-                def drop(profile, flip):
-                    for (x,y,r,v,c), (xx,yy,rr,vv,cc) in zip(profile, profile[1:]):
-                        m.face([(-side*x,y,-w*r), (-side*x,y,w*r),
-                                (-side*xx,yy,w*rr), (-side*xx,yy,-w*rr)], falls,
-                               uv=[(flip,v),(1-flip,v),(1-flip,vv),(flip,vv)], colour=[c,c,cc,cc],
-                               both=True, lit=False, split=4200)
+                # white water across the shelf.
+                def drop(profile, flip, foot):
+                    rows = [((-side*x,y,-w*r), (-side*x,y,w*r), c) for x,y,r,c in profile]
+                    pour(m, rows, falls, start=(j*.37+flip*.5) % 1, flip=flip, across=2 if w > 2300 else 1)
+                    churn(m, *rows[foot-1][:2], *rows[foot][:2], froth, (-side*60, 0, 0))
 
-                drop([(-1450,h,1,0,.73), (-240,h,1,.08,1), (10,h-120,.98,.12,1.1),
-                      (170,h-560,.94,.19,1), (440,-700,.89,.87,.93),
-                      (620,-880,.97,.93,1), (930,-900,1,1,1)], j%2)
-                drop([(930,-900,1,0,1), (1060,-1080,.97,.07,1),
-                      (1190,-1460,.91,.19,.86), (1380,bottom-100,.84,1,.63)], 1-j%2)
+                drop([(-1450,h,1,.73), (-240,h,1,1), (10,h-120,.98,1.15),
+                      (170,h-560,.94,1), (440,-700,.89,.95),
+                      (620,-880,.97,1.05), (930,-900,1,1.05)], j%2, 4)
+                drop([(930,-900,1,1.05), (1060,-1080,.97,1.1),
+                      (1190,-1460,.91,.95), (1380,bottom-100,.84,.75)], 1-j%2, 3)
                 spray = s.model(at, side*(4650+470*np.sin(j)-630), -910)
                 spray.name = 'Spray%d' % len(t.models)
                 for k, dz in enumerate(np.linspace(-.92*w, .92*w, 6)):
@@ -198,8 +250,10 @@ def make():
             m.box(x-1180, x+1180, 3230, 4150, -1400, 1400, limestone, colour=1.6)
             strut(m, (x, 2900, 0), (x*.45, 5180, 0), (880, 2160), limestone, colour=1.6)
         m.box(-5420, 5420, 4890, 6250, -1190, 1190, limestone, tile=2700, top=water)
-        m.face([(5450,6250,-1200), (5450,6250,1200), (7380,-20000,1200),
-                (7380,-20000,-1200)], falls, both=True, lit=False, split=4100)
+        low = -10200 - m.place[1]
+        x = 5450 + 1930*(6250-low)/26250
+        pour(m, [((5450,6250,-1200), (5450,6250,1200), 1.05), ((x,low,-1200), (x,low,1200), .8)], falls, start=at*7 % 1)
+        churn(m, (5450,6250,-1200), (5450,6250,1200), (x,low,-1200), (x,low,1200), froth, (60, 0, 0))
         s.shade(at, .45, 2)
     # Put the finish on the arch itself. Clear the first grid boxes
     # and keep a full bay between the banner and the preceding arch.

@@ -17,6 +17,7 @@ extern s32          myBestLap;
 extern s32          myBestRace;
 /* Port: glyphWidth is part of fontGlyphs16; the uses read it directly. */
 #include "hud.h"
+#include "portcourse.h"
 extern FontGlyph fontGlyphs16[];
 extern u8           msgSelect[];
 
@@ -134,7 +135,7 @@ void CheckForHiScore(ConfigData *config, HiScoreData *score, ShipData *ships, in
         ship = &ships[shipNum];
         lapNum = ship->lap;
         if (lapNum == 2 || !score->pendingRecords) {
-            if (PortOriginalTrack() < 0 && ship->lapTimes[lapNum - 2] < hiScoreTable[trackNum][config->shipClass].lapTime) { /* Port: an original track's times are no records of Talon's Reach */
+            if (PortOriginalTrack() < 0 && !PortCourseLaunched() && ship->lapTimes[lapNum - 2] < hiScoreTable[trackNum][config->shipClass].lapTime) { /* Port: an original track's times are no records of Talon's Reach */
                 shipNo = ownShip;
                 own = &ships[shipNo];
                 record = own->lapTimes[own->lap - 2];
@@ -157,7 +158,7 @@ void CheckForHiScore(ConfigData *config, HiScoreData *score, ShipData *ships, in
         for (i = 0; i < classLaps[config->shipClass]; i++) {
             score->totalTime += savedLapTimes[i];
         }
-        if (PortOriginalTrack() < 0 && score->totalTime < hiScoreTable[trackNum][config->shipClass].time) { /* Port: (as the lap's) */
+        if (PortOriginalTrack() < 0 && !PortCourseLaunched() && score->totalTime < hiScoreTable[trackNum][config->shipClass].time) { /* Port: (as the lap's) */
             myBestRace = score->totalTime;
             flag = score->pendingRecords | 2;
             score->raceTime = score->totalTime;

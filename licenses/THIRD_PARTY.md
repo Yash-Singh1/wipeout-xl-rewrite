@@ -39,3 +39,9 @@ filtering and reconstruction shaders. No DuckStation source code is incorporated
 The result follows the same goal of smoothing enlarged flat pixels while preserving
 fine rendered detail; it does not promise identical output to DuckStation. Box
 downsampling uses conventional area averaging.
+
+## Saira
+
+The debug console's text is set in [Saira](https://github.com/Omnibus-Type/Saira) Semi Condensed Medium
+(`assets/fonts`), copyright 2016 The Saira Project Authors, under the SIL Open Font License 1.1: see
+[Saira-OFL.txt](Saira-OFL.txt).

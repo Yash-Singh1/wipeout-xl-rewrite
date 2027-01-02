@@ -23,6 +23,7 @@
 #include "trackdetail.h"
 #include "gpu.h"
 #include "../link.h"
+#include "../n64look.h"
 #include "../settings.h"
 #include "gte.h"
 #include "psyq.h"
@@ -419,6 +420,37 @@ static int Backdrop(const uint32_t *w)
 }
 
 static int heldCount; /* (the ships' shadows held: PortShadowRange) */
+
+/* Wipeout 64's materials (n64look.h). Its blended polygons wait until the rest of the scene is drawn, as there. */
+#define N64_MATERIALS 4096
+#define N64_HELD 256
+static N64Material n64Materials[N64_MATERIALS];
+static int n64Count, n64On, n64HeldCount;
+static const uint32_t *n64Held[N64_HELD];
+static int n64HeldWords[N64_HELD];
+
+void PortN64Materials(int on)
+{
+    n64On = on;
+    n64Count = n64HeldCount = 0;
+}
+
+int PortN64Material(const N64Material *material)
+{
+    if (n64Count == N64_MATERIALS) return -1;
+    n64Materials[n64Count] = *material;
+    return n64Count++;
+}
+
+/* The material of a gouraud textured packet, or NULL. */
+static const N64Material *N64Of(const uint32_t *w)
+{
+    uint32_t code = w[0] >> 24;
+    if (!n64On || (code & 0xF4) != 0x34 || !(w[5] >> 16 & N64_PAGE_MATERIAL)) return NULL;
+    return (int)(w[8] >> 16) < n64Count ? &n64Materials[w[8] >> 16] : NULL;
+}
+
+static void ReleaseN64(void);
 static int hudPackets; /* (below) */
 static int hudColourOverlay;
 
@@ -456,6 +488,15 @@ static void Submit(const uint32_t *w, int words)
     if (!interpolating) {
         PortTraceGp0(w, words);
     }
+    if (n64On && !hudPackets && words > 8 && code >= 0x34 && code < 0x40 && n64HeldCount < N64_HELD) {
+        const N64Material *m = N64Of(w);
+        if (m && m->blended) {
+            n64Held[n64HeldCount] = w;
+            n64HeldWords[n64HeldCount++] = words;
+            return;
+        }
+    }
+    if (n64HeldCount && (hudPackets || (code >= 0xE3 && code <= 0xE5))) ReleaseN64();
     if (HoldShadow(w, words)) {
         return;
     }
@@ -852,6 +893,38 @@ void PortReadPicture(int x, int y, int w, int h)
     GpuReadBack(x, y, w, h);
 }
 
+static uint16_t TextureWord(int x, int y)
+{
+    return (y & VRAM_HEIGHT ? psxVramHigh : psxVram)[y & (VRAM_HEIGHT - 1)][x & (VRAM_WIDTH - 1)];
+}
+
+int PortTextureTexel(int page, int clut, int u, int v)
+{
+    int pageX = (page & 0xF) * 64, pageY = ((page >> 4) & 1) * 256 + ((page >> 11) & 1) * VRAM_HEIGHT;
+    int depth = (page >> 7) & 3, clutX = (clut & 0x3F) * 16, clutY = (clut >> 6) & 0x3FF;
+
+    if (depth == 3) {
+        return 0; /* (the port's own pages: not known here) */
+    }
+    return depth == 0 ? TextureWord(clutX + ((TextureWord(pageX + (u >> 2), pageY + v) >> ((u & 3) * 4)) & 15), clutY)
+         : depth == 1 ? TextureWord(clutX + ((TextureWord(pageX + (u >> 1), pageY + v) >> ((u & 1) * 8)) & 255), clutY)
+                      : TextureWord(pageX + u, pageY + v);
+}
+
+int PortTextureSolid(int page, int clut, int left, int top, int right, int bottom)
+{
+    int u, v;
+
+    for (v = top; v <= bottom; v++) {
+        for (u = left; u <= right; u++) {
+            if (!PortTextureTexel(page, clut, u, v)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 int StoreImage(RECT *rect, u_long *p)
 {
     uint16_t *pixels = (uint16_t *)p;
@@ -1190,6 +1263,23 @@ static void ReleaseShadows(void)
     }
     heldCount = 0;
     state.texpage = texpage; /* (the packets after them as the game left the state) */
+    hudPackets = wasHud;
+    hudActive = wasActive;
+    hudShift = wasShift;
+}
+
+static void ReleaseN64(void)
+{
+    uint32_t texpage = state.texpage;
+    int wasHud = hudPackets, wasActive = hudActive, i;
+    float wasShift = hudShift;
+    if (!n64HeldCount) return;
+    ReleaseShadows();
+    hudPackets = hudActive = 0;
+    hudShift = 0.0f;
+    for (i = 0; i < n64HeldCount; i++) Packet(n64Held[i], n64HeldWords[i]);
+    n64HeldCount = 0;
+    state.texpage = texpage;
     hudPackets = wasHud;
     hudActive = wasActive;
     hudShift = wasShift;
@@ -1539,6 +1629,26 @@ static void Polygon(const uint32_t *w, uint32_t code)
         if (semi && (page & 0x1000)) draw.semi = 4;
         draw.clutX = (int)(clut & 0x3F) * 16;
         draw.clutY = (int)((clut >> 6) & 0x3FF); /* (bit 15: a palette in the second half, gpu.h) */
+        if (n64On && (page & N64_PAGE_SHADE)) {
+            const N64Material *m = N64Of(w);
+            for (i = 0; i < count; i++) {
+                v[i].r = (uint8_t)((v[i].r * 128 + 127) / 255);
+                v[i].g = (uint8_t)((v[i].g * 128 + 127) / 255);
+                v[i].b = (uint8_t)((v[i].b * 128 + 127) / 255);
+                if (!m) continue;
+                v[i].u *= (float)m->across;
+                v[i].v *= (float)m->down;
+                if (m->blended) v[i].a = (uint8_t)((v[i].a * m->alpha[i] + 127) / 255);
+            }
+            if (m) {
+                draw.windowMaskX = m->x;
+                draw.windowMaskY = m->y;
+                draw.windowOffsetX = m->w;
+                draw.windowOffsetY = m->h;
+                draw.dither = N64_TILE(m->edgeX, m->edgeY);
+                if (m->blended) draw.semi = N64_SEMI;
+            }
+        }
     }
     if (!gouraud && !textured) {
         for (i = 1; i < count; i++) {
@@ -2086,6 +2196,7 @@ static void DrawAnchored(u_long *p, int margin, int half)
         Submit((const uint32_t *)(node + 1), (int)(*node >> 24));
     }
     ReleaseShadows();
+    ReleaseN64();
     for (first = 0; first < count;) {
         int box[4], group[4], have = 0, last, side, whole;
 
@@ -2276,6 +2387,7 @@ static void DrawTableAgain(u_long *p)
         SubmitNode(node, inHud);
     }
     ReleaseShadows();
+    ReleaseN64();
 }
 
 void PsxDrawInterpolated(void)
@@ -2482,6 +2594,7 @@ void DrawOTag(u_long *p)
         }
     }
     ReleaseShadows();
+    ReleaseN64();
     if (tracing) {
         PortTraceEvent(TRACE_TABLE, pending[pendingCount].nodes, pending[pendingCount].count);
         pendingCount++;

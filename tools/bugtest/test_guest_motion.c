@@ -6,6 +6,7 @@ int portPal;
 static int guest64 = 1;
 int PortOriginalTrack(void) { return 1; }
 int PortOriginalTrackIs64(void) { return guest64; }
+int PortOriginalTrackIsXl(void) { return 0; }
 int PortOriginalTrackIsNew(void) { return 0; }
 void PortNewSceneUpdate(int tick) { assert(0); }
 static int rotorAngle, animationTick, animationCalls;
@@ -13,6 +14,8 @@ void PortOriginalAnimate(int tick) { animationTick = tick; animationCalls++; }
 int rsin(int angle) { (void)angle; return 0; }
 void SetSkeletonDirection(Skeleton *s, short x, short y, short z)
 { (void)s; assert(x == 0 && z == 0); rotorAngle = y; }
+static int turbineRoll;
+void SetSkeletonDirectionHPR(Skeleton *s, short h, short p, short r) { (void)s; assert(h == 158 && p == 0); turbineRoll = r; }
 void SetSkeletonPosition(Skeleton *s, int x, int y, int z)
 { s->relative.t[0] = x; s->relative.t[1] = y; s->relative.t[2] = z; }
 int main(void)
@@ -23,9 +26,10 @@ int main(void)
     carts[0].object = &cart; carts[0].origin.vx = 100;
     claws[0].object = &claw; claws[0].random = 32767;
     rotors[0] = &rotor; rotorCount = 1;
+    turbines[0] = &rotor; turbineCount = 1;
     sceneryRandom = 0x12345678;
     MoveGuestScenery(1);
-    assert(rotorAngle == 0);
+    assert(rotorAngle == 0 && turbineRoll == 75 && cartSkeleton.relative.t[1] == -300);
     assert(cartSkeleton.relative.t[0] == 6100 && cartSkeleton.relative.t[2] == -3000);
     assert(clawSkeleton.relative.t[0] == -6000 && clawSkeleton.relative.t[1] == 480);
     MoveGuestScenery(46);

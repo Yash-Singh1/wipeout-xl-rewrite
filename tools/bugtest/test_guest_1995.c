@@ -8,6 +8,10 @@ static int guest = 11, guestClass = 2;
 static const char *guestModel = "silverstream";
 int PortOriginalTrack(void) { return guest; }
 int PortOriginalTrackIs64(void) { return 0; }
+int PortOriginal64Index(void) { return -1; }
+TrackData *track;
+short startLinePos[2];
+int PortOriginalTrackIsXl(void) { return 0; }
 int PortOriginalTrackIsNew(void) { return 0; }
 void PortNewSceneInit(Object **prm, int count) { (void)prm; (void)count; }
 void PortNewSceneUpdate(int tick) { assert(0); }
@@ -16,6 +20,8 @@ const char *PortOriginalTrackModel(int i) { (void)i; return guestModel; }
 void PortOriginalAnimate(int tick) { (void)tick; assert(0); }
 void InitStartBoom(Object **prm, short count) { (void)prm; (void)count; }
 void ResetStartBoom(void) {}
+void ClearParticleTable(SParticle *p) { (void)p; }
+void SetSkeletonDirectionHPR(Skeleton *s, short h, short p, short r) { (void)s; (void)h; (void)p; (void)r; }
 unsigned short TextureTableCount;
 TrackCamera *cameraPtr;
 void LoadCmpFiles(TIMlist *list) { (void)list; }

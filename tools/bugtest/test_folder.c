@@ -170,6 +170,19 @@ int main(int argc, char **argv)
     PortDiscsFolder(out, sizeof(out));
     SDL_snprintf(wanted, sizeof(wanted), "%s/pref/discs/", root);
     assert(!strcmp(out, wanted));
+    /* A fresh install and a settings file from before Concept both start off. */
+    assert(!portSettings.conceptTracks);
+    Put("pref/wipeoutxl.ini", "skip_intro = 1\n");
+    Restart();
+    assert(portSettings.skipIntro && !portSettings.conceptTracks);
+    portSettings.conceptTracks = 1;
+    assert(PortSettingsSave());
+    Restart();
+    assert(portSettings.conceptTracks);
+    portSettings.conceptTracks = 0;
+    assert(PortSettingsSave());
+    Restart();
+    assert(!portSettings.conceptTracks);
     SDL_snprintf(portSettings.discPath, sizeof(portSettings.discPath), "%s/pref/disc.cue", root);
     SDL_strlcpy(portSettings.musicFolder, "songs", sizeof(portSettings.musicFolder));
     assert(PortSettingsSave() && !PortSettingsProblem()[0]);

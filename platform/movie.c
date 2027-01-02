@@ -24,6 +24,7 @@
 
 #include "pc.h"
 #include "platform.h"
+#include "flight.h"
 #include "region.h"
 #include "saturn.h"
 #include "settings.h"
@@ -517,7 +518,7 @@ void PsxPlayMovie(const char *program)
         buttons = PsxPadButtons(0);
         pressed = buttons & (uint16_t)~previous;
         previous = buttons;
-        if (pressed & (PAD_START | PAD_CROSS)) {
+        if ((pressed & (PAD_START | PAD_CROSS)) || portFlight.load) { /* (or the console's launcher wants a track) */
             break;
         }
         /* the latest frame whose sectors are in: as the drive reads (each frame is whole on its

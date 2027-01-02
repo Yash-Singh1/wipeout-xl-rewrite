@@ -16,6 +16,7 @@ typedef struct FlightEffect {
     int faceOn;
     /* Objects positioned only during drawing need their current track pose. */
     void (*scenePose)(Object *, int, FlightPose *);
+    const CVECTOR *light; /* drawn lit, as ships are, and followed along its path */
 } FlightEffect;
 
 typedef struct FlightSprite {

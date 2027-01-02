@@ -123,7 +123,7 @@ const char *PortOriginalTrackGame(int index); /* "THE ORIGINAL WIPEOUT" or "WIPE
 /* The name of the track's model in the guests' track menu models (origtrk.prm in the common folder: the original's
    and Wipeout 64's, while the player's copies are in use), or NULL. */
 const char *PortOriginalTrackModel(int index);
-int PortOriginalHasModels(void); /* the guests' track models can be loaded (origtrk.prm) */
+int PortOriginalHasModels(void); /* those track models can be loaded (origtrk.prm) */
 /* The original's pictures of its circuits for the class menu (origpics.cmp in the common folder, a texture
    sequence): whether they can be loaded, and the one of a track (an index of the sequence), or -1 (Wipeout 64's). */
 int PortOriginalHasPictures(void);
@@ -133,10 +133,17 @@ int PortOriginalTrackClass(int index);
 void PortOriginalTrackSelect(int index);
 int PortOriginalTrack(void);
 int PortOriginalTrackIs64(void); /* the chosen track is Wipeout 64's */
-/* The port's own tracks (platform/newtracks.c): the first of the guests, as many; whether the chosen one is one of
-   them; its second way's two ends, its weather (0 none, 1 rain, 2 snow) and its scenery's motion (portnew.c). */
+/* The port's own tracks (platform/newtracks.c): the guests after PortOriginalTrackCount's, as many as the menus
+   offer (none while the setting is off, which may change at any time); whether the chosen one is one of them; its second way's two ends, its weather (0 none, 1 rain, 2 snow) and its scenery's motion (portnew.c). */
 int PortNewTrackCount(void);
+int PortNewTrackTotal(void); /* ... offered or not (the track viewer's launcher has them all) */
+int PortNewHasModels(void);  /* their track menu models can be loaded (newtrk.prm), one each, in order */
 int PortOriginalTrackIsNew(void);
+int PortNewTrackDressed(void); /* ... and dresses XL's unused track (portnew.c) */
+/* XL's own unused track (the disc's track04), for the track viewer's launcher: its index, the last, or -1 when the disc
+   has none; whether it is the one chosen. */
+int PortUnusedTrack(void);
+int PortOriginalTrackIsXl(void);
 int PortNewTrackPit(int which);
 int PortNewTrackWeather(void);
 uint32_t PortNewTrackOpeningView(void);
@@ -151,6 +158,9 @@ int PortOriginalLibraryTextures(void);
 int PortOriginalSequence(int index, int *x, int *y, int *ticks, int *stride, const char **label);
 void PortOriginalSeek(int tick);
 void PortOriginalAnimate(int tick);
+int PortOriginal64Index(void); /* the chosen Wipeout 64 track's number in the cartridge's order, or -1 */
+/* ... its start lights' screen: picture `frame` (counted on round) of the count's stage 0-3 (3: go). */
+void PortOriginalLight(int stage, int frame);
 /* The game's file layer (iso9660.c): a file of the chosen track's (where, and how long), and its sectors. */
 int PortOriginalFileInfo(const char *pathname, int *loc, int *size);
 int PortOriginalRead(int loc, int sectors, void *buffer);
@@ -170,6 +180,10 @@ int PortPcData(void);
    from, and Spilskinanke's and Vostok Island's video screens show the picture before as a texture. Here the
    picture is drawn on the graphics card, at the display's scale: read back at the console's (libgpu.c). */
 void PortReadPicture(int x, int y, int w, int h);
+/* A texel of a texture as video memory has it (15 bits of colour; 0: see-through). */
+int PortTextureTexel(int page, int clut, int u, int v);
+/* Whether every texel of that rectangle of a texture is drawn (none is the see-through 0). */
+int PortTextureSolid(int page, int clut, int left, int top, int right, int bottom);
 /* The game frames run so far (platform/trace.c). */
 uint64_t PortGameFrames(void);
 int PortPcFileInfo(const char *pathname, int *loc, int *size);

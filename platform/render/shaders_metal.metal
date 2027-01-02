@@ -65,6 +65,10 @@ float4 Output(float3 col, float cov, bool blended, GameOut in)
     int semiMode = in.semiMode;
     int hudColourOverlay = in.hudColourOverlay;
 
+    if (semiMode == 5) {
+        if (mode.z == 3 || mode.z == 1) discard_fragment();
+        return float4(col, cov) * vColour.a;
+    }
     if (semiMode == 4) blended = false;
     float fade = vColour.a;
     if (mode.z == 3) {
@@ -92,6 +96,29 @@ float4 Output(float3 col, float cov, bool blended, GameOut in)
         result = float4(col, 0.0);
 
     return result;
+}
+static int Wrap(int at, int size, int edge)
+{
+    if (edge == 0) return clamp(at, 0, size - 1);
+    if (edge == 2) {
+        at &= 2 * size - 1;
+        return at < size ? at : 2 * size - 1 - at;
+    }
+    return at & (size - 1);
+}
+static int2 Tiled(int2 at, GameOut in)
+{
+    return in.hdTexels.xy + int2(Wrap(at.x, in.hdTexels.z, in.vWindow.x), Wrap(at.y, in.hdTexels.w, in.vWindow.y));
+}
+static float4 Soft(int2 at, GameOut in, texture2d<uint> vram, texture2d_array<uint> decoded)
+{
+    int2 uv = Tiled(at, in);
+    uint texel;
+    if (in.mode.x == 2) texel = decoded.read(uint2(uv), uint(in.texturePage.x)).r;
+    else if (in.mode.w == 0) texel = Fetch(vram, in.clut.xy + int2(int((Fetch(vram, in.texturePage.xy + int2(uv.x >> 2, uv.y)) >> uint((uv.x & 3) * 4)) & 15u), 0));
+    else texel = Fetch(vram, in.clut.xy + int2(int((Fetch(vram, in.texturePage.xy + int2(uv.x >> 1, uv.y)) >> uint((uv.x & 1) * 8)) & 255u), 0));
+    if (texel == 0u) return float4(0.0);
+    return float4(float3(float(texel & 31u), float((texel >> 5) & 31u), float((texel >> 10) & 31u)) * 8.0 / 255.0, 1.0);
 }
 static float4 ShadeGame(GameOut in, constant Uniforms &u, texture2d<uint> vram,
                              texture2d<float> glyphs, texture2d<float> hdAtlas,
@@ -142,8 +169,20 @@ static float4 ShadeGame(GameOut in, constant Uniforms &u, texture2d<uint> vram,
         return Output(rgb, g.a, semiMode >= 0, in);
     }
     int2 uv = int2(floor(t)) & 255;
-    uv.x = (uv.x & ~(vWindow.x * 8)) | ((vWindow.z & vWindow.x) * 8);
-    uv.y = (uv.y & ~(vWindow.y * 8)) | ((vWindow.w & vWindow.y) * 8);
+    if (vWindow.w == 255) {
+        if (semiMode == 5) {
+            int2 at = int2(floor(t));
+            float2 k = t - floor(t);
+            float4 s = mix(mix(Soft(at, in, vram, decoded), Soft(at + int2(1, 0), in, vram, decoded), k.x),
+                           mix(Soft(at + int2(0, 1), in, vram, decoded), Soft(at + int2(1, 1), in, vram, decoded), k.x), k.y);
+            if (s.a < 0.004) discard_fragment();
+            return Output(min(s.rgb * c * (255.0 / 128.0), float3(s.a)), s.a, true, in);
+        }
+        uv = Tiled(int2(floor(t)), in);
+    } else {
+        uv.x = (uv.x & ~(vWindow.x * 8)) | ((vWindow.z & vWindow.x) * 8);
+        uv.y = (uv.y & ~(vWindow.y * 8)) | ((vWindow.w & vWindow.y) * 8);
+    }
     if (hd.z > 0u) {
         float2 into = float2(uv - hdTexels.xy) + (t - floor(t));
         if (all(into >= float2(0.0)) && all(into < float2(hdTexels.zw))) {

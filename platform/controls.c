@@ -11,6 +11,7 @@
        300 pad detach
        340 middle down 0.5 0.5   360 middle move 0.6 0.5   380 middle up 0.6 0.5
        400 click 0.5 0.3                                (left click, fractions of the window)
+       410 wheel -1                                     (the mouse wheel, over the last click)
        ("pad2 ..." is a second virtual gamepad, the same way)
        400 focus lost           450 focus gained        (the window loses or regains the input focus) */
 #include <SDL3/SDL.h>
@@ -97,7 +98,7 @@ char *PortButtonLabel(PortButton button, char *console)
 
 /* ---- scripted input ---- */
 
-typedef enum { STEP_KEY, STEP_ATTACH, STEP_DETACH, STEP_BUTTON, STEP_AXIS, STEP_FOCUS, STEP_CLICK, STEP_TOUCH } StepKind;
+typedef enum { STEP_KEY, STEP_ATTACH, STEP_DETACH, STEP_BUTTON, STEP_AXIS, STEP_FOCUS, STEP_CLICK, STEP_WHEEL, STEP_TOUCH } StepKind;
 
 typedef struct Step {
     uint64_t field;
@@ -151,6 +152,13 @@ static void ParseLine(char *line, int number)
         step.kind = STEP_CLICK;
         if (sscanf(rest, "%f %f", &step.x, &step.y) != 2) {
             fprintf(stderr, "keys: line %d: click X Y\n", number);
+            return;
+        }
+    } else if (!strcmp(verb, "wheel")) {
+        /* wheel Y: as SDL counts it, over the last place clicked */
+        step.kind = STEP_WHEEL;
+        if (sscanf(rest, "%f", &step.y) != 1) {
+            fprintf(stderr, "keys: line %d: wheel Y\n", number);
             return;
         }
     } else if (!strcmp(verb, "middle")) {
@@ -279,6 +287,16 @@ static void Run(const Step *step)
             event.button.down = false;
             if (!step->value || step->value == SDL_EVENT_MOUSE_BUTTON_UP) SDL_PushEvent(&event);
         }
+        SDL_free(list);
+        break;
+    }
+    case STEP_WHEEL: {
+        SDL_Window **list = SDL_GetWindows(NULL);
+
+        event.type = SDL_EVENT_MOUSE_WHEEL;
+        event.wheel.windowID = list && list[0] ? SDL_GetWindowID(list[0]) : 0;
+        event.wheel.y = step->y;
+        SDL_PushEvent(&event);
         SDL_free(list);
         break;
     }

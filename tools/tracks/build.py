@@ -14,6 +14,10 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
 from kit import clearance, plan, write  # noqa: E402
+from kit.disc import NoDisc  # noqa: E402
+
+# Built beside the tools, where the game does not pick them up.
+UNRELEASED = ('mojave', 'triton', 'isfjorden')
 
 
 def starter(path):
@@ -59,10 +63,18 @@ def main():
             out = args.out or Path(source).parent / 'build'
         elif args.review:
             out = args.out or HERE.parents[1] / 'build' / 'track-review'
+        elif name in UNRELEASED:
+            out = args.out or HERE / 'unreleased'
         else:
             out = args.out or HERE.parents[1] / 'assets' / 'tracks'
         out.mkdir(parents=True, exist_ok=True)
-        track = runpy.run_path(source)['make']() if external else importlib.import_module('designs.' + name).make()
+        try:
+            track = runpy.run_path(source)['make']() if external else importlib.import_module('designs.' + name).make()
+        except NoDisc as why:
+            if args.names:
+                sys.exit(str(why))
+            print('== skipped %s: %s' % (name, why))
+            continue
         print('== %s (%s)' % (track.name, source), flush=True)
         if args.check or args.review:
             for warning in clearance.coplanar_overlaps(track):

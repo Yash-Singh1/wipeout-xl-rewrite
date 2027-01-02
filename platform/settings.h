@@ -25,6 +25,7 @@ typedef struct PortSettings {
     char discPath[1024];  /* the disc's .cue chosen last (main.c), for a start without --disc */
     char originalPath[1024]; /* the original Wipeout's disc image or data folder: its tracks (original.c) */
     char wipeout64Path[1024]; /* Wipeout 64's cartridge image: its tracks too (original.c) */
+    int conceptTracks;    /* the menus offer the bundled and installed Concept circuits */
     int customMusic;      /* the player's music folder in place of the disc's soundtrack (music.c) */
     int musicShuffle;     /* ... its songs in a random order */
     char musicFolder[1024];

@@ -23,6 +23,7 @@
 #include "portfar.h"
 #include "portorig.h"
 #include "../../platform/flight.h"
+#include "../../platform/n64look.h"
 
 extern short   CurrentScreen;
 extern u_long *OT[2];
@@ -110,7 +111,7 @@ static uint64_t DrawingKey(Object *object)
 }
 
 /* Transforms the object's vertices. */
-static void ProjectVertices(Object *object)
+static void ProjectVertices(Object *object, DrawKind kind)
 {
     SVECTOR         *vertex = object->vertices;
     ProjectedVertex *out = projected;
@@ -125,6 +126,9 @@ static void ProjectVertices(Object *object)
 
             GteKeyNext(0, GteKeyMix(drawing, (uint64_t)i));
             PortFarProject(farView, vertex[i].vx, vertex[i].vy, vertex[i].vz, &v);
+            if (kind == DRAW_PLAIN && v.handle) {
+                GteJoinSceneryCorner(v.handle);
+            }
             projected[i].screen = v.screen;
             projected[i].depth = (u_short)(v.z < 0 ? 0 : v.z > 65535 ? 65535 : v.z);
             projected[i].flag = (u_short)(v.rejected || count > MAX_OBJECT_VERTICES);
@@ -367,6 +371,20 @@ static int GouraudColours(DrawKind kind)
     return kind == DRAW_LIT || (kind == DRAW_FIXED && PortOriginalLooks()) || PortOriginalTrackIsNew();
 }
 
+/* Port: Wipeout 64's scenery (n64look.h). Its polygons keep their corners' colours, and those with a material, flat
+   ones too, are drawn as gouraud packets that name it. */
+static int n64Scene;
+
+void PortN64Scene(int on)
+{
+    n64Scene = on;
+}
+
+static int N64Shaded(short primFlag)
+{
+    return n64Scene && (primFlag & N64_PRIM);
+}
+
 static char *DrawGouraudTexturedTriangle(DrawKind kind, char *out, u_long *ordering, int fixedSlot, const GT3 *prim)
 {
     ProjectedVertex *v0 = &projected[prim->coords[0]], *v1 = &projected[prim->coords[1]], *v2 = &projected[prim->coords[2]];
@@ -388,6 +406,7 @@ static char *DrawGouraudTexturedTriangle(DrawKind kind, char *out, u_long *order
     SetRgb(&poly->r0, &poly->g0, &poly->b0, &prim->colour[0]);
     poly->r1 = prim->colour[1].r; poly->g1 = prim->colour[1].g; poly->b1 = prim->colour[1].b; poly->p1 = prim->colour[1].cd;
     poly->r2 = prim->colour[2].r; poly->g2 = prim->colour[2].g; poly->b2 = prim->colour[2].b; poly->p2 = prim->colour[2].cd;
+    if (N64Shaded(prim->flag)) poly->pad2 = (u_short)prim->pad1;
     AddPrim(DepthSlot(kind, ordering, fixedSlot, v0, v1, v2, 0), poly);
     return out + sizeof(POLY_GT3);
 }
@@ -417,6 +436,7 @@ static char *DrawGouraudTexturedQuad(DrawKind kind, char *out, u_long *ordering,
     poly->r1 = prim->colour[1].r; poly->g1 = prim->colour[1].g; poly->b1 = prim->colour[1].b; poly->p1 = prim->colour[1].cd;
     poly->r2 = prim->colour[2].r; poly->g2 = prim->colour[2].g; poly->b2 = prim->colour[2].b; poly->p2 = prim->colour[2].cd;
     poly->r3 = prim->colour[3].r; poly->g3 = prim->colour[3].g; poly->b3 = prim->colour[3].b; poly->p3 = prim->colour[3].cd;
+    if (N64Shaded(prim->flag)) poly->pad2 = (u_short)prim->pad1;
     AddPrim(DepthSlot(kind, ordering, fixedSlot, v0, v1, v2, v3), poly);
     return out + sizeof(POLY_GT4);
 }
@@ -608,6 +628,8 @@ static char *DrawSprite(DrawKind kind, char *out, u_long *ordering, int roll, co
     return out + sizeof(POLY_FT4);
 }
 
+static char *nearPacket; /* Port: the last packet DrawClippedPrimitive made */
+
 /* Port: a polygon of the scenery that the game leaves out for a vertex too near the camera, behind it, or
    beyond the GPU's coordinates: a wall the camera passes close by vanished, the black background showing
    through. As trackdraw.c's DrawNearFace does for the track, submit the original corners and let libgpu clip
@@ -685,7 +707,7 @@ static int DrawClippedPrimitive(Object *object, int index, u_long *ordering, Pol
     case TypeGT3: /* the plain renderer draws it flat, in its first colour */
         coords = prim.gt3->coords, count = 3, uv = &prim.gt3->u0, colours = prim.gt3->colour;
         tsb = prim.gt3->tsb, cba = prim.gt3->cba;
-        gouraud = GouraudColours(kind);
+        gouraud = GouraudColours(kind) || N64Shaded(flag);
         break;
     case TypeFT4:
         coords = prim.ft4->coords, count = 4, uv = &prim.ft4->u0, colours = &prim.ft4->colour;
@@ -694,10 +716,10 @@ static int DrawClippedPrimitive(Object *object, int index, u_long *ordering, Pol
     case TypeGT4:
         coords = prim.gt4->coords, count = 4, uv = &prim.gt4->u0, colours = prim.gt4->colour;
         tsb = prim.gt4->tsb, cba = prim.gt4->cba;
-        gouraud = GouraudColours(kind);
+        gouraud = GouraudColours(kind) || N64Shaded(flag);
         break;
-    case TypeG3: coords = prim.g3->coords, count = 3, colours = prim.g3->colour, gouraud = kind != DRAW_FIXED || GouraudColours(kind); break;
-    case TypeG4: coords = prim.g4->coords, count = 4, colours = prim.g4->colour, gouraud = kind != DRAW_FIXED || GouraudColours(kind); break;
+    case TypeG3: coords = prim.g3->coords, count = 3, colours = prim.g3->colour, gouraud = kind != DRAW_FIXED || GouraudColours(kind) || n64Scene; break;
+    case TypeG4: coords = prim.g4->coords, count = 4, colours = prim.g4->colour, gouraud = kind != DRAW_FIXED || GouraudColours(kind) || n64Scene; break;
     case TypeF3: coords = prim.f3->coords, count = 3, colours = &prim.f3->colour; break;
     case TypeF4: coords = prim.f4->coords, count = 4, colours = &prim.f4->colour; break;
     default: return 0;
@@ -749,7 +771,7 @@ static int DrawClippedPrimitive(Object *object, int index, u_long *ordering, Pol
        moving cut points as if they were model vertices during interpolation. */
     slot = DepthSlot(kind, ordering, fixedSlot, &projected[coords[0]], &projected[coords[1]],
                      &projected[coords[2]], count == 4 ? &projected[coords[3]] : NULL);
-    start = out = PortNearAlloc((int)sizeof(POLY_GT4));
+    start = out = nearPacket = PortNearAlloc((int)sizeof(POLY_GT4));
     if (!out) {
         return 0;
     }
@@ -770,6 +792,7 @@ static int DrawClippedPrimitive(Object *object, int index, u_long *ordering, Pol
         }
         poly->tpage = (u_short)tsb;
         poly->clut = (u_short)cba;
+        if (N64Shaded(flag)) poly->pad2 = (u_short)(count == 4 ? prim.gt4->pad1 : prim.gt3->pad1);
         poly->code = PolyCode(kind, count == 4 ? 0x3C : 0x34, flag);
         AddPrim(slot, poly);
         out += count == 4 ? sizeof(POLY_GT4) : sizeof(POLY_GT3);
@@ -820,6 +843,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
     int     gouraud = GouraudColours(kind);
     unsigned char *drawnFlags = NULL;
     const unsigned char *skip = NULL;
+    const int *twins = kind == DRAW_PLAIN ? PortTwinsOf(object) : NULL; /* Port */
 
     /* Port: scene animation hides a model by setting its count to zero.
        Skip it before the packet allocation and the do-while below. */
@@ -851,7 +875,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
     ordering = OT[CurrentScreen];
     GteSetBackground(kind == DRAW_FIXED); /* Port: the sky is behind everything (the depth buffer leaves it out) */
     GteSetExactDepth(exactDepth);
-    ProjectVertices(object);
+    ProjectVertices(object, kind);
     GteSetBackground(0);
 
     do {
@@ -863,7 +887,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
         culled = 0;
         switch ((u_short)prim.prim->type) {
         case TypeGT3:
-            if (gouraud) {
+            if (gouraud || N64Shaded(prim.gt3->flag)) {
                 out = DrawGouraudTexturedTriangle(kind, out, ordering, fixedSlot, prim.gt3);
             } else {
                 out = DrawTexturedTriangle(kind, out, ordering, fixedSlot, (const FT3 *)prim.gt3, &prim.gt3->colour[0]);
@@ -871,7 +895,7 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
             primitive += sizeof(GT3);
             break;
         case TypeGT4:
-            if (gouraud) {
+            if (gouraud || N64Shaded(prim.gt4->flag)) {
                 out = DrawGouraudTexturedQuad(kind, out, ordering, fixedSlot, prim.gt4);
             } else {
                 out = DrawTexturedQuad(kind, out, ordering, fixedSlot, (const FT4 *)prim.gt4, &prim.gt4->colour[0]);
@@ -879,11 +903,25 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
             primitive += sizeof(GT4);
             break;
         case TypeFT3:
-            out = DrawTexturedTriangle(kind, out, ordering, fixedSlot, prim.ft3, kind == DRAW_LIT ? colour : &prim.ft3->colour);
+            if (N64Shaded(prim.ft3->flag) && (prim.ft3->flag & N64_PRIM_MATERIAL)) {
+                GT3 same;
+                __builtin_memcpy(&same, prim.ft3, sizeof(FT3));
+                same.colour[1] = same.colour[2] = prim.ft3->colour;
+                out = DrawGouraudTexturedTriangle(kind, out, ordering, fixedSlot, &same);
+            } else {
+                out = DrawTexturedTriangle(kind, out, ordering, fixedSlot, prim.ft3, kind == DRAW_LIT ? colour : &prim.ft3->colour);
+            }
             primitive += sizeof(FT3);
             break;
         case TypeFT4:
-            out = DrawTexturedQuad(kind, out, ordering, fixedSlot, prim.ft4, kind == DRAW_LIT ? colour : &prim.ft4->colour);
+            if (N64Shaded(prim.ft4->flag) && (prim.ft4->flag & N64_PRIM_MATERIAL)) {
+                GT4 same;
+                __builtin_memcpy(&same, prim.ft4, sizeof(FT4));
+                same.colour[1] = same.colour[2] = same.colour[3] = prim.ft4->colour;
+                out = DrawGouraudTexturedQuad(kind, out, ordering, fixedSlot, &same);
+            } else {
+                out = DrawTexturedQuad(kind, out, ordering, fixedSlot, prim.ft4, kind == DRAW_LIT ? colour : &prim.ft4->colour);
+            }
             primitive += sizeof(FT4);
             break;
         case TypeG3:
@@ -915,9 +953,13 @@ static void DrawObject(Object *object, DrawKind kind, int roll, const CVECTOR *c
         }
         int clippedSky = out == before && !culled && kind == DRAW_FIXED && !PortTracing() &&
                          DrawSkyBoundaryPrimitive(object, index, ordering, prim, fixedSlot);
+        int nearDrawn = 0;
         if (drawnFlags && index < (u_short)object->primitiveCount) {
             drawnFlags[index] = clippedSky || out != before || (culled && CulledForCertain(culledVertex[0], culledVertex[1], culledVertex[2])) ||
-                                (!culled && kind == DRAW_PLAIN && DrawNearPrimitive(object, index, ordering, prim));
+                                (!culled && kind == DRAW_PLAIN && (nearDrawn = DrawNearPrimitive(object, index, ordering, prim)));
+        }
+        if (twins && twins[index] && (out != before || nearDrawn)) {
+            PortTwinDrawn(twins[index], nearDrawn ? nearPacket : before);
         }
         int sprite = prim.prim->type == TypeTSPR || prim.prim->type == TypeBSPR;
         PortTagPrims(before, out, sprite ? "sprite" : farView ? "far object" : "object", object->name, index); /* Port: the frame recorder */

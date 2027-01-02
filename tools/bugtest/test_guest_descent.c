@@ -7,6 +7,8 @@ int portPal, raceType, droidFlyin;
 static int guest;
 int PortOriginalLooks(void) { return guest; }
 int PortOriginalTrackIsNew(void) { return 0; }
+int PortCross(ShipData *ship) { return 0; }
+int PortPadPush(int push) { return push; }
 TrackData data;
 TrackData *track = &data;
 GhostReplay recordBuffer[1];

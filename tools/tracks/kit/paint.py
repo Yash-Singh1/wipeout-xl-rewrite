@@ -307,10 +307,12 @@ def shrink(picture, k):
 
 class Tile:
     """A 128 x 128 tile of the track as the game has it. On the road its left edge is the road's side, its right edge the
-    road's middle (the right half of the road shows its mirror image), its top the way ahead."""
+    road's middle (the right half of the road shows its mirror image), its top the way ahead. With `alpha`, nothing is
+    drawn where it is under a half, though the face is as solid to the ships."""
 
-    def __init__(self, name, picture):
+    def __init__(self, name, picture, alpha=None):
         self.name, self.picture = name, np.clip(np.asarray(picture, float), 0, 1)
+        self.alpha = None if alpha is None else np.asarray(alpha) > .5
         if self.picture.shape != (128, 128, 3):
             raise ValueError('%s: a tile is 128 x 128' % name)
 

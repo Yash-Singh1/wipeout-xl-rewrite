@@ -1,7 +1,11 @@
 # Concept circuits
 
-Choose **Racing Class → CONCEPT**, then use left and right to select a course.
-The five bundled courses appear automatically in Arcade and Time Trial.
+Concept tracks are off by default. Press **~** to open the debug console,
+turn on **Files → Enable Concept tracks**. In Arcade or Time Trial, choose
+**Racing Class → CONCEPT** and use left and right to select a course. Turn
+the same switch off to hide the five bundled courses and installed `.trk`
+files again. Neither needs a restart.
+
 They stay separate from the XL class lists and do not set XL lap or race records.
 Each course has a fixed class, a repair lane and three timed sectors.
 
@@ -11,7 +15,7 @@ Each course has a fixed class, a repair lane and three timed sectors.
 | Theed Falls | Venom | Take the left aqueduct for extra pads or stay low under the three sluices. | 22 / 21 / 21 |
 | Kobe Pier 7 | Rapier | Brake after the railway crossing. Switch sides between the offset bridge towers to catch both boosts. | 18 / 18 / 19 |
 | Hekla | Rapier | Land the first jump on the banked shelf. Aim for the left pad before the second launch. | 18 / 19 / 18 |
-| Tibanna | Phantom | Use the red left half of the straight after the grid to recharge. Tighten your line as the spiral narrows. | 20 / 20 / 20 |
+| Tibanna | Phantom | Take the left detour after the grid for repairs or stay on the straight for a boost. Tighten your line as the spiral narrows. | 20 / 20 / 20 |
 
 The scripts in `designs/` build the geometry and markings. The builder samples the
 [source atlases](art/README.md) for materials and four of the horizons. Karman Line uses
@@ -29,9 +33,22 @@ pivot and scale. Keep its faces flat-shaded and untextured.
 ### Free camera and Play in the game
 
 The track viewer works on every single-player circuit, including retail XL,
-Wipeout, Wipeout 64 and Concept tracks. Choose a circuit on **Racing Class**.
-Press **F6** to switch on the free camera, then finish choosing your ship.
-The course opens before the countdown. **Play** or **Enter** starts the race.
+Wipeout, Wipeout 64 and Concept tracks. Press **~** and choose **Track Viewer**
+in the debug console, choose a track from the list and click **Open in viewer**.
+The track loads straight into the viewer from the title, the menus or another
+race. Choosing the course already loaded keeps its race where it is.
+Choose **Play** or press **Enter** to start racing. The list includes tracks you
+have not unlocked, and Concept and custom tracks even while they are off in Files,
+so a race begun from it keeps no records or medals. Your own menu choices are
+back when you leave.
+
+Under Wipeout XL, **Unnamed Track** is a circuit its developers left unfinished on
+the disc, without textures. It is only offered here, not in the racing menus.
+An original Wipeout circuit has two versions, with their own sky and scenery:
+choose **Venom** or **Rapier** beside the list.
+
+For a shortcut, press **F6** on **Racing Class** to toggle the viewer for
+the next race, then finish choosing your ship.
 Press **F6** during a race to explore from above your ship. Play resumes
 the race where you left it, including the countdown and any triggered events.
 From the pause menu, press **F6** to explore. Choose **Pause menu** or press
@@ -43,14 +60,18 @@ keeps moving. Music and sound effects pause together and resume when you
 return to the race. Your race graphics settings stay unchanged.
 
 * Hold the right mouse button and drag to look, or use the arrow keys.
+  Hold the middle button and drag to pan: what you took hold of follows the pointer.
   Fly with **WASD**, rise with **E**, descend with **Q** and hold **Shift**
   to boost. Scroll to zoom. Set travel speed with the speed slider.
 * Choose **Run** or press **R** for a looping camera lap from the start line.
   The camera follows the road without driving your ship or advancing the race.
-  Adjust the speed slider, drag the progress bar or navigator to jump ahead,
-  and choose **Alt. route** on circuits with racing forks. Pit lanes are skipped.
+  Adjust the speed slider or drag the progress bar or navigator to jump ahead.
+  Where the road divides, click either way in the navigator or use the buttons
+  under it to choose **Left** or **Right** at each fork and whether to take the
+  **Pit lane**. You can choose before the run or during it. The way not taken is dimmed.
   Right-drag to look around and press **F** to face forward again.
-  **Space** pauses or resumes the run and scenery together. **R** or **WASD**
+  **Space** pauses or resumes the run and scenery together. Starting a run
+  resumes a frozen scene. **R** or **WASD**
   returns to free flight at the current position.
 * Click the **track name** for the course source, main loop length and
   elevation range in game units, geometry, tile counts and time gates.
@@ -69,6 +90,8 @@ return to the race. Your race graphics settings stay unchanged.
   the selection. Click the map or drag the section slider to jump without
   clearing the selection. **F** frames the nearest section and **Home**
   returns to your ship.
+  A checkered bar on the map marks the start line and green bars mark the
+  checkpoints. Point at one to see its name and the time it adds.
 * The **eye** beside **Inspector** shows or hides the track, scenery and
   skybox independently. A crossed eye means at least one layer is hidden.
   Press **Esc** to close the menu.
@@ -90,6 +113,7 @@ signs, radar, birds and weather. Gare d’Europa’s train and zeppelin repeat
 their runs so you can watch without advancing a lap. The 1995 and 64
 circuits use their own scenery and texture sequences. Material clips show
 their steps on the timeline. Each Valparaiso bird has its own wing cycle.
+The rescue droid patrols over the jump, and its clip follows one lap of that patrol.
 The flight path, weather and live video panels run in the scene. Opening a clip parks the scene and
 leaves the free camera in place.
 
@@ -158,7 +182,8 @@ executes the Python design, so use trusted scripts and packages.
 
 ### Install and play
 
-Open the game's debug console and choose **Files → Show tracks folder**.
+In the debug console's **Files** page, check **Enable Concept tracks** and
+choose **Show tracks folder**.
 Copy `~/courses/build/tideway.trk` there and restart the game. On macOS the
 usual location is `~/Library/Application Support/Psygnosis/WipeoutXL/tracks/`.
 Remove a file and restart to uninstall it. The same folder works in portable
@@ -170,10 +195,12 @@ The loader checks the container, parts and selector model, with limits of
 16 MiB packed and 32 MiB unpacked. It does not validate every game asset.
 Read the log for files skipped during startup.
 
-For isolated testing, `WIPEOUT_TRACK_DIR` overrides the folder. An empty
-value disables scanning. Hidden tests ignore the personal folder unless
-you set the override. `WIPEOUT_TRACK_FILE` takes precedence and shows just
-that package under Concept. This makes it possible to test a new revision
+For isolated testing, `WIPEOUT_TRACK_DIR` overrides the folder without
+enabling Concept. An empty value disables scanning. Hidden runs ignore
+personal settings and the personal folder. Set `WIPEOUT_CONCEPT_TRACKS=1`
+to enable the collection in a hidden run and set `WIPEOUT_TRACK_DIR` to
+include a test folder. An explicit `WIPEOUT_TRACK_FILE` works even with
+Concept off and loads only that package. This lets you test a new revision
 of a bundled track without installing it.
 
 ### What to check before sharing
@@ -252,7 +279,7 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   banked cross sections of the road. The collision rails remain continuous.
   Each venue has its own scenery script, such as `designs/kobe.py`.
 * Use `road.pit_lane(start, end)` before `build()` for a repair detour. For
-  a left shoulder like Tibanna's, use `road.repair_strip(start, end)` after
+  a painted left shoulder, use `road.repair_strip(start, end)` after
   laying the surface. The right side can still carry a speed pad.
 * Gate times are three positive integers in seconds. Allow up to 64 weapon
   pads, counting both sides of a double pad separately.
@@ -303,6 +330,42 @@ WIPEOUT_XL_DISC=XL.cue python3 tools/tracks/drive.py DIR/hekla.trk --gates
   inside out, stretched or flickering textures, things hanging in the air, the road lost against the ground, empty stretches.
 * From everywhere on the lap there is something worth seeing within a second or two, and the next corner can be read.
 * `drive.py`: at the same class XL's tracks give the average driver a lap of 47-61 s, places 7-9 of 12 and no rescues.
+
+## Designs for the Unnamed Track
+
+These three courses are not released. `build.py` writes them to `unreleased/`
+and the game does not include them. To try them, copy the files to your
+custom tracks folder or set `WIPEOUT_TRACK_DIR` to that folder.
+
+| Course | Class | Racing line | Seconds per gate |
+| --- | --- | --- | --- |
+| Mojave Terminal | Rapier | A desert spaceport. Recharge on the red left half after the drop off the mesa, then take the runway over the gorge. | 22 / 22 / 24 |
+| Triton Deep | Venom | An undersea station on the same road, raced slower. Climb the seamount in glass tubes and ride the current across the trench. | 27 / 25 / 28 |
+| Isfjorden | Phantom | The same road again in a Svalbard snowstorm. Brake for the chicanes and the two kinks after the fjord. | 21 / 21 / 23 |
+
+Mojave Terminal, Triton Deep and Isfjorden share the road of the disc's
+unfinished `track04`. No corner of that road moves. `kit/disc.py` reads it
+from `WIPEOUT_XL_DISC`, and the `.trk` file holds only a tile, flags and a
+colour for each face. The game puts these on the disc's own faces and leaves
+these courses out when the disc lacks that road. Without a disc,
+`build.py` skips them.
+
+`designs/_terminal.py` holds what the three share. A place is a section
+number. The sections are about twice the usual length, so each road tile
+carries two marks and the game spaces the grid and scales speed pads and
+weapon ranges to match. Nearly every section has tall walls and a roof.
+`t.tile(name, picture, alpha)` cuts windows into them or clears them
+altogether. The walls still hold the ships.
+
+The drop after section 136 and the leap after section 203 are too long for
+any ship. On these courses every ship that leaves the lip is carried along
+a curve to the landing, through the rings of light.
+
+Each course has its own events. At Mojave a chase plane escorts you over
+the gorge on the first two laps and the rocket on the summit lifts off on
+lap two. At Triton a whale dives beside the crossing on lap one and a manta
+glides over it on lap two. At Isfjorden an icebreaker crosses the fjord on
+lap one and a weather balloon goes up on lap two.
 
 ## Karman Line scenery
 

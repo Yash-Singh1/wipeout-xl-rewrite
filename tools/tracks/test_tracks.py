@@ -1,4 +1,5 @@
 """Run with python3 -B tools/tracks/test_tracks.py. Set WIPEOUT_XL_DISC for game tests."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import runpy
@@ -6,6 +7,7 @@ import struct
 import tempfile
 import unittest
 import wave
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -13,18 +15,24 @@ from PIL import Image
 import build
 import drive
 import landmarks
-from designs import _routes, karman
-from kit import Model, Motion, clearance, mesh, write
+from designs import _routes, _terminal, karman
+from kit import Model, Motion, clearance, disc, mesh, write
 from kit.files import opening_view, validate
+from kit.layout import JUMP, PIT_LANE, TRACK_BASE
 import review
 import shoot
 import starter
 
 
+def screen(path):
+    """A picture of the 960x600 window, at that size also from a display that draws two pixels to a point."""
+    with Image.open(path) as image:
+        return image.resize((960, 600), Image.NEAREST)
+
+
 def changes(work, a, b, box):
     def pixels(t):
-        with Image.open(Path(work) / f'{t:06d}.png') as image:
-            return np.asarray(image.crop(box), dtype=int)
+        return np.asarray(screen(Path(work) / f'{t:06d}.png').crop(box), dtype=int)
     return np.count_nonzero(np.max(abs(pixels(a) - pixels(b)), axis=2) > 25)
 
 
@@ -196,9 +204,11 @@ class TrackTests(unittest.TestCase):
             self.assertLessEqual(radius, 1024)
             self.assertEqual(len(data), 144 + vertices*8 + faces*16)
 
-    def test_viaduct_seams(self):
-        for road in (_routes.theed(), _routes.bespin()):
-            width, height = (110, 720) if road.pits else (200, 500)
+    def test_fork_and_pit_seams(self):
+        for road, width, height in [(_routes.theed(), 110, 720), (_routes.bespin(), 200, 500),
+                                    (_routes.kobe(), 85, 590), (_routes.hekla(), 360, 650)]:
+            self.assertIsNotNone(road.pits)
+            self.assertFalse(review.strips(road))
             for lane in road.lanes:
                 path = lane['sections']
                 a, b = (road.index(lane[key]) for key in ('start', 'end'))
@@ -214,7 +224,12 @@ class TrackTests(unittest.TestCase):
                     main = road.sections[i+step*3].back
                     gap = main.wall(-1, width, height)-arm.wall(1, width, height)
                     self.assertGreater(gap @ main.out, 0)
-                    self.assertLess(np.linalg.norm(rows[0].left-rows[0].right), 2*3500)
+                    if lane['red']:
+                        # The shoulder must fit the full repair lane before the divider.
+                        self.assertGreaterEqual((rows[0].mid-rows[0].left) @ rows[0].out, 3300)
+                        self.assertGreaterEqual(np.linalg.norm(arm.left-arm.right), 3300)
+                    else:
+                        self.assertLess(np.linalg.norm(rows[0].left-rows[0].right), 2*3500)
 
     def test_parallel_trigger(self):
         track = starter.make()
@@ -313,6 +328,73 @@ class TrackTests(unittest.TestCase):
             self.assertEqual(visits, expected)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_concept_switch(self):
+        # Debug console, Files: turned on with the class menu open, the Concept tracks are there at once.
+        def key(field, name):
+            return [f'{field} down {name}', f'{field+4} up {name}']
+
+        for side, offered in ('.4925', True), ('.535', False):
+            with tempfile.TemporaryDirectory() as work:
+                keys = Path(work) / 'keys'
+                shown = shoot.keys(keys, True, 0, 0)
+                events = (keys.read_text().splitlines() + key(shown + 60, '`') + [f'{shown+100} click {side} .318'] +
+                          key(shown + 120, '`'))
+                for field in range(shown + 180, shown + 380, 40): # (to the last line of the class menu)
+                    events += [f'{field} pad down dpdown', f'{field+4} pad up dpdown']
+                keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+                _, _, log = shoot.run(None, work, shown + 450, every=0, size='960x600', wide=True, scale=1, row=0,
+                                      more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': 'files',
+                                            'WIPEOUT_ORIGINAL': '', 'WIPEOUT_64': '', 'WIPEOUT_TRACK_DIR': ''})
+                self.assertEqual('newtrk.prm' in log, offered)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_viewer_console(self):
+        # Debug console, Track Viewer: choose a track, one button, and it opens in the viewer. No F6 to get there.
+        def key(field, name):
+            return [f'{field} down {name}', f'{field+4} up {name}']
+
+        def press(field, button):
+            return [f'{field} pad down {button}', f'{field+4} pad up {button}']
+
+        def launch(field, row):
+            return key(field, '`') + [f'{field+40} click .35 .155', f'{field+80} click .3 {row}',
+                                      f'{field+120} click .70 .155']
+
+        def play(events, frames, **more):
+            with tempfile.TemporaryDirectory() as work:
+                keys = Path(work) / 'keys'
+                keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+                _, _, log = shoot.run(None, work, frames, every=0, size='960x600', wide=True, scale=1,
+                                      row=0, autopilot='0', more={'WIPEOUT_KEYS': str(keys),
+                                      'WIPEOUT_DEBUG_UI': 'viewer', 'WIPEOUT_TRACK_EVENTS': '1', **more})
+                return [line for line in log.splitlines() if line.startswith('track-viewer ')]
+
+        with tempfile.TemporaryDirectory() as work:
+            shoot.keys(Path(work) / 'keys', row=0)
+            race = (Path(work) / 'keys').read_text().splitlines()
+        title = ['100 pad attach ps5'] + launch(1300, .413)
+        # XL's own unused track (the disc's track04): it opens, and the lap preview crosses its jump and comes round.
+        unused = play(['100 pad attach ps5'] + launch(1300, .517) + key(1800, 'R'), 6200)
+        self.assertEqual(unused[0], 'track-viewer open race UNNAMED TRACK')
+        # From the menus to a Concept track, listed although they are off, from there to a retail one, and out through
+        # the pause menu: the menus have the player's own track again, and its race does not open the viewer by itself.
+        menus = (['100 pad attach ps5'] + press(1500, 'start') + launch(1700, .673) + launch(2300, .343) +
+                 key(2900, 'Return') + press(3300, 'start') + press(3360, 'dpup') + press(3390, 'dpup') +
+                 press(3440, 'a') + press(3500, 'dpleft') + press(3540, 'a') + press(4300, 'a') + key(4900, 'F6'))
+        # Over the pause menu, which the race on screen comes back to; then away to another track.
+        paused = (race + press(4300, 'start') + key(4400, '`') + ['4440 click .70 .155'] + key(4560, 'Return') +
+                  launch(4640, .343))
+        with ThreadPoolExecutor(3) as pool:
+            title, menus, paused = [pool.submit(play, *run, **more) for run, more in (
+                ((title, 1700), {}), ((menus, 5000), {}), ((paused, 5200), {}))]
+        self.assertEqual(title.result(), ['track-viewer open race ODESSA KEYS'])
+        self.assertEqual(menus.result(), [
+            'track-viewer open race KOBE PIER 7', 'track-viewer close', 'track-viewer open race PHENITIA PARK',
+            'track-viewer close', "track-viewer open race TALON'S REACH"])
+        self.assertEqual(paused.result(), [
+            "track-viewer open paused TALON'S REACH", 'track-viewer close', 'track-viewer open race PHENITIA PARK'])
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_paused_viewer(self):
         # Highlight Restart. Each exit should leave that choice untouched
         # until Up and Start explicitly select Continue.
@@ -369,14 +451,14 @@ class TrackTests(unittest.TestCase):
             keys = Path(work) / 'keys'
             shown = shoot.keys(keys, row=0)
             events = keys.read_text().splitlines() + [
-                f'{shown+50} down F6', f'{shown+54} up F6', '3620 click .121 .918',
+                f'{shown+50} down F6', f'{shown+54} up F6', '3620 click .098 .918',
                 '3640 down E', '3654 up E', '3660 down Down', '3668 up Down',
                 '3740 click .430 .550', '3790 down O', '3794 up O',
                 '3870 down Space', '3874 up Space', '3910 down Home', '3914 up Home',
                 '3960 down Right', '3964 up Right',
                 # Show this camera, then browse to a different instance with the same name.
                 '4000 click .85 .035', '4040 down O', '4044 up O', '4080 click .26 .03',
-                '4130 click .28 .44', '4190 click .85 .035',
+                '4130 click .28 .458', '4190 click .85 .035',
                 '4240 down Home', '4244 up Home', '4280 click .385 .16',
                 '4320 down O', '4324 up O', '4440 down Return', '4444 up Return']
             keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
@@ -450,7 +532,7 @@ class TrackTests(unittest.TestCase):
             self.assertIn('studio-open sky 0 0', log)
             self.assertGreater(changes(work, 4200, 4280, (0,70,960,530)), 10000)
             for picture in pics:
-                with Image.open(picture) as image:
+                with screen(picture) as image:
                     sky = np.asarray(image.crop((0,70,960,530)), dtype=int)
                     slate = np.max(abs(sky - [36,40,48]), axis=2) < 6
                     self.assertFalse(slate.any(), picture)
@@ -486,10 +568,10 @@ class TrackTests(unittest.TestCase):
             shoot.keys(keys)
             events = keys.read_text().splitlines() + [
                 '2560 down F6', '2564 up F6', '3900 click .52 .224',
-                '3920 click .594 .035', '3940 click .63 .159',
-                '3960 down Escape', '3964 up Escape', '3980 click .87 .26',
+                '3920 click .564 .035', '3940 click .60 .179',
+                '3960 down Escape', '3964 up Escape', '3980 click .8642 .2522',
                 '4000 down O', '4004 up O', '4020 down Escape', '4024 up Escape',
-                '4040 click .5 .72', '4060 click .8 .52', '4080 click .25 .2']
+                '4040 click .35 .83', '4060 click .8 .565', '4080 click .25 .2']
             keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
             _, _, log = shoot.run(None, work, 4110, every=0, size='960x600', wide=True, scale=1,
                                   more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
@@ -509,7 +591,7 @@ class TrackTests(unittest.TestCase):
             shown = shoot.keys(keys, row=5, track=0)
             events = keys.read_text().splitlines() + [
                 f'{shown+50} down F6', f'{shown+54} up F6',
-                '3920 down R', '3924 up R', '4010 click .83 .92', '4090 click .33 .92',
+                '3920 down R', '3924 up R', '4010 click .925 .49', '4090 click .3145 .92',
                 '4150 down Space', '4154 up Space', '4230 down Space', '4234 up Space',
                 '4390 down P', '4394 up P', '4470 click .5 .49',
                 '4560 down P', '4564 up P', '4610 down W', '4640 up W']
@@ -519,7 +601,7 @@ class TrackTests(unittest.TestCase):
                                   'WIPEOUT_DEBUG_UI': '1', 'WIPEOUT_TRACK_EVENTS': '1'})
             run = [line.split() for line in log.splitlines() if line.startswith('track-run ')]
             self.assertEqual(run[0][1:4], ['1', '0', '0.0'])
-            self.assertEqual(run[-1][2], '1')
+            self.assertEqual(run[-1][2], '2')  # the fork, after the pit lane
             self.assertNotEqual(run[0][-1], run[-1][-1])
             self.assertTrue(any(float(b[3])-float(a[3]) > 100000 for a,b in zip(run,run[1:])))
             road = (10,300,420,510)
@@ -531,6 +613,68 @@ class TrackTests(unittest.TestCase):
             self.assertGreater(changes(work, 4480, 4520, (495,305,660,470)), 1000)
             # The camera is stationary after releasing W in free flight.
             self.assertEqual(changes(work, 4660, 4680, road), 0)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_run_routes(self):
+        # Karman Line: choose the pit lane on the map before the run, the other
+        # way through the fork during it, then the main track with its button.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shown = shoot.keys(keys, row=5, track=0)
+            events = keys.read_text().splitlines() + [
+                f'{shown+50} down F6', f'{shown+54} up F6', '3900 click .8332 .2423',
+                '3960 down R', '3964 up R', '4060 click .8798 .1417', '4160 click .77 .49']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 4260, every=0, size='960x600', wide=True, scale=1, row=5, index=0,
+                                  more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
+                                        'WIPEOUT_TRACK_EVENTS': '1'})
+            run = [line.split() for line in log.splitlines() if line.startswith('track-run ')]
+            routes = []
+            for r in run:
+                if not routes or routes[-1] != r[2]:
+                    routes.append(r[2])
+            self.assertEqual(routes, ['1', '3', '2'])
+            self.assertEqual(len({r[4] for r in run}), 3)
+            # Changing the way ahead leaves the camera where it was.
+            steps = [float(b[3]) - float(a[3]) for a, b in zip(run, run[1:])]
+            self.assertTrue(all(0 <= s < 1000 for s in steps), max(steps))
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_rescue_droid_and_map_marks(self):
+        # Talon's Reach: open the rescue droid's patrol, find it on the track
+        # and click it there. Then start a run, pause it and jump to the
+        # checkpoint and the start line.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shown = shoot.keys(keys, row=0)
+            events = keys.read_text().splitlines() + [
+                f'{shown+50} down F6', f'{shown+54} up F6', '3640 down Space', '3644 up Space',
+                '3660 down O', '3664 up O', '3700 click .217 .03', '3730 click .3 .105', '3740 wheel -100',
+                '3790 click .25 .7267', '3850 click .86 .033', '3900 click .955 .63', '3940 click .38 .53',
+                '3980 down R', '3984 up R', '4000 down Space', '4004 up Space',
+                '4020 click .9125 .3', '4080 click .826 .2517']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 4140, first=4000, every=40, size='960x600', wide=True, scale=1,
+                                  row=0, more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1',
+                                               'WIPEOUT_TRACK_EVENTS': '1'})
+            self.assertIn('studio-open Rescue droid 278 0', log)
+            self.assertIn('track-show Rescue droid', log)
+            self.assertIn('track-selection Rescue droid  Patrol', log)
+            run = [line.split() for line in log.splitlines() if line.startswith('track-run ')]
+            stops = []
+            # Starting the run resumes the frozen scene.
+            self.assertTrue(0 < float(run[5][3]) < 10000, run[:6])
+            for a, r in zip(run, run[1:]):
+                share = round(float(r[3]) / float(r[4]), 2)
+                if a[3] == r[3] and (not stops or stops[-1] != share):
+                    stops.append(share)
+            self.assertEqual(len(stops), 3, stops)
+            self.assertLess(stops[0], .03)
+            self.assertEqual(stops[2], 0)
+            self.assertTrue(.3 < stops[1] < .6, stops)
+            with screen(Path(work) / '004120.png') as image:
+                mark = np.asarray(image.crop((866, 172, 886, 188)).convert('RGB'), dtype=int)
+                self.assertGreater(np.count_nonzero(mark[:, :, 1] > mark[:, :, 0] + 100), 10)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_valparaiso_sprites(self):
@@ -567,9 +711,80 @@ class TrackTests(unittest.TestCase):
             self.assertGreater(changes(work, 5500, 5580, (280,50,710,485)), 100)
             self.assertGreater(changes(work, 5080, 5100, (400,155,558,250)), 100)
             self.assertGreater(changes(work, 5340, 5420, (370,140,680,460)), 5000)
-            with Image.open(Path(work) / '005500.png') as image:
+            with screen(Path(work) / '005500.png') as image:
                 centre = np.asarray(image.crop((310, 180, 440, 410)), dtype=int)
                 self.assertGreater(np.count_nonzero(centre[:,:,1] > centre[:,:,0] + 15), 2000)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_dressed_courses(self):
+        # Each dress names every face of the disc's road once, inside its own
+        # section, with the two left walls ahead of the road.
+        parts = disc.unused()
+        road = disc.DiscRoad(parts, _terminal.START)
+        self.assertEqual([i for i, s in enumerate(road.sections) if s.flags & JUMP], [_terminal.DROP, _terminal.LEAP])
+        folder = Path(__file__).resolve().parent / 'unreleased'
+        for name, course in zip(build.UNRELEASED, _terminal.COURSES):
+            self.assertFalse((folder.parents[2] / 'assets/tracks' / (name + '.trk')).exists())
+            data = (folder / (name + '.trk')).read_bytes()
+            self.assertEqual(data[:4], b'XLD1')
+            body = zlib.decompress(data[12:])
+            sizes, at, held = struct.unpack_from('<15I', body), 60, []
+            for size in sizes:
+                held.append(body[at:at+size])
+                at += (size + 3) & ~3
+            self.assertEqual(held[0][:32].rstrip(b'\0').decode(), course[0])
+            self.assertEqual(held[1], road.stamp)
+            dress = list(struct.iter_unpack('<H5Bx', held[2]))
+            self.assertEqual(sorted(d[0] for d in dress), list(range(len(parts['track.trf']) // 20)))
+            self.assertEqual(len(held[3]), 2 * road.main)
+            gates = [g for g, _ in struct.iter_unpack('<hi', held[12])][:3]
+            self.assertEqual(gates, [_terminal.START, *_terminal.GATES])
+            repairs = 0
+            for i, sec in enumerate(road.sections):
+                first, count = struct.unpack_from('>2h', parts['track.trs'], i*156 + 142)
+                own = dress[first:first+count]
+                self.assertTrue(all(first <= d[0] < first+count for d in own))
+                self.assertEqual([k for k, d in enumerate(own) if d[2] & TRACK_BASE], [2, 3])
+                self.assertEqual([d[0] for d in own[2:4]], [f.index for f in sec.road])
+                repairs += bool(own[2][2] & PIT_LANE)
+            self.assertGreater(repairs, 0)
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_dressed_crossings(self):
+        # Both gaps are crossed in the air and the lap is completed without a rescue.
+        source = Path(__file__).resolve().parent / 'unreleased/mojave.trk'
+        events = []
+        rows = drive.race(str(source), bot=drive.DRIVERS['good'], events=events)
+        stats = drive.summary(rows)
+        self.assertTrue(stats['laps'])
+        self.assertEqual(stats['rescues'], [])
+        self.assertEqual(stats['sections'], _terminal.COUNT)
+        for lip in (_terminal.DROP, _terminal.LEAP):
+            air = [r for r in rows if r['lap'] == 1 and r['section'] in (lip, lip+1) and r['attr'] & 0x10]
+            self.assertGreater(len(air), 20)
+        self.assertIn('Chase1', [e['model'] for e in events])
+
+    @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
+    def test_free_camera_pan(self):
+        # Dragging the frozen view with the middle button moves the camera. A drag
+        # begun over the inspector does nothing, and neither selects.
+        with tempfile.TemporaryDirectory() as work:
+            keys = Path(work) / 'keys'
+            shown = shoot.keys(keys, row=0)
+            events = keys.read_text().splitlines() + [
+                f'{shown+50} down F6', f'{shown+54} up F6', '3600 down Space', '3604 up Space',
+                '3640 middle down .4 .7', '3660 middle move .5 .6', '3680 middle up .5 .6',
+                '3720 middle move .85 .5', '3740 middle down .85 .5', '3760 middle move .6 .6', '3780 middle up .6 .6']
+            keys.write_text('\n'.join(sorted(events, key=lambda line: int(line.split()[0]))) + '\n')
+            _, _, log = shoot.run(None, work, 3820, first=3620, every=20, size='960x600', wide=True, scale=1, row=0,
+                                  more={'WIPEOUT_KEYS': str(keys), 'WIPEOUT_DEBUG_UI': '1', 'WIPEOUT_TRACK_EVENTS': '1'})
+            pans = [line.split() for line in log.splitlines() if line.startswith('track-pan ')]
+            self.assertEqual(len(pans), 1, pans)
+            self.assertTrue(1000 <= float(pans[0][1]) <= 80000)
+            self.assertNotIn('track-selection ', log)
+            view = (0, 60, 680, 500)
+            self.assertGreater(changes(work, 3620, 3700, view), 20000)
+            self.assertEqual(changes(work, 3700, 3800, view), 0)
 
     @unittest.skipUnless(os.environ.get('WIPEOUT_XL_DISC'), 'needs the built game and an NTSC disc')
     def test_installed_course(self):
@@ -582,7 +797,15 @@ class TrackTests(unittest.TestCase):
             (root / '02 duplicate.trk').write_bytes(source.read_bytes())
             (root / 'ignored.py').write_text("raise AssertionError('never run Python when scanning')")
             env = {'WIPEOUT_TRACK_DIR': work, 'WIPEOUT_TRACK_FILE': ''}
+            # With no opt-in, skip the directory and the entire guest model list.
+            _, _, log = shoot.run(None, work, 0, menu=True, row=0,
+                                  more={**env, 'WIPEOUT_ORIGINAL': '', 'WIPEOUT_64': ''})
+            self.assertNotIn('origtrk.prm', log)
+            self.assertNotIn('newtrk.prm', log)
+            for name in ('00 damaged.trk', '01 course.TRK', '02 duplicate.trk'):
+                self.assertNotIn(name, log)
             _, _, log = shoot.run(None, work, 0, menu=True, index=5, more=env)
+            self.assertIn('newtrk.prm', log)
             self.assertIn('00 damaged.trk: invalid XLT1', log)
             self.assertIn('01 course.TRK: loaded BREAKWATER', log)
             self.assertIn('02 duplicate.trk: duplicate model id breakwater', log)
@@ -591,7 +814,8 @@ class TrackTests(unittest.TestCase):
             # Verify the sixth selection against its geometry, including the
             # grid behind section zero. A fallback to a bundled race fails.
             self.assertEqual(max(r['section'] for r in rows) + 1, len(track.road.sections))
-            _, _, log = shoot.run(str(source), work, 0, menu=True, more={'WIPEOUT_TRACK_DIR': work})
+            _, _, log = shoot.run(str(source), work, 0, menu=True,
+                                  more={'WIPEOUT_TRACK_DIR': work, 'WIPEOUT_CONCEPT_TRACKS': '0'})
             self.assertIn('01 course.TRK: loaded BREAKWATER', log)
             self.assertNotIn('02 duplicate.trk', log)
 

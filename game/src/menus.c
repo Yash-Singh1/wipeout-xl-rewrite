@@ -115,6 +115,7 @@ extern s32 passwordErrorTimer;
 extern FontGlyph fontGlyphs8[];
 /* Port: glyphWidth is part of fontGlyphs16; the uses read it directly. */
 #include "hud.h"
+#include "portcourse.h"
 extern FontGlyph fontGlyphs16[];
 extern s32 ownShip;
 extern u_short keyDefineThrustPad[2];
@@ -438,6 +439,19 @@ extern s32 remoteShip;
 extern s16 linkTimedOut;
 extern s16 linkState;
 
+/* Port: the menus' choices kept for the next time they open: START's, and the console launcher's (portcourse.c). */
+static void SaveMenuSelections(ConfigData *gameData)
+{
+    savedSelection[0] = menu[MENU_RACE_TYPE].selection;
+    savedSelection[1] = menu[MENU_TEAM].selection;
+    savedClassSelection[0] = menu[MENU_RACING_CLASS].selection;
+    if (gameData->shipClass == 0) savedTrackSelection = menu[MENU_VECTOR_TRACK].selection;
+    if (gameData->shipClass == 1) savedTrackSelection = menu[MENU_VENOM_TRACK].selection;
+    if (gameData->shipClass == 2) savedTrackSelection = menu[MENU_RAPIER_TRACK].selection;
+    if (gameData->shipClass == 3) savedTrackSelection = menu[MENU_PHANTOM_TRACK].selection;
+    savedMainSelection = menu[MENU_MAIN].selection;
+}
+
 int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMemorySize)
 {
     TrackList trackList;
@@ -578,6 +592,7 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
     portFlight.request = portFlight.menu = 0;
     while (!negconCentre) {
         portFlight.menu = 0;
+        PortOriginalMenuCheck(gameData); /* Port: a track no longer offered (portorig.c) */
         if (currMenu == MENU_MAIN || currMenu == MENU_RACE_TYPE || currMenu == MENU_RACING_CLASS || currMenu == MENU_ARCADE_SCORES || currMenu == MENU_TIME_TRIAL_SCORES) fastFrame = 0;
         else fastFrame = 1;
         buttonCount = 0;
@@ -655,17 +670,10 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
                 } else {
                     PlayNote(9, 255, 15, 15, 256);
                     if (currMenu == MENU_MAIN && menu[MENU_MAIN].selection == 3) {
-                        savedSelection[0] = menu[MENU_RACE_TYPE].selection;
-                        savedSelection[1] = menu[MENU_TEAM].selection;
-                        savedClassSelection[0] = menu[MENU_RACING_CLASS].selection;
+                        SaveMenuSelections(gameData);
                         negconCentre = 1;
                         menuSendKey = 2;
                         selectionErrorFrames = 0;
-                        if (gameData->shipClass == 0) savedTrackSelection = menu[MENU_VECTOR_TRACK].selection;
-                        if (gameData->shipClass == 1) savedTrackSelection = menu[MENU_VENOM_TRACK].selection;
-                        if (gameData->shipClass == 2) savedTrackSelection = menu[MENU_RAPIER_TRACK].selection;
-                        if (gameData->shipClass == 3) savedTrackSelection = menu[MENU_PHANTOM_TRACK].selection;
-                        savedMainSelection = menu[MENU_MAIN].selection;
                     } else if (menu[currMenu].numOptions && prevMenu != MENU_DIGITAL_PAD && prevMenu != MENU_NEGCON_BUTTONS && prevMenu != MENU_ENTER_PASSWORD && prevMenu != MENU_LOAD_SAVE && prevMenu != MENU_ARCADE_SCORES && prevMenu != MENU_TIME_TRIAL_SCORES) {
                         CopyGameData(gameData, &work.selection, 1, (KeyConfig *)&savedKeyConfig, &work.cardState);
                         PortLinkMenuSelected(currMenu); /* Port */
@@ -727,6 +735,12 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
                 menu[MENU_RACE_TYPE].selection = 0;
             }
         }
+        if (!negconCentre && !linked && cardPending.timer <= 0 && PortCourseWanted()) {
+            /* Port: a track chosen in the debug console: out of the menus to it (portcourse.c) */
+            SaveMenuSelections(gameData);
+            currMenu = MENU_MAIN;
+            negconCentre = 1;
+        }
         if (currMenu == MENU_MAIN) {
             /* The attract mode starts after the main menu has stood untouched for 15 seconds */
             if (usingNegcon) {
@@ -736,7 +750,7 @@ int MenuControl(ConfigData *gameData, void *menuTexture, int *state, int raceMem
                 if (playerControl[0].buttons == 0) idleFrames++;
                 else idleFrames = 0;
             }
-            if (idleFrames == PAL_TIME(900)) {
+            if (idleFrames == PAL_TIME(900) && !negconCentre) {
                 if (!linked) {
                     negconCentre = 1;
                     attractMode = 1;
@@ -4448,7 +4462,7 @@ afterClassName:
 afterTrackDescription:
     if (gameType == GAME_SINGLE_PLAYER && !PortTracing()) {
         portFlight.menu = 1;
-        Print((u_char *)(portFlight.request ? "F6  FREE CAMERA ON" : "F6  FREE CAMERA"),
+        Print((u_char *)(portFlight.nextRace ? "F6  FREE CAMERA ON" : "F6  FREE CAMERA"),
               111, gameData->trackCheatActive ? 214 : 203, 8);
     }
     if (selection->trackSelection < trackCount - 1 && classBlink % 30 < 21) {

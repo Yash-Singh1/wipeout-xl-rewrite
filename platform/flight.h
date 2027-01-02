@@ -7,11 +7,23 @@ extern "C" {
 
 /* Nonnegative values of seek select a section by its race number. */
 enum { FLIGHT_OPENING = -3, FLIGHT_HOME = -2, FLIGHT_FREE = -1 };
+/* Values of pick and picking: select what is under the pointer, or only measure its depth for a pan. */
+enum { FLIGHT_SELECT = 1, FLIGHT_PROBE };
 
 typedef struct FlightSegment {
     float x, z, endX, endZ;
     int section;
+    int fork, way;  /* the fork this is one way through (its number + 1, or 0), and which: 0 the main road, 1 the other */
 } FlightSegment;
+
+/* A place where the road divides and comes together again: a racing fork or a pit lane. */
+enum { FLIGHT_FORKS = 16 };
+typedef struct FlightFork {
+    int from, to;       /* the map's segments where it leaves the main road and where it returns */
+    int first[2];       /* the first segment of each way */
+    int chosen, taken;  /* the way asked for, and the way the run's points follow */
+    int pit, left;      /* the other way is a pit lane; it leaves to the left */
+} FlightFork;
 
 /* Model names are embedded in each object. Their addresses identify an
    instance even if several objects have the same label. For road faces
@@ -61,7 +73,7 @@ typedef struct FlightStudio {
 
 typedef struct FlightPoint {
     double xyz[3], at;
-    int section;
+    int section, segment;
 } FlightPoint;
 
 typedef struct FlightRun {
@@ -69,7 +81,8 @@ typedef struct FlightRun {
     double distance, length;
     float speed, yaw, pitch;
     int count, active, restart, lap, scrubbing;
-    int hasFork, alternate, requested;
+    FlightFork forks[FLIGHT_FORKS];
+    int forkCount;
 } FlightRun;
 
 typedef struct PortFlight {
@@ -82,6 +95,8 @@ typedef struct PortFlight {
     float midX, midZ, span;
     int inspector, hideScene, hideSky, hideRoad;
     int menu, available, request, active, hidden, opening, results, paused;
+    int nextRace; /* Open once, before the next single-player countdown. */
+    int load;     /* The console's launcher: a course to load and open now (its number + 1). */
     int frozen, pixels, pinX, pinY;
     const char *source, *description, *modelId;
     int gates, gateSection[6], gateSeconds[6];
@@ -90,6 +105,8 @@ typedef struct PortFlight {
     int forward, back, left, right, rise, fall, fast;
     int panLeft, panRight, panUp, panDown;
     float mouseX, mouseY;
+    float dragX, dragY, dragDepth; /* a middle-button pan, in console pixels, and the depth of what it holds */
+    int overTools;                 /* the pointer is over the viewer's controls */
     int seek, section, count, tick;
     float x, y, z, yaw, pitch, speed, zoom;
     const char *name;
@@ -105,6 +122,12 @@ typedef struct PortFlight {
 
 extern PortFlight portFlight;
 void PortFlightRelease(void);
+/* The launcher's courses: XL's eight, then the guests (game/src/portcourse.c). */
+int PortFlightCourseCount(void);
+const char *PortFlightCourseName(int course);
+const char *PortFlightCourseGame(int course);
+const char *PortFlightCourseClass(int course);
+int PortFlightCourse(void);
 void PortFlightStep(int direction, int key);
 void PortFlightToggle(void);
 void PortFlightToggleRun(void);

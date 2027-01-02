@@ -1,7 +1,5 @@
-// The debug console: the ~ key (below Esc) opens it over the whole game window (Dear ImGui). It shows the frame rates and
-// changes the settings (settings.h), which are saved as they change: the frame-rate overlay, the draw
-// distance and its fade, the frame rate, widescreen, the intro movie, full screen, and where the settings and the
-// memory cards live. Not in the tests' hidden runs.
+// The debug console and track viewer share the SDL and ImGui context.
+// Only WIPEOUT_DEBUG_UI enables these overlays in hidden test runs.
 #include <SDL3/SDL.h>
 #include "render/state.h"
 #include "render/imgui.h"
@@ -11,6 +9,7 @@
 #include <string.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "backends/imgui_impl_sdl3.h"
 
 extern "C" {
@@ -21,6 +20,7 @@ extern "C" {
 #include "mobile.h"
 #include "touch.h"
 #include "hdtex.h"
+#include "link.h"
 #include "region.h"
 #include "pc.h"
 #include "saturn.h"
@@ -32,6 +32,7 @@ extern "C" {
 #include "settings.h"
 #include "updates.h"
 #include "trace.h"
+#include "trackdata.h"
 #include "psx/framecap.h"
 #include "psx/disc.h"
 #include "psx/gpu.h"
@@ -41,7 +42,7 @@ extern "C" {
 static SDL_Window *window;
 static ImGuiStyle baseStyle; /* the style at a scale of 1 (FitToWindow) */
 static bool ready, consoleOpen;
-static ImFont *viewportFont;
+static ImFont *consoleFont, *letterFont;
 static char saveDirEdit[1024];
 static char discDirEdit[1024];
 static char discDirMessage[1100];   // why the folder typed is not used
@@ -56,7 +57,8 @@ static char packMessage[300];       // what opening it found
 static char discEdit[1024];         // the Wipeout XL disc image, as typed or chosen
 static char discMessage[300];       // what checking it found
 static SDL_Mutex *pickLock;         // the file dialog may answer from a thread of its own
-static bool showRecorder; // Tab brings the Recorder tab up
+static bool showRecorder; // Tab opens the Recorder page
+static int replaysAtStart; // portSettings.recordReplays as the game read it at its start
 // the frame viewer's pixel, in the console's columns and rows (left of 0 and beyond 319: widescreen's sides)
 static bool picked;
 static int pickX, pickY;
@@ -64,12 +66,80 @@ static bool testHover; // tests: where the pointer is taken to be over the pictu
 static int testHoverX, testHoverY;
 static uint64_t recordingStopped; // when a RECORD_WITH_TAB recording stopped: the overlay says so a while
 
-// the rates, over the last half second
+// the rates, over the last second
 static uint64_t rateStart, presents, swapsAtStart;
 static float presentRate, gameRate;
 static float frameTimes[120];
 static int frameTimeNext;
 static uint64_t lastPresent;
+
+// The console and the viewer are drawn as the game's own menus are: its indigo field, petrol bands, white keylines,
+// a burgundy cursor and gold for what is chosen.
+static const ImU32 field = IM_COL32(0,0,48,255), raised = IM_COL32(4,14,78,255), petrol = IM_COL32(0,48,88,255),
+    burgundy = IM_COL32(88,0,40,255), burgundyLit = IM_COL32(136,8,62,255), keyline = IM_COL32(248,248,248,255),
+    steel = IM_COL32(156,176,198,255);
+static const ImVec4 gold(.957f,.706f,.157f,1), steelText(.612f,.690f,.776f,1), alarm(1,.47f,.36f,1);
+
+static void Palette(ImGuiStyle &s)
+{
+    auto colour = [&](ImU32 c, std::initializer_list<ImGuiCol> uses) {
+        for (ImGuiCol use : uses) s.Colors[use] = ImGui::ColorConvertU32ToFloat4(c);
+    };
+    colour(keyline, {ImGuiCol_Text});
+    colour(steel, {ImGuiCol_TextDisabled, ImGuiCol_ScrollbarGrabHovered, ImGuiCol_ScrollbarGrabActive});
+    colour(field, {ImGuiCol_WindowBg, ImGuiCol_ChildBg, ImGuiCol_PopupBg, ImGuiCol_ScrollbarBg});
+    colour(raised, {ImGuiCol_Button, ImGuiCol_FrameBg, ImGuiCol_TableRowBgAlt});
+    colour(petrol, {ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed, ImGuiCol_TableHeaderBg});
+    colour(burgundy, {ImGuiCol_ButtonHovered, ImGuiCol_FrameBgHovered, ImGuiCol_Header, ImGuiCol_HeaderHovered,
+                      ImGuiCol_TextSelectedBg});
+    colour(burgundyLit, {ImGuiCol_ButtonActive, ImGuiCol_FrameBgActive, ImGuiCol_HeaderActive});
+    colour(IM_COL32(84,112,148,255), {ImGuiCol_Border, ImGuiCol_Separator, ImGuiCol_ScrollbarGrab, ImGuiCol_TableBorderLight,
+                                    ImGuiCol_TableBorderStrong});
+    colour(IM_COL32(0,0,16,160), {ImGuiCol_ModalWindowDimBg});
+    colour(IM_COL32(176,20,84,255), {ImGuiCol_SliderGrab}); // (the value is written over it, in white)
+    colour(IM_COL32(208,36,104,255), {ImGuiCol_SliderGrabActive});
+    for (ImGuiCol use : {ImGuiCol_CheckMark, ImGuiCol_SeparatorHovered,
+                         ImGuiCol_SeparatorActive, ImGuiCol_PlotHistogram, ImGuiCol_NavCursor}) s.Colors[use] = gold;
+    s.WindowBorderSize = s.FrameBorderSize = s.PopupBorderSize = 1;
+    s.WindowRounding = s.FrameRounding = s.PopupRounding = s.GrabRounding = s.ScrollbarRounding = 0;
+}
+
+static void LoadFont(ImGuiIO &io)
+{
+    // Saira's figures have widths of their own. Readouts change every frame, so its digits come from a second source
+    // that gives each the same room.
+    static const ImWchar digits[] = {'0', '9', 0}, others[] = {1, '0' - 1, '9' + 1, 0xFFFF, 0};
+    ImFontConfig text;
+    text.FontDataOwnedByAtlas = false;
+    text.GlyphExcludeRanges = digits;
+    text.ExtraSizeScale = 1.2f; // (its lines are tall for its letters)
+    void *data = const_cast<unsigned char *>(portFonts[0].data);
+    int size = (int)portFonts[0].size;
+    consoleFont = io.Fonts->AddFontFromMemoryTTF(data, size, 16, &text);
+    ImFontConfig figures;
+    figures.FontDataOwnedByAtlas = false;
+    figures.MergeMode = true;
+    figures.GlyphExcludeRanges = others;
+    figures.ExtraSizeScale = text.ExtraSizeScale;
+    figures.GlyphMinAdvanceX = figures.GlyphMaxAdvanceX = 7.0f;
+    io.Fonts->AddFontFromMemoryTTF(data, size, 16, &figures);
+    // The system's typeface has the letters of other scripts, for the names of folders and songs.
+    for (const char *path : {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
+                             "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}) {
+        if (SDL_GetPathInfo(path, nullptr)) {
+            ImFontConfig merge;
+            merge.MergeMode = true;
+            io.Fonts->AddFontFromFileTTF(path, 16, &merge);
+            break;
+        }
+    }
+    io.FontDefault = consoleFont;
+    ImFontConfig letters;
+    letters.FontDataOwnedByAtlas = false;
+    letters.OversampleH = letters.OversampleV = 1; // (Letters places each on whole pixels)
+    letterFont = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(portLettering[0].data), (int)portLettering[0].size,
+                                                16, &letters);
+}
 
 extern "C" void DebugUiInit(SDL_Window *w, void *context)
 {
@@ -77,26 +147,12 @@ extern "C" void DebugUiInit(SDL_Window *w, void *context)
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
-    io.Fonts->AddFontDefault();
-    // Use the platform typeface when installed. Keep the debug console's
-    // bitmap face and use the embedded scalable face on other platforms.
-    const char *typefaces[] = {"/System/Library/Fonts/Supplemental/Arial.ttf",
-                              "C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"};
-    viewportFont = nullptr;
-    for (const char *path : typefaces) {
-        if (SDL_GetPathInfo(path, nullptr)) {
-            viewportFont = io.Fonts->AddFontFromFileTTF(path, 15);
-            if (viewportFont) break;
-        }
-    }
-    if (!viewportFont) viewportFont = io.Fonts->AddFontDefaultVector();
+    LoadFont(io);
     io.IniFilename = nullptr; // the console keeps no layout file
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
     ImGuiStyle &style = ImGui::GetStyle();
-    style.WindowRounding = 6.0f;
-    style.FrameRounding = 4.0f;
-    style.Colors[ImGuiCol_WindowBg].w = 0.92f;
+    Palette(style);
     baseStyle = style;
     ImGui_ImplSDL3_InitForOther(w);
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
@@ -106,6 +162,7 @@ extern "C" void DebugUiInit(SDL_Window *w, void *context)
     SDL_strlcpy(originalEdit, portSettings.originalPath, sizeof(originalEdit));
     SDL_strlcpy(discEdit, portSettings.discPath[0] ? portSettings.discPath : (portConfig.discGiven ? portConfig.discGiven : ""),
                 sizeof(discEdit));
+    replaysAtStart = portSettings.recordReplays;
     pickLock = SDL_CreateMutex();
     consoleOpen = SDL_getenv("WIPEOUT_DEBUG_CONSOLE") != nullptr;
     ready = true;
@@ -163,6 +220,31 @@ extern "C" void DebugUiSetOpen(int on)
     consoleOpen = ready && on;
 }
 
+// Pages and lists scroll as far as the system's own do. Dear ImGui goes five lines for each whole step of the wheel,
+// and SDL on a Mac counts a step for every 10 points of a trackpad: eight times too far.
+static void ScrollEvent(const SDL_Event *event)
+{
+#ifdef SDL_PLATFORM_MACOS
+    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+        static uint64_t smoothAt; // (a trackpad's steps come in fractions, a wheel's whole)
+        const float y = event->wheel.y;
+        if (SDL_fabsf(y - SDL_roundf(y)) > .001f) smoothAt = event->wheel.timestamp;
+        const bool smooth = smoothAt && event->wheel.timestamp - smoothAt < 500 * SDL_NS_PER_MS;
+        // (whole points only: what is less than one waits for the next event, or the page would round it away)
+        static float rest;
+        const float points = (smooth ? 10.f : 40.f), lines = 5 * 16 * ImGui::GetIO().FontGlobalScale;
+        rest = (rest * y < 0 ? 0 : rest) + y * points;
+        SDL_Event scaled = *event;
+        scaled.wheel.x *= points / lines;
+        scaled.wheel.y = SDL_truncf(rest) / lines;
+        rest -= SDL_truncf(rest);
+        ImGui_ImplSDL3_ProcessEvent(&scaled);
+        return;
+    }
+#endif
+    ImGui_ImplSDL3_ProcessEvent(event);
+}
+
 extern "C" int DebugUiEvent(const SDL_Event *event)
 {
     if (!ready) {
@@ -178,13 +260,20 @@ extern "C" int DebugUiEvent(const SDL_Event *event)
     }
     if (!consoleOpen && !PortUpdateAvailable()) {
         if (portFlight.active && (!portFlight.hidden || portFlight.pixels)) {
-            ImGui_ImplSDL3_ProcessEvent(event);
+            if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) ScrollEvent(event);
+            else ImGui_ImplSDL3_ProcessEvent(event);
             if (event->type == SDL_EVENT_KEY_DOWN && (ImGui::GetIO().WantTextInput ||
                 (event->key.scancode == SDL_SCANCODE_ESCAPE && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)))) return 1;
         }
         return 0;
     }
-    ImGui_ImplSDL3_ProcessEvent(event);
+    ScrollEvent(event);
+    if (consoleOpen && !PortUpdateAvailable() && event->type == SDL_EVENT_KEY_DOWN &&
+        event->key.scancode == SDL_SCANCODE_ESCAPE && !event->key.repeat && !ImGui::IsAnyItemActive() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+        consoleOpen = false;
+        return 1;
+    }
     // while open the keyboard and mouse are the console's; key releases still reach the game, so no
     // key stays held
     switch (event->type) {
@@ -223,6 +312,274 @@ static void OpenFolder(const char *folder)
 static void Changed(void)
 {
     PortSettingsSave();
+}
+
+// Console widgets use the current type size so the label column can collapse
+// on a phone without changing the layout of the viewer or the game overlays.
+static void DisabledWrapped(const char *text);
+
+// ---- the game's lettering, redrawn as outlines (tools/gen_lettering.py) ----
+// The font's copy of a letter fitted to a height in pixels, or 0. (tools/gen_lettering.py: FITTED, fitted_code)
+static ImWchar FittedLetter(int pixels, int c)
+{
+    if (pixels < 6 || pixels > 40 || c < 0x20 || c >= 0x60) return 0;
+    const ImWchar code = (ImWchar)(0xE000 + (pixels - 6) * 64 + c - 0x20);
+    return letterFont->IsGlyphInFont(code) ? code : 0;
+}
+
+// What the font lacks is as wide as a space.
+static ImWchar Letter(char c, int pixels = 0)
+{
+    const int upper = SDL_toupper((unsigned char)c);
+    if (!letterFont->IsGlyphInFont(upper)) return ' ';
+    const ImWchar fitted = FittedLetter(pixels, upper);
+    return fitted ? fitted : upper;
+}
+
+static float LettersWidth(ImFontBaked *baked, const char *text)
+{
+    float width = 0;
+    for (; *text; ++text) width += baked->GetCharAdvance(Letter(*text));
+    return width;
+}
+
+// Text `height` points tall and no wider than `room`, centred on the line at `y`. Lines that belong together are
+// given the widest of them as `widest`, and come out one size. The letters are drawn at a whole number of the
+// display's pixels, one the font is fitted to when that is near, and each is placed on whole pixels.
+static void Letters(ImDrawList *draw, float x, float y, float height, float room, const ImVec4 &colour,
+                    const char *text, const char *widest = nullptr)
+{
+    const ImU32 ink = ImGui::GetColorU32(colour);
+    const float density = SDL_max(ImGui::GetIO().DisplayFramebufferScale.x, .1f);
+    const float across = LettersWidth(letterFont->GetFontBaked(64, 1), widest ? widest : text) / 64;
+    const int most = (int)SDL_clamp(SDL_floorf(room * density / SDL_max(across, 1.f)), 4.f, 256.f);
+    int pixels = SDL_clamp((int)SDL_roundf(height * density), 4, most);
+    for (int step : {0, -1, 1})
+        if (pixels + step <= most && FittedLetter(pixels + step, 'H')) {
+            pixels += step;
+            break;
+        }
+    ImFontBaked *baked = letterFont->GetFontBaked((float)pixels, 1);
+    const float top = SDL_roundf(y * density - pixels * .5f);
+    float at = SDL_roundf(x * density);
+    for (; *text; ++text) {
+        const ImFontGlyph *glyph = baked->FindGlyph(Letter(*text, pixels));
+        const float left = SDL_roundf(at);
+        if (glyph->Visible)
+            draw->AddImage(letterFont->OwnerAtlas->TexRef, ImVec2((left + glyph->X0) / density, (top + glyph->Y0) / density),
+                           ImVec2((left + glyph->X1) / density, (top + glyph->Y1) / density),
+                           ImVec2(glyph->U0, glyph->V0), ImVec2(glyph->U1, glyph->V1), ink);
+        at += glyph->AdvanceX;
+    }
+}
+
+// The menus' white line: a whole number of the display's pixels.
+static float Keyline(void)
+{
+    const float density = SDL_max(ImGui::GetIO().DisplayFramebufferScale.x, .1f);
+    return SDL_max(1.f, SDL_roundf(ImGui::GetFontSize() * .1f * density)) / density;
+}
+
+// A part that folds away, on a petrol band like the headings'.
+static bool Fold(const char *title)
+{
+    ImGui::PushStyleColor(ImGuiCol_Header, petrol);
+    const bool open = ImGui::CollapsingHeader(title);
+    ImGui::PopStyleColor();
+    return open;
+}
+
+// The room below the last line of a page.
+static float PageFoot(void)
+{
+    return .6f * ImGui::GetFontSize();
+}
+
+// What is left of the page for a pane that reaches its foot (any taller and the page would scroll).
+static float PaneHeight(void)
+{
+    return ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - PageFoot();
+}
+
+// A heading: the petrol band between white lines that runs across the game's menus, the width of the page.
+static void Section(const char *title)
+{
+    const float em = ImGui::GetFontSize(), line = Keyline(), h = 1.35f * em;
+    if (ImGui::GetCursorPosY() > 1) ImGui::Dummy(ImVec2(0, .55f * em));
+    const float x = ImGui::GetCursorScreenPos().x, y = SDL_roundf(ImGui::GetCursorScreenPos().y);
+    const ImVec2 a = ImGui::GetWindowPos();
+    ImVec2 size = ImGui::GetWindowSize();
+    if (ImGui::GetScrollMaxY() > 0) size.x -= ImGui::GetStyle().ScrollbarSize;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(a, ImVec2(a.x + size.x, a.y + size.y));
+    draw->AddRectFilled(ImVec2(a.x, y - line), ImVec2(a.x + size.x, y + h + line), keyline);
+    draw->AddRectFilled(ImVec2(a.x, y), ImVec2(a.x + size.x, y + h), petrol);
+    Letters(draw, x, y + h * .5f, .6f * em, size.x - (x - a.x), ImVec4(1,1,1,1), title);
+    draw->PopClipRect();
+    ImGui::Dummy(ImVec2(0, h + .3f * em));
+}
+
+static void Hint(const char *tip)
+{
+    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const float em = ImGui::GetFontSize();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(.72f * em, .5f * em));
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(em * 23);
+        ImGui::TextUnformatted(tip);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+        ImGui::PopStyleVar();
+    }
+}
+
+static float settingColumn; // where the last setting's control stands: its notes go under it
+
+static void Setting(const char *name, const char *tip = nullptr)
+{
+    float em = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x;
+    float column = SDL_min(16.f * em, w * .49f);
+    float x = ImGui::GetCursorPosX();
+    bool inlineRow = w >= 25 * em && ImGui::CalcTextSize(name).x + em <= column;
+    if (inlineRow) ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", name);
+    Hint(tip);
+    if (inlineRow) ImGui::SameLine(x + column);
+    settingColumn = inlineRow ? x + column : x;
+    ImGui::SetNextItemWidth(SDL_min(21 * em, ImGui::GetContentRegionAvail().x));
+}
+
+// Two buttons side by side, the one in force in gold on a band, as the menus have it. Each answers for itself: the
+// other lights up under the pointer and a click takes it; the one in force has nothing to do.
+static float PairWidth(const char *const (&words)[2])
+{
+    return 2 * SDL_max(2.7f * ImGui::GetFontSize(), SDL_max(ImGui::CalcTextSize(words[0]).x, ImGui::CalcTextSize(words[1]).x) +
+                                                        2 * ImGui::GetStyle().FramePadding.x);
+}
+
+static bool Pair(const char *id, const char *const (&words)[2], int chosen)
+{
+    const float em = ImGui::GetFontSize(), h = ImGui::GetFrameHeight(), half = PairWidth(words) * .5f;
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + 2 * half, a.y + h);
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    bool changed = false;
+    draw->AddRectFilled(a, b, raised);
+    draw->AddRectFilled(ImVec2(a.x + chosen * half, a.y), ImVec2(a.x + (chosen + 1) * half, b.y), petrol);
+    ImGui::PushID(id);
+    for (int i = 0; i < 2; ++i) {
+        const ImVec2 from(a.x + i * half, a.y), to(from.x + half, b.y);
+        if (i) ImGui::SameLine(0, 0);
+        if (ImGui::InvisibleButton(words[i], ImVec2(half, h), ImGuiButtonFlags_EnableNav) && i != chosen) changed = true;
+        const bool lit = i != chosen && ImGui::IsItemHovered();
+        if (lit) draw->AddRectFilled(from, to, ImGui::GetColorU32(ImGuiCol_ButtonHovered));
+        draw->AddText(ImVec2(from.x + (half - ImGui::CalcTextSize(words[i]).x) * .5f, a.y + (h - em) * .5f),
+                      i == chosen ? ImGui::GetColorU32(gold) : lit ? keyline : steel, words[i]);
+    }
+    ImGui::PopID();
+    draw->AddRect(a, b, ImGui::GetColorU32(ImGuiCol_Border));
+    return changed;
+}
+
+// A setting that is on or off. The tip is the name's alone: over the buttons it would cover one.
+static bool Switch(const char *name, bool on, const char *tip = nullptr)
+{
+    static const char *const words[] = {"On", "Off"};
+    const float em = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x, left = ImGui::GetCursorPosX();
+    const float x = SDL_min(SDL_min(w * .49f, 16 * em), w - PairWidth(words));
+    const bool stacked = ImGui::CalcTextSize(name).x + em > x;
+    if (!stacked) ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", name);
+    Hint(tip);
+    if (!stacked) ImGui::SameLine(left + x);
+    settingColumn = stacked ? left : left + x;
+    return Pair(name, words, on ? 0 : 1);
+}
+
+// A line about the setting above.
+static void Note(const ImVec4 &colour, const char *format, ...)
+{
+    va_list args;
+
+    ImGui::SetCursorPosX(settingColumn);
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    va_start(args, format);
+    ImGui::TextWrappedV(format, args);
+    va_end(args);
+    ImGui::PopStyleColor();
+}
+
+// The lists that drop down: a line is lit from edge to edge, as the sidebar's are, its words under the value above.
+static bool BeginDropdown(const char *id, const char *value, ImGuiComboFlags flags = 0)
+{
+    // (Dear ImGui pads a list's sides as much as the frame: none for both, so the value is written here)
+    const ImVec2 pad = ImGui::GetStyle().FramePadding, at = ImGui::GetCursorScreenPos();
+    const float right = at.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    // (in whole pixels: Dear ImGui cuts a list's height to them, and gives it a scrollbar for the fraction lost)
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, SDL_roundf(.6f * ImGui::GetFontSize())));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, pad.y));
+    // (a long list scrolls in the room under its box, not over it)
+    const float under = ImGui::GetMainViewport()->WorkSize.y - (at.y + ImGui::GetFrameHeight()) - pad.y;
+    if ((flags & ImGuiComboFlags_HeightLargest) && under > 10 * ImGui::GetFontSize())
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, under));
+    const bool open = ImGui::BeginCombo(id, nullptr, flags);
+    ImGui::PopStyleVar(2);
+    const ImVec4 clip(at.x, at.y, right, at.y + 4 * ImGui::GetFontSize());
+    draw->AddText(nullptr, 0, ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text), value, nullptr, 0, &clip);
+    return open;
+}
+
+static bool Option(const char *label, bool selected, float indent = 0)
+{
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    const ImVec2 p = ImGui::GetCursorScreenPos(), text = ImGui::CalcTextSize(label);
+    ImGui::PushID(label);
+    // (the one in force is gold on a band, as a Pair's is; the one under the pointer or the keyboard is lit)
+    // (laid out as wide as its words: a list that took its rows for as wide as itself would open too wide and shrink)
+    const bool chosen = ImGui::Selectable("##option", false, ImGuiSelectableFlags_SpanAvailWidth,
+                                          ImVec2(text.x + indent + 2 * pad, 0));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    if (selected && !ImGui::IsItemHovered())
+        draw->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), petrol);
+    ImGui::PopID();
+    draw->AddText(ImVec2(p.x + pad + indent, p.y), selected ? ImGui::GetColorU32(gold) : ImGui::GetColorU32(ImGuiCol_Text), label);
+    return chosen;
+}
+
+static bool Dropdown(const char *id, int *choice, const char *const *items, int count)
+{
+    bool changed = false;
+    if (BeginDropdown(id, *choice >= 0 && *choice < count ? items[*choice] : "")) {
+        for (int i = 0; i < count; ++i) {
+            ImGui::PushID(i);
+            if (Option(items[i], i == *choice) && i != *choice) {
+                *choice = i;
+                changed = true;
+            }
+            if (i == *choice) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+static bool Toggle(const char *name, int &setting, bool inverted = false, const char *tip = nullptr)
+{
+    if (!Switch(name, (setting != 0) != inverted, tip)) return false;
+    setting = !setting;
+    Changed();
+    return true;
+}
+
+static bool Primary(const char *label)
+{
+    ImGui::PushStyleColor(ImGuiCol_Button, burgundy);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, burgundyLit);
+    ImGui::PushStyleColor(ImGuiCol_Border, keyline);
+    bool clicked = ImGui::Button(label);
+    ImGui::PopStyleColor(3);
+    return clicked;
 }
 
 static void Rates(void)
@@ -292,7 +649,7 @@ static void RecorderNote(void)
         ImGui::SameLine();
         ImGui::Text("%.1f s   (Tab stops)", RecordedSeconds());
     } else {
-        ImGui::Text("Recorded %.1f s: ~ shows it (the console's Recorder tab)", RecordedSeconds());
+        ImGui::Text("Recorded %.1f s    Press ~ to inspect", RecordedSeconds());
     }
     ImGui::End();
 }
@@ -359,6 +716,8 @@ static void Explain(const FrameCapPrim *p, const FrameCapHit *h, char *out, size
     }
     if (p->draw.semi == 4) {
         n += SDL_snprintf(out + n, size - n, "Saturn checkerboard mesh; ");
+    } else if (p->draw.semi == 5) {
+        n += SDL_snprintf(out + n, size - n, "blended by corner opacity; ");
     } else if (p->draw.semi >= 0 && p->kind != FRAMECAP_FILL) {
         n += SDL_snprintf(out + n, size - n, "blend %s; ", blends[p->draw.semi & 3]);
     }
@@ -374,6 +733,16 @@ static void Explain(const FrameCapPrim *p, const FrameCapHit *h, char *out, size
     if (!h->skipped && !h->transparent && h->r + h->g + h->b < 24) {
         n += SDL_snprintf(out + n, size - n, "writes BLACK; ");
     }
+}
+
+// A primitive in the Recorder's list: what it is, and what Explain has to say.
+static void HitWords(const FrameCapPrim *p, const FrameCapHit *h, char *source, size_t sourceSize, char *notes, size_t notesSize)
+{
+    char name[48];
+    SDL_snprintf(source, sourceSize, "%s  %s", p->tag[0] ? p->tag : "(untagged)", PrimName(p, name, sizeof(name)));
+    Explain(p, h, notes, notesSize);
+    const size_t n = SDL_strlen(notes);
+    if (n > 2) notes[n - 2] = 0; // (its last "; ")
 }
 
 static void Pick(int frame)
@@ -428,49 +797,63 @@ static void OutsideOutline(ImVec2 *points, int count, float away)
     }
 }
 
-static void RecorderTab(void)
+// The frame recorder's settings, and the viewer of the frames it holds. False when the viewer fills the page.
+static bool FrameRecorder(void)
 {
-    static const char *const modes[] = {"Off", "Keep the last 3 seconds (Tab freezes the game)",
-                                        "Record with Tab (Tab starts and stops; the game goes on)"};
+    static const char *const modes[] = {"Off", "Last 3 seconds", "Manual recording"};
     static int shownGeneration = -1;
     int mode = FrameCapMode();
-    int total = FrameCapFrameCount();
+    Section("Capture");
     float ui = ImGui::GetIO().FontGlobalScale;
-    const ImVec4 note(1.0f, 0.8f, 0.3f, 1.0f);
+    const ImVec4 note = gold;
 
-    if (ImGui::Combo("Frame recorder", &mode, modes, IM_ARRAYSIZE(modes))) {
+    Setting("Capture mode");
+    if (Dropdown("##capture", &mode, modes, IM_ARRAYSIZE(modes))) {
         portSettings.recordFrames = mode;
         FrameCapClear();
         Changed();
     }
-    if (mode != RECORD_OFF) {
-        int rate = portSettings.recordRate ? portSettings.recordRate : 60;
-        if (ImGui::SliderInt("Frames per second, up to", &rate, 30, 240)) {
-            portSettings.recordRate = rate;
-            FrameCapClear();
-            Changed();
-        }
+    if (mode == RECORD_OFF) {
+        frameShown = -1;
+        Section("Using Tab");
+        ImGui::TextUnformatted("Last 3 seconds");
+        DisabledWrapped("Keep a rolling buffer. Press Tab to freeze the game and inspect the frames, then Tab again to resume.");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Manual recording");
+        DisabledWrapped("Press Tab to start and stop a recording while the game keeps running.");
+        return true;
     }
-    if (mode == RECORD_LAST_SECONDS && FrameCapFrozen()) {
-        ImGui::TextColored(note, "Frozen. Tab resumes the game.");
-    } else if (mode == RECORD_WITH_TAB && FrameCapTaking()) {
-        ImGui::TextColored(note, "Recording: %d frames so far. Tab stops.", total);
-    } else if (mode == RECORD_WITH_TAB) {
-        if (FrameCapViewable() && ImGui::Button("Save this recording")) {
-            FrameCapSave();
-        }
+    int rate = portSettings.recordRate ? portSettings.recordRate : 60;
+    Setting("Capture limit");
+    if (ImGui::SliderInt("##capture-rate", &rate, 30, 240, "%d FPS")) {
+        portSettings.recordRate = rate;
+        FrameCapClear();
+        Changed();
+    }
+    bool rolling = mode == RECORD_LAST_SECONDS;
+    const char *action = rolling ? (FrameCapFrozen() ? "Resume game" : "Freeze frames")
+                                 : (FrameCapTaking() ? "Stop recording" : "Start recording");
+    if (Primary(action)) DebugUiTab();
+    ImGui::SameLine();
+    ImGui::TextDisabled("Tab");
+    int total = FrameCapFrameCount();
+    if (FrameCapTaking()) {
+        if (ImGui::GetContentRegionAvail().x > 26*ImGui::GetFontSize()) ImGui::SameLine();
+        ImGui::TextColored(note, "Recording   %d frames", total);
+    } else if (!rolling && FrameCapViewable()) {
+        if (ImGui::GetContentRegionAvail().x > 23*ImGui::GetFontSize()) ImGui::SameLine();
+        if (ImGui::Button("Save recording")) FrameCapSave();
     }
     if (FrameCapSavedDir()) {
-        ImGui::TextWrapped("Saved to %s", FrameCapSavedDir());
-        if (ImGui::Button("Show saved frames")) {
-            OpenFolder(FrameCapSavedDir());
-        }
+        if (ImGui::GetContentRegionAvail().x > 40 * ImGui::GetFontSize()) ImGui::SameLine();
+        if (ImGui::Button("Open saved frames")) OpenFolder(FrameCapSavedDir());
+        Hint(FrameCapSavedDir());
     }
     // a recording holding still, or one being made (its frames come in as the game goes on)
     bool live = FrameCapTaking();
     if (!FrameCapViewable() && !(live && total > 0)) {
         frameShown = -1;
-        return;
+        return true;
     }
     if (shownGeneration != FrameCapGeneration()) {
         // another recording: from its newest frame, its picture uploaded afresh
@@ -490,7 +873,7 @@ static void RecorderTab(void)
     int usable = visibleFrames.Size;
     if (!usable) {
         ImGui::TextDisabled("Waiting for the first frame...");
-        return;
+        return true;
     }
     int position = usable - 1;
     if (frameShown >= 0 && !followNewest) {
@@ -519,6 +902,7 @@ static void RecorderTab(void)
             step = 1;
         }
     }
+    Hint("Step with comma and period");
     bool changed = step != 0;
     position = SDL_clamp(position + step, 0, usable - 1);
     ImGui::SameLine();
@@ -537,15 +921,18 @@ static void RecorderTab(void)
     const FrameCapFrame *f = FrameCapFrameAt(frameShown);
     frameShownNumber = f->number;
 
+    if (FrameCapPictureSkipped(frameShown))
+        TextWrappedColored(note, "Preview skipped because recording was busy. Frame inspection data is available.");
     // the room for the picture (below this line) and the pixel's primitives
-    ImVec2 room = ImGui::GetContentRegionAvail();
-    room.y -= ImGui::GetFrameHeightWithSpacing();
-    bool beside = room.x > 1000 * ui;
+    ImVec2 room(ImGui::GetContentRegionAvail().x, PaneHeight() - ImGui::GetFrameHeightWithSpacing());
+    const bool inlineDescription = room.x > 39 * ImGui::GetFontSize();
+    if (!inlineDescription) room.y -= ImGui::GetTextLineHeightWithSpacing();
+    // Leave enough width for both the preview and the wrapped inspector.
+    bool beside = room.x >= 36 * ImGui::GetFontSize();
+    room.y = SDL_max(room.y, (beside ? 150 : 260) * ui);
     int picturePixelsW = 0, picturePixelsH = 0;
     const uint8_t *picture = f->shown ? FrameCapPicture(frameShown, &picturePixelsW, &picturePixelsH) : nullptr;
     bool hasPicture = picture != nullptr;
-    if (FrameCapPictureSkipped(frameShown))
-        TextWrappedColored(note, "Preview skipped because recording was busy. Frame inspection data is available.");
     // pictureW: the picture's console columns (its pixels are pictureScale times as many each way)
     int pictureScale = SDL_max(f->pictureScale, 1);
     int pictureW = f->pictureW / pictureScale, pictureX = f->pictureX;
@@ -587,12 +974,14 @@ static void RecorderTab(void)
     float labelAt = ImGui::GetCursorPosX();
     ImGui::TextDisabled("%.1fx%s", pictureZoom > 0 ? pictureZoom : fit, pictureZoom > 0 ? "" : " (fits)");
     // the frame's description after the widest the zoom's label gets (nothing on the line moves as either changes)
-    ImGui::SameLine(labelAt + ImGui::CalcTextSize("32.0x (fits)").x + ImGui::GetStyle().ItemSpacing.x * 2);
+    if (inlineDescription) {
+        ImGui::SameLine(labelAt + ImGui::CalcTextSize("32.0x (fits)").x + ImGui::GetStyle().ItemSpacing.x * 2);
+    }
     if (f->between > 0.0f) {
-        ImGui::Text("between game frames %llu and %llu (%.0f%%), %d primitives   (, and . step)",
+        ImGui::TextWrapped("Frames %llu / %llu  (%.0f%%)    %d primitives",
                     (unsigned long long)f->gameFrame - 1, (unsigned long long)f->gameFrame, f->between * 100.0f, f->count);
     } else {
-        ImGui::Text("game frame %llu, %d primitives, %s   (, and . step)", (unsigned long long)f->gameFrame, f->count,
+        ImGui::TextWrapped("Frame %llu    %d primitives    %s", (unsigned long long)f->gameFrame, f->count,
                     f->shown ? "shown" : "never shown");
     }
 
@@ -669,6 +1058,8 @@ static void RecorderTab(void)
         if (!hovered) {
             ImGui::SetNextWindowPos(ImVec2(origin.x + (px + 2) * zoom, origin.y + (py + 2) * zoom));
         }
+        const float border = .5f * ImGui::GetFontSize();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(border, border));
         ImGui::BeginTooltip();
         ImVec2 corner = ImGui::GetCursorScreenPos();
         PixelImage(ImVec2(span * cell, span * cell), ImVec2((float)left / pictureW, top / (float)pictureH),
@@ -686,6 +1077,7 @@ static void RecorderTab(void)
             ImGui::Text("pixel %d, %d", x, y);
         }
         ImGui::EndTooltip();
+        ImGui::PopStyleVar();
     }
     ImDrawList *draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(origin, ImVec2(origin.x + pictureW * zoom, origin.y + pictureH * zoom), true);
@@ -737,84 +1129,87 @@ static void RecorderTab(void)
                                             ImGui::GetColorU32(over ? ImGuiCol_SeparatorActive : ImGuiCol_Separator),
                                             over ? 3.0f : 1.0f);
     }
-    ImGui::BeginChild("##pixel", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-    if (picked) {
-        // wrapped at the pane's edge (the pane scrolls sideways for the details' long lines)
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
-        ImGui::TextWrapped("Pixel %d, %d: %d primitives there (topmost first). Click one for its details.", pickX,
-                           pickY, hitCount);
-        ImGui::PopTextWrapPos();
+    const float em = ImGui::GetFontSize();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(.8f * em, .7f * em));
+    ImGui::BeginChild("##pixel", ImVec2(0, SDL_max(9 * em, PaneHeight())),
+                      ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    if (!picked) {
+        ImGui::TextColored(gold, "Pixel inspector");
+        DisabledWrapped("Click a pixel in the frame to see what drew it. Middle-click to clear the selection.");
+        DisabledWrapped("Use comma and period to step through frames.");
     } else {
-        ImGui::TextUnformatted("Click the picture to pick a pixel.");
+        ImGui::TextColored(gold, "Pixel %d, %d", pickX, pickY);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d %s", hitCount, hitCount == 1 ? "primitive" : "primitives");
+        Hint("Topmost first. Select a primitive for details.");
     }
-    // the list, above the picked primitive's details (eight lines)
-    float listHeight = SDL_max(120 * ui, ImGui::GetContentRegionAvail().y - 8 * ImGui::GetTextLineHeightWithSpacing());
-    if (ImGui::BeginTable("hits", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Borders,
-                          ImVec2(-1, listHeight))) {
-        ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 40 * ui);
-        ImGui::TableSetupColumn("built by", ImGuiTableColumnFlags_WidthFixed, 190 * ui);
-        ImGui::TableSetupColumn("writes", ImGuiTableColumnFlags_WidthFixed, 60 * ui);
-        ImGui::TableSetupColumn("notes");
-        ImGui::TableHeadersRow();
+    // each primitive as tall as its words; the list as tall as they need, short of the details below it
+    static float sourceWidth;
+    const ImGuiStyle &style = ImGui::GetStyle();
+    float rows[IM_ARRAYSIZE(hits)], listHeight = 0;
+    for (int k = 0; picked && k < hitCount; k++) {
+        char source[96], notes[256];
+        const float wrap = sourceWidth > 0 ? sourceWidth : 20 * em;
+        HitWords(&f->prims[hits[k].prim], &hits[k], source, sizeof(source), notes, sizeof(notes));
+        rows[k] = ImGui::CalcTextSize(source, nullptr, false, wrap).y;
+        if (notes[0]) rows[k] += style.ItemSpacing.y + ImGui::CalcTextSize(notes, nullptr, false, wrap).y;
+        listHeight += rows[k] + 2 * style.CellPadding.y;
+    }
+    const float details = 4 * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing();
+    const float most = SDL_max(9 * em, ImGui::GetContentRegionAvail().y - details);
+    if (picked && hitCount > 0 && ImGui::BeginTable("hits", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                                                   ImVec2(-1, SDL_min(SDL_ceilf(listHeight) + 1, most)))) {
+        ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 3.3f * em);
+        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("RGB", ImGuiTableColumnFlags_WidthFixed, 2 * em);
         for (int k = hitCount - 1; k >= 0; k--) {
             const FrameCapHit *h = &hits[k];
             const FrameCapPrim *p = &f->prims[h->prim];
-            char name[48], label[96], notes[256];
+            char label[32], source[96], notes[256];
+            HitWords(p, h, source, sizeof(source), notes, sizeof(notes));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             SDL_snprintf(label, sizeof(label), "%u##hit%d", p->serial, k);
-            if (ImGui::Selectable(label, pickHit == k, ImGuiSelectableFlags_SpanAllColumns)) {
+            if (ImGui::Selectable(label, pickHit == k, ImGuiSelectableFlags_SpanAllColumns, ImVec2(0, rows[k]))) {
                 pickHit = k;
             }
             ImGui::TableNextColumn();
-            ImGui::Text("%s  %s", p->tag[0] ? p->tag : "(untagged)", PrimName(p, name, sizeof(name)));
+            sourceWidth = ImGui::GetContentRegionAvail().x;
+            ImGui::TextWrapped("%s", source);
+            if (notes[0]) DisabledWrapped(notes);
             ImGui::TableNextColumn();
-            // the colour, as tall as the row's text (a swatch of its own: one per row, not a widget)
             ImVec2 at = ImGui::GetCursorScreenPos();
-            float tall = ImGui::GetTextLineHeight();
             ImGui::GetWindowDrawList()->AddRectFilled(
-                at, ImVec2(at.x + 40 * ui, at.y + tall),
-                ImGui::GetColorU32(ImVec4(h->r / 255.0f, h->g / 255.0f, h->b / 255.0f, 1.0f)));
-            ImGui::Dummy(ImVec2(40 * ui, tall));
-            ImGui::TableNextColumn();
-            Explain(p, h, notes, sizeof(notes));
-            ImGui::TextUnformatted(notes);
+                at, ImVec2(at.x + 1.8f*em, at.y + em),
+                ImGui::GetColorU32(ImVec4(h->r / 255.0f, h->g / 255.0f, h->b / 255.0f, 1.0f)), .15f*em);
         }
         ImGui::EndTable();
     }
-    if (pickHit >= 0 && pickHit < hitCount) {
+    if (picked && pickHit >= 0 && pickHit < hitCount) {
         const FrameCapHit *h = &hits[pickHit];
         const FrameCapPrim *p = &f->prims[h->prim];
-        char name[48];
-        ImGui::Text("#%u %s, %s, packet %02x at %llx, triangle %d", p->serial, PrimName(p, name, sizeof(name)),
-                    p->tag[0] ? p->tag : "(untagged)", p->code, (unsigned long long)p->address, h->triangle);
-        for (int i = 0; i < (p->kind == FRAMECAP_FILL ? 2 : p->count); i++) {
-            const GpuVertex *v = &p->v[i];
-            ImGui::Text("  corner %d: packet %d,%d  drawn %.1f,%.1f  depth %.0f  rgb %d,%d,%d  a %d  uv %.0f,%.0f", i,
-                        p->ix[i], p->iy[i], v->x - f->offsetX, v->y - f->offsetY, v->w, v->r, v->g, v->b, v->a, v->u,
-                        v->v);
-        }
+        ImGui::TextWrapped("Packet %02x at %llx    Triangle %d", p->code, (unsigned long long)p->address, h->triangle);
+        ImGui::Text("RGB   %.0f, %.0f, %.0f", h->r, h->g, h->b);
         if (p->draw.textured) {
-            ImGui::Text("  texture page %d,%d (%s), palette %d,%d; at the pixel uv %.1f,%.1f texel %04x", p->draw.pageX,
-                        p->draw.pageY, p->draw.depth == 0 ? "4-bit" : p->draw.depth == 1 ? "8-bit" : "15-bit",
-                        p->draw.clutX, p->draw.clutY, h->u, h->v, h->texel & 0xFFFF);
+            ImGui::TextWrapped("Texture %d, %d (%s)    Palette %d, %d", p->draw.pageX, p->draw.pageY,
+                               p->draw.depth == 0 ? "4-bit" : p->draw.depth == 1 ? "8-bit" : "15-bit",
+                               p->draw.clutX, p->draw.clutY);
+            ImGui::TextWrapped("UV %.1f, %.1f    Texel %04x", h->u, h->v, h->texel & 0xFFFF);
         }
-        ImGui::Text("  writes rgb %.0f,%.0f,%.0f", h->r, h->g, h->b);
+        if (p->kind != FRAMECAP_FILL && Fold("Vertices")) {
+            for (int i = 0; i < p->count; i++) {
+                const GpuVertex *v = &p->v[i];
+                ImGui::TextColored(gold, "Corner %d", i);
+                ImGui::TextWrapped("Packet %d, %d    Drawn %.1f, %.1f", p->ix[i], p->iy[i],
+                                   v->x - f->offsetX, v->y - f->offsetY);
+                ImGui::TextWrapped("Depth %.0f    UV %.0f, %.0f", v->w, v->u, v->v);
+                ImGui::TextWrapped("RGBA %d, %d, %d, %d", v->r, v->g, v->b, v->a);
+            }
+        }
     }
     ImGui::EndChild();
-}
-
-/* WIPEOUT_DEBUG_UI=stats|graphics|game|recorder|files (tests): the tab shown first */
-static ImGuiTabItemFlags FirstTab(const char *name)
-{
-    static int done;
-    const char *wanted = SDL_getenv("WIPEOUT_DEBUG_UI");
-
-    if (done >= 5 || !wanted || SDL_strcasecmp(wanted, name)) {
-        return 0;
-    }
-    done++;
-    return ImGuiTabItemFlags_SetSelected;
+    return false;
 }
 
 /* The console's size follows the game window's: laid out for 720 points across, it is scaled to fit the window
@@ -842,6 +1237,8 @@ static void FitToWindow(void)
     applied = ui;
     ImGui::GetStyle() = baseStyle;
     ImGui::GetStyle().ScaleAllSizes(ui);
+    ImGuiStyle &style = ImGui::GetStyle(); // (scaling rounds a line's width down to nothing)
+    style.WindowBorderSize = style.FrameBorderSize = style.PopupBorderSize = 1;
     ImGui::GetIO().FontGlobalScale = ui;
 }
 
@@ -857,7 +1254,7 @@ struct Picker {
 enum { PICK_DISC, PICK_ZIP, PICK_N64, PICK_CARD }; // a disc image (.cue), a texture pack (.zip), a cartridge
                                                     // image, a memory card or save
 static Picker discPicker, originalPicker, packPicker = {nullptr, false, PICK_ZIP, false, ""},
-    n64Picker = {nullptr, false, PICK_N64, false, ""}, musicPicker, cardPicker = {nullptr, false, PICK_CARD, false, ""};
+    n64Picker = {nullptr, false, PICK_N64, false, ""}, musicPicker, savesPicker, discsPicker, cardPicker = {nullptr, false, PICK_CARD, false, ""};
 static Picker *browsing;            // the picker the console's browser is open for
 static char browseDir[1024];
 static char **browseNames;          // its entries: disc images first, then folders (with a trailing /)
@@ -1075,7 +1472,7 @@ static void Browser(void)
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         browsing = nullptr;
         ImGui::CloseCurrentPopup();
     }
@@ -1112,6 +1509,147 @@ static void DisabledWrapped(const char *text)
     ImGui::PopStyleColor();
 }
 
+// A path as short as the room asks: the home folder as ~, then without its first folders.
+static void ShortPath(const char *path, float room, char *out, size_t size)
+{
+    const char *home = SDL_GetUserFolder(SDL_FOLDER_HOME);
+    size_t length = home ? strlen(home) : 0;
+    char whole[1200];
+
+    while (length > 1 && (home[length - 1] == '/' || home[length - 1] == '\\')) --length;
+    if (length > 1 && !strncmp(path, home, length) && (path[length] == '/' || path[length] == '\\')) {
+        SDL_snprintf(whole, sizeof(whole), "~%s", path + length);
+    } else {
+        SDL_strlcpy(whole, path, sizeof(whole));
+    }
+    length = strlen(whole);
+    while (length > 2 && (whole[length - 1] == '/' || whole[length - 1] == '\\')) whole[--length] = 0;
+    SDL_strlcpy(out, whole, size);
+    for (const char *rest = whole; ImGui::CalcTextSize(out).x > room && *rest;) {
+        const char *next = strpbrk(rest + 1, "/\\");
+        if (next) rest = next;
+        else SDL_StepUTF8(&rest, nullptr);
+        SDL_snprintf(out, size, "...%s", rest);
+    }
+}
+
+// A setting that is a file or a folder, on one row: its path (typed or chosen), then what can be done with it.
+struct PathRow {
+    const char *name, *tip;
+    char *edit;                 // the path (1024 bytes), or nullptr for a folder that is only shown
+    void (*apply)(const char *);
+    char *message;              // what applying it said, or nullptr
+    Picker *picker;
+    const char *file, *folder;  // what can be chosen, as a list of two says it
+    const char *empty;          // the field with no path in it
+    const char *reset;          // the button that empties it
+    const char *open;           // the folder a button shows
+};
+
+static void PathSetting(const PathRow &row)
+{
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize(), gap = .4f * em;
+    static ImGuiID editing;
+    static char before[1024];
+    char text[1200];
+#ifdef __EMSCRIPTEN__
+    const bool choose = false;
+#else
+    const bool choose = row.edit && (row.file || row.folder);
+#endif
+    const bool reset = row.reset && row.edit[0];
+    Setting(row.name, row.tip);
+    ImGui::PushID(row.name);
+    float buttons = 0;
+    for (const char *word : {choose ? "Choose" : nullptr, reset ? row.reset : nullptr, row.open ? "Open" : nullptr})
+        if (word) buttons += gap + ImGui::CalcTextSize(word).x + 2 * style.FramePadding.x;
+    const float room = SDL_min(ImGui::GetContentRegionAvail().x, 46 * em);
+    const bool beside = room - buttons >= 9 * em;
+    const float field = beside ? room - buttons : room, left = ImGui::GetCursorPosX();
+    if (row.edit) {
+        // at rest it shows the end of a long path; the whole of it to type in
+        const ImGuiID id = ImGui::GetID("##path");
+        const bool resting = editing != id && row.edit[0];
+        ShortPath(row.empty, field - 2 * style.FramePadding.x, text, sizeof(text));
+        ImGui::SetNextItemWidth(field);
+        if (resting) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0,0,0,0));
+        const bool enter = ImGui::InputTextWithHint("##path", text, row.edit, 1024, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (resting) ImGui::PopStyleColor();
+        if (ImGui::IsItemActivated()) {
+            editing = id;
+            SDL_strlcpy(before, row.edit, sizeof(before));
+        }
+        const bool left_ = ImGui::IsItemDeactivatedAfterEdit() && strcmp(before, row.edit);
+        if (ImGui::IsItemDeactivated()) editing = 0;
+        if (resting) {
+            const ImVec2 at = ImGui::GetItemRectMin();
+            ShortPath(row.edit, field - 2 * style.FramePadding.x, text, sizeof(text));
+            ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + style.FramePadding.x, at.y + style.FramePadding.y),
+                                                ImGui::GetColorU32(ImGuiCol_Text), text);
+            Hint(row.edit);
+        }
+        if (enter || left_) {
+            char path[1024];
+            SDL_strlcpy(path, row.edit, sizeof(path));
+            row.apply(path);
+        }
+    } else {
+        ShortPath(row.open, field, text, sizeof(text));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        Hint(row.open);
+    }
+    float x = left + (beside ? field : -gap);
+    auto button = [&](const char *word) {
+        if (beside || x >= left) ImGui::SameLine(x + gap);
+        else ImGui::SetCursorPosX(left);
+        const bool pressed = ImGui::Button(word);
+        x = SDL_max(x, left - gap) + gap + ImGui::GetItemRectSize().x;
+        return pressed;
+    };
+    if (choose) {
+        const char *from = row.edit[0] ? row.edit : row.open ? row.open : "";
+        if (button("Choose")) {
+            if (row.file && row.folder) ImGui::OpenPopup("##choose");
+            else PickerOpen(row.picker, !row.file, from);
+        }
+        ImGui::SetNextWindowPos(ImGui::GetItemRectMax(), 0, ImVec2(1, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, .6f * em));
+        const bool list = ImGui::BeginPopup("##choose");
+        ImGui::PopStyleVar();
+        if (list) {
+            if (Option(row.file, false)) PickerOpen(row.picker, false, from);
+            if (Option(row.folder, false)) PickerOpen(row.picker, true, from);
+            ImGui::EndPopup();
+        }
+    }
+    if (reset && button(row.reset)) {
+        row.edit[0] = 0;
+        row.apply("");
+        if (row.message) row.message[0] = 0;
+    }
+    if (row.open) {
+        if (button("Open") && SDL_CreateDirectory(row.open)) OpenFolder(row.open);
+    }
+    ImGui::PopID();
+}
+
+// The replays of whole sessions (trace.c): the game reads the setting once, as it starts.
+static void SessionReplays(void)
+{
+    Section("Session replays");
+    Toggle("Record every session", portSettings.recordReplays);
+    if (portSettings.recordReplays != replaysAtStart) Note(gold, "Used from the next time you start the game.");
+    Note(steelText, "Saves your inputs and timing for playback with tools/replay.sh.");
+    if (PortRecordDir()) PathSetting({"Replays", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, PortRecordDir()});
+}
+
+static void RecorderTab(void)
+{
+    if (FrameRecorder()) SessionReplays();
+}
+
 static void TouchControls(void)
 {
     static const char *const modes[] = {"Automatic", "On", "Off"};
@@ -1119,36 +1657,28 @@ static void TouchControls(void)
     int size = portSettings.touchSize > 0 ? portSettings.touchSize : 100;
     int opacity = portSettings.touchOpacity > 0 ? portSettings.touchOpacity : 60;
 
-    ImGui::TextUnformatted("Touch controls");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-    if (ImGui::Combo("##touch", &mode, modes, IM_ARRAYSIZE(modes))) {
+    Setting("Visibility", "Touch the left side to steer and the right side for race controls. The top buttons open pause and the console.");
+    if (Dropdown("##touch", &mode, modes, IM_ARRAYSIZE(modes))) {
         portSettings.touchControls = mode;
         Changed();
     }
-#ifdef PORT_MOBILE
-    DisabledWrapped("Automatic: shown until a gamepad or keyboard is used, and again at the next touch.");
-#else
-    DisabledWrapped("Automatic: shown once the screen is touched, until a key or gamepad is used. While they are "
-                        "shown the mouse works them too.");
-#endif
-    DisabledWrapped("Left: a stick wherever the thumb lands (steering, the menus' cursor). Right: thrust, fire, the "
-                        "air brakes, drop and view in a race, the four buttons in the menus. Top: pause, and this console.");
     ImGui::BeginDisabled(mode == TOUCH_OFF);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-    if (ImGui::SliderInt("Size##touch", &size, 50, 200, "%d%%")) {
+    Setting("Size");
+    if (ImGui::SliderInt("##touchSize", &size, 50, 200, "%d%%")) {
         portSettings.touchSize = size;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Changed();
     }
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-    if (ImGui::SliderInt("Opacity##touch", &opacity, 10, 100, "%d%%")) {
+    Setting("Opacity");
+    if (ImGui::SliderInt("##touchOpacity", &opacity, 10, 100, "%d%%")) {
         portSettings.touchOpacity = opacity;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Changed();
     }
     ImGui::EndDisabled();
+    if (mode == TOUCH_AUTO) Note(steelText, "Touch the screen to show controls. Use a keyboard or gamepad to hide them.");
 }
 
 // ---- the Wipeout XL disc ----
@@ -1222,6 +1752,11 @@ static void UseDisc(const char *path)
 {
     char cue[1200];
 
+    if (!path[0]) { // (there is always one)
+        path = portSettings.discPath[0] ? portSettings.discPath : portConfig.discGiven ? portConfig.discGiven : "";
+        SDL_strlcpy(discEdit, path, sizeof(discEdit));
+        return;
+    }
     SDL_strlcpy(discEdit, path, sizeof(discEdit));
     if (PortPcFolderIs(path)) {
         // the PC CD-ROM version's files in a folder (pc.c): used as they are
@@ -1274,7 +1809,8 @@ static void UnpackProgress(int what)
     if (unpacking && unpackFor == what) {
         char label[64];
         SDL_snprintf(label, sizeof(label), "Unpacking %d%%", PortArchiveProgress() / 10);
-        ImGui::ProgressBar(PortArchiveProgress() / 1000.0f, ImVec2(-1, 0), label);
+        ImGui::SetCursorPosX(settingColumn);
+        ImGui::ProgressBar(PortArchiveProgress() / 1000.0f, ImVec2(SDL_min(ImGui::GetContentRegionAvail().x, 21 * ImGui::GetFontSize()), 0), label);
     }
 }
 
@@ -1306,40 +1842,25 @@ static void XlDisc(void)
         UseDisc(chosen);
         SDL_free(chosen);
     }
-    ImGui::TextUnformatted("Wipeout XL disc image");
-    ImGui::TextWrapped("Wipeout XL (USA) or WipEout 2097 (Europe) for the PlayStation, or Wipeout XL (Japan) or WipEout "
-                       "2097 (Europe) for the Sega Saturn or the PC CD-ROM: a .cue, a .bin, an .iso, or an archive of "
-                       "them; the PC CD-ROM's files may be a folder too.");
-    ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "In use: %s",
+    Section("Game disc");
+    PathSetting({"Disc", "Wipeout XL or WipEout 2097: a PlayStation, Saturn or PC disc image, an archive of one, or a folder of the PC version's data.",
+                 discEdit, UseDisc, discMessage, &discPicker, "Disc image or archive...", "PC data folder...", portConfig.discGiven ? portConfig.discGiven : "None chosen", nullptr, nullptr});
+    Note(gold, "Playing %s",
                        PortSaturnDisc() ? PortSaturnTitle()
                        : PortPcData()   ? PortPcTitle()
                        : PortRegionEurope() ? "WipEout 2097 (Europe)" : "Wipeout XL (USA)");
     UnpackProgress(UNPACK_XL);
-    if (ImGui::Button("Browse...##disc")) {
-        PickerOpen(&discPicker, false, discEdit);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("... or a folder##disc")) {
-        PickerOpen(&discPicker, true, discEdit); // (the PC CD-ROM's files copied)
-    }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Use this").x - ImGui::GetStyle().ItemSpacing.x -
-                            ImGui::GetStyle().FramePadding.x * 2);
-    ImGui::InputText("##disc", discEdit, sizeof(discEdit));
-    ImGui::SameLine();
-    if (ImGui::Button("Use this##disc")) {
-        UseDisc(discEdit);
-    }
     if (discMessage[0]) {
-        TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", discMessage);
+        Note(alarm, "%s", discMessage);
     }
     if (portSettings.discPath[0] && portConfig.discGiven && strcmp(portSettings.discPath, portConfig.discGiven) != 0) {
-        TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "The game starts with %s from now on.",
-                           portSettings.discPath);
+        const char *next = strrchr(portSettings.discPath, '/');
+        Note(gold, "Next start: %s", next && next[1] ? next + 1 : portSettings.discPath);
 #ifdef PORT_MOBILE
-        ImGui::TextWrapped("Close the game and open it again to play it."); /* (an app cannot start itself again) */
+        Note(steelText, "Close the game and open it again to play it."); /* (an app cannot start itself again) */
 #else
-        if (ImGui::Button("Restart with it now")) {
+        ImGui::SetCursorPosX(settingColumn);
+        if (Primary("Restart with this disc")) {
             if (!PortRestart(portSettings.discPath)) {
                 SDL_snprintf(discMessage, sizeof(discMessage), "The game could not be started again: %s", SDL_GetError());
             }
@@ -1378,44 +1899,18 @@ static void OriginalWipeout(void)
         UseOriginal(chosen);
         SDL_free(chosen);
     }
-    ImGui::TextUnformatted("The original Wipeout (PlayStation)");
-    ImGui::TextWrapped("Its disc image or its WIPEOUT data folder. Its tracks are on the RACING CLASS menu's WIPEOUT line.");
     int tracks = PortOriginalFoundCount();
-    if (!originalEdit[0] && PortOriginalSource()[0]) {
+    if (!originalEdit[0] && !ImGui::IsAnyItemActive() && PortOriginalSource()[0]) {
         SDL_strlcpy(originalEdit, PortOriginalSource(), sizeof(originalEdit));
     }
-    if (tracks >= 14) {
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "%d tracks", tracks);
-    } else if (tracks > 0) {
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "%d of the original's 14 tracks", tracks);
-    } else {
-        ImGui::TextDisabled("None chosen.");
-    }
-    if (originalMessage[0] && tracks == 0) {
-        ImGui::TextWrapped("%s", originalMessage); /* (why nothing was found) */
+    PathSetting({"Wipeout", "The PlayStation original's 14 tracks, for Racing Class: its disc image, or its WIPEOUT data folder.",
+                 originalEdit, UseOriginal, originalMessage, &originalPicker, "Disc image or archive...", "Data folder...", "None chosen", "Clear", nullptr});
+    if (tracks > 0) {
+        Note(gold, tracks < 14 ? "%d of its 14 tracks" : "%d tracks", tracks);
+    } else if (originalMessage[0]) {
+        Note(alarm, "%s", originalMessage); /* (why nothing was found) */
     }
     UnpackProgress(UNPACK_ORIGINAL);
-#ifndef __EMSCRIPTEN__
-    if (ImGui::Button("Browse for its disc image...")) {
-        PickerOpen(&originalPicker, false, originalEdit);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("... or its data folder")) {
-        PickerOpen(&originalPicker, true, originalEdit);
-    }
-    ImGui::SameLine();
-#endif
-    if (ImGui::Button("Forget it")) {
-        UseOriginal("");
-        originalMessage[0] = 0;
-    }
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Use this").x - ImGui::GetStyle().ItemSpacing.x -
-                            ImGui::GetStyle().FramePadding.x * 2);
-    ImGui::InputText("##original", originalEdit, sizeof(originalEdit));
-    ImGui::SameLine();
-    if (ImGui::Button("Use this")) {
-        UseOriginal(originalEdit);
-    }
 }
 
 // Wipeout 64's tracks (platform/original.c): the player's cartridge image, its tracks on the same WIPEOUT line.
@@ -1437,36 +1932,16 @@ static void Wipeout64(void)
         UseWipeout64(chosen);
         SDL_free(chosen);
     }
-    ImGui::TextUnformatted("Wipeout 64 (Nintendo 64)");
-    ImGui::TextWrapped("Its cartridge image (.z64, .n64 or .v64). Its tracks are on the WIPEOUT line too, at Rapier class.");
     int tracks = PortWipeout64TrackCount();
-    if (!n64Edit[0] && PortWipeout64Source()[0]) {
+    if (!n64Edit[0] && !ImGui::IsAnyItemActive() && PortWipeout64Source()[0]) {
         SDL_strlcpy(n64Edit, PortWipeout64Source(), sizeof(n64Edit));
     }
+    PathSetting({"Wipeout 64", "Its tracks, for Racing Class: a .z64, .n64 or .v64 cartridge image.",
+                 n64Edit, UseWipeout64, n64Message, &n64Picker, "Cartridge image...", nullptr, "None chosen", "Clear", nullptr});
     if (tracks > 0) {
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "%d tracks", tracks);
-    } else {
-        ImGui::TextDisabled("None chosen.");
-    }
-    if (n64Message[0] && tracks == 0) {
-        ImGui::TextWrapped("%s", n64Message);
-    }
-#ifndef __EMSCRIPTEN__
-    if (ImGui::Button("Browse for its cartridge image...")) {
-        PickerOpen(&n64Picker, false, n64Edit);
-    }
-    ImGui::SameLine();
-#endif
-    if (ImGui::Button("Forget it##n64")) {
-        UseWipeout64("");
-        n64Message[0] = 0;
-    }
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Use this").x - ImGui::GetStyle().ItemSpacing.x -
-                            ImGui::GetStyle().FramePadding.x * 2);
-    ImGui::InputText("##n64", n64Edit, sizeof(n64Edit));
-    ImGui::SameLine();
-    if (ImGui::Button("Use this##n64")) {
-        UseWipeout64(n64Edit);
+        Note(gold, "%d tracks", tracks);
+    } else if (n64Message[0]) {
+        Note(alarm, "%s", n64Message);
     }
 }
 
@@ -1493,56 +1968,26 @@ static void Music(void)
         UseMusic(chosen);
         SDL_free(chosen);
     }
-    if (!musicEdit[0] && PortMusicFolder()[0]) {
+    if (!musicEdit[0] && !ImGui::IsAnyItemActive() && PortMusicFolder()[0]) {
         SDL_strlcpy(musicEdit, PortMusicFolder(), sizeof(musicEdit));
     }
-    ImGui::TextUnformatted("Music");
-    bool own = portSettings.customMusic != 0;
-    if (ImGui::Checkbox("Play my own music instead of the game's", &own)) {
-        portSettings.customMusic = own;
-        Changed();
-        PortMusicSettingsChanged();
-    }
-    ImGui::SameLine();
-    bool shuffle = portSettings.musicShuffle != 0;
-    if (ImGui::Checkbox("Shuffle", &shuffle)) {
-        portSettings.musicShuffle = shuffle;
-        Changed();
-        PortMusicSettingsChanged();
-    }
-    ImGui::TextWrapped("A folder of MP3, FLAC, Ogg Vorbis or WAV files, played in place of the game's music.");
+    if (Toggle("Custom music", portSettings.customMusic)) PortMusicSettingsChanged();
+    if (Toggle("Shuffle", portSettings.musicShuffle)) PortMusicSettingsChanged();
+    PathSetting({"Music folder", nullptr, musicEdit, UseMusic, musicMessage, &musicPicker, nullptr, "Folder...", "None chosen", "Clear", nullptr});
     if (PortMusicCount() > 0) {
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "%d songs", PortMusicCount());
+        Note(gold, "%d songs", PortMusicCount());
         const char *playing = PortMusicPlaying();
         if (playing[0]) {
-            ImGui::Text("Playing: %s", playing);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Next song")) {
-                PortMusicSkip();
-            }
+            Setting("Now playing");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(playing);
+            ImGui::SetCursorPosX(settingColumn);
+            if (ImGui::Button("Next song")) PortMusicSkip();
         }
+    } else if (musicMessage[0]) {
+        Note(alarm, "%s", musicMessage);
     } else {
-        ImGui::TextDisabled("No folder chosen.");
-    }
-    if (musicMessage[0] && PortMusicCount() == 0) {
-        TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", musicMessage);
-    }
-#ifndef __EMSCRIPTEN__
-    if (ImGui::Button("Choose the music folder...")) {
-        PickerOpen(&musicPicker, true, musicEdit);
-    }
-    ImGui::SameLine();
-#endif
-    if (ImGui::Button("Forget it##music")) {
-        UseMusic("");
-        musicMessage[0] = 0;
-    }
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Use this").x - ImGui::GetStyle().ItemSpacing.x -
-                            ImGui::GetStyle().FramePadding.x * 2);
-    ImGui::InputText("##music", musicEdit, sizeof(musicEdit));
-    ImGui::SameLine();
-    if (ImGui::Button("Use this##music")) {
-        UseMusic(musicEdit);
+        Note(steelText, "MP3, FLAC, Ogg Vorbis or WAV files, in place of the disc's soundtrack.");
     }
 }
 
@@ -1577,46 +2022,46 @@ static void SavesTab(void)
             SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "WIPEOUT_TEST_IMPORT");
         }
     }
-    bool autosave = !portSettings.noAutoSave;
-    if (ImGui::Checkbox("The game saves itself", &autosave)) {
-        portSettings.noAutoSave = !autosave;
-        Changed();
-    }
-    ImGui::TextWrapped("The game's LOAD/SAVE screen chooses the save in use: load one, or save under a new name.");
+    Section("Memory cards");
+    Toggle("Autosave", portSettings.noAutoSave);
+    Note(steelText, "Saves over the active save. Load / Save in the game makes a new one or changes it.");
+    Setting("Active save");
+    ImGui::AlignTextToFramePadding();
     if (portSettings.saveSlot[0]) {
-        ImGui::Text("In use: %.8s on memory card %c", portSettings.saveSlot + 2, portSettings.saveSlot[0] == '0' ? '1' : '2');
+        ImGui::Text("%.8s on memory card %c", portSettings.saveSlot + 2, portSettings.saveSlot[0] == '0' ? '1' : '2');
     } else {
-        ImGui::TextDisabled("No save in use yet.");
+        ImGui::TextDisabled("None");
     }
     uint64_t when;
     int last = PortSavesLastWrite(&when);
-    if (last) {
-        ImGui::SameLine();
-        if (last > 0) {
-            ImGui::TextDisabled("  (saved %llu s ago)", (unsigned long long)((SDL_GetTicks() - when) / 1000));
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "  (could not save: is the memory card full?)");
-        }
+    if (last > 0) {
+        Note(steelText, "Saved %llu s ago", (unsigned long long)((SDL_GetTicks() - when) / 1000));
+    } else if (last) {
+        Note(alarm, "Could not save. Is the memory card full?");
     }
-    ImGui::Separator();
     // the game's own cards
     for (int port = 0; port < 2; port++) {
-        char names[15][21];
+        char names[15][21], title[32];
         int sizes[15], count = PsxCardList(port, names, sizes), shown = 0;
 
-        ImGui::Text("Memory card %d", port + 1);
+        SDL_snprintf(title, sizeof(title), "Memory card %d", port + 1);
+        Setting(title);
         for (int i = 0; i < count; i++) {
             if (strncmp(names[i], portEuropeCard ? "BESLES-00327" : "BASCUS-94351", 12)) { // (the game's saves: card.h)
                 continue;
             }
             const char *name = names[i] + 12;
             bool inUse = portSettings.saveSlot[0] == '0' + port && !strncmp(portSettings.saveSlot + 2, name, 8);
-            ImGui::BulletText("%s%s", name, inUse ? "  (in use)" : "");
-            if (!inUse) {
+            if (shown) ImGui::SetCursorPosX(settingColumn);
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%-8s", name);
+            ImGui::SameLine(settingColumn + 8 * ImGui::GetFontSize());
+            if (inUse) {
+                ImGui::TextColored(gold, "Active");
+            } else {
                 char label[48];
-                ImGui::SameLine();
-                SDL_snprintf(label, sizeof(label), "Use this one##%d%d", port, i);
-                if (ImGui::SmallButton(label)) {
+                SDL_snprintf(label, sizeof(label), "Load##%d-%d", port, i);
+                if (ImGui::Button(label)) {
                     PortSavesUse(port, name);
                     SDL_snprintf(message, sizeof(message), "%s: the game loads it (in the menus).", name);
                 }
@@ -1624,22 +2069,21 @@ static void SavesTab(void)
             shown++;
         }
         if (!shown) {
-            ImGui::TextDisabled("   no saves of Wipeout XL");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("No XL saves");
         }
     }
-    ImGui::Separator();
-    // other emulators'
-    ImGui::TextUnformatted("Saves in other emulators");
-    ImGui::TextWrapped("Import copies a save onto memory card 1 and loads it.");
-    if (ImGui::Button("Look again")) {
-        scanned = false;
-    }
+    Section("Import saves");
+    DisabledWrapped("Copies a save from another emulator or card to memory card 1 and loads it.");
 #ifndef __EMSCRIPTEN__
-    ImGui::SameLine();
-    if (ImGui::Button("Choose a memory card or save file...")) {
+    if (ImGui::Button("Choose file...")) {
         PickerOpen(&cardPicker, false, extra);
     }
+    ImGui::SameLine();
 #endif
+    if (ImGui::Button("Scan again")) {
+        scanned = false;
+    }
     if (message[0]) {
         ImGui::TextWrapped("%s", message);
     }
@@ -1647,31 +2091,30 @@ static void SavesTab(void)
     int count = PortSavesCount();
     if (!count) {
         ImGui::TextDisabled("None found.");
-    } else if (ImGui::BeginTable("found", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
-                                 ImVec2(-1, 260 * ImGui::GetIO().FontGlobalScale))) {
-        ImGui::TableSetupColumn("save", ImGuiTableColumnFlags_WidthFixed, 160 * ImGui::GetIO().FontGlobalScale);
-        ImGui::TableSetupColumn("from", ImGuiTableColumnFlags_WidthFixed, 200 * ImGui::GetIO().FontGlobalScale);
-        ImGui::TableSetupColumn("file");
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 80 * ImGui::GetIO().FontGlobalScale);
-        ImGui::TableHeadersRow();
-        for (int i = 0; i < count; i++) {
-            const FoundSave *s = &saves[i];
-            char label[32];
-
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::Text("%s (%s)", s->name, s->region);
-            ImGui::TableNextColumn();
-            ImGui::Text("%s, %s", s->program, s->format);
-            ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", s->file);
-            ImGui::TableNextColumn();
-            SDL_snprintf(label, sizeof(label), "Import##%d", i);
-            if (ImGui::SmallButton(label)) {
-                PortSavesImport(i, message, sizeof(message));
-            }
-        }
-        ImGui::EndTable();
+    }
+    for (int i = 0; i < count; ++i) {
+        const FoundSave &save = saves[i];
+        ImGui::PushID(i);
+        ImGui::Separator();
+        const float side = ImGui::CalcTextSize("Import").x + 2 * ImGui::GetStyle().FramePadding.x;
+        const float room = ImGui::GetContentRegionAvail().x - side - ImGui::GetFontSize(), left = ImGui::GetCursorPosX();
+        const float top = ImGui::GetCursorPosY();
+        char file[1200];
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(left + room);
+        ImGui::Text("%s (%s)", save.name, save.region);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s, %s", save.program, save.format);
+        ImGui::PopTextWrapPos();
+        ShortPath(save.file, room, file, sizeof(file));
+        ImGui::TextDisabled("%s", file);
+        Hint(save.file);
+        ImGui::EndGroup();
+        const float bottom = ImGui::GetCursorPosY();
+        ImGui::SetCursorPos(ImVec2(left + room + ImGui::GetFontSize(), top));
+        if (ImGui::Button("Import")) PortSavesImport(i, message, sizeof(message));
+        ImGui::SetCursorPosY(bottom);
+        ImGui::PopID();
     }
 }
 
@@ -1683,7 +2126,8 @@ static void VideoStandard(void)
     const char *const standards[] = {PortRegionEurope() ? "By the disc (PAL)" : "By the disc (NTSC)",
                                      "NTSC (60 Hz)", "PAL (50 Hz)"};
     int standard = portSettings.videoStandard;
-    if (ImGui::Combo("Video standard", &standard, standards, IM_ARRAYSIZE(standards))) {
+    Setting("Video standard");
+    if (Dropdown("##standard", &standard, standards, IM_ARRAYSIZE(standards))) {
         portSettings.videoStandard = standard;
         Changed();
     }
@@ -1691,18 +2135,19 @@ static void VideoStandard(void)
                   (portSettings.videoStandard == VIDEO_BY_DISC && PortRegionEurope());
     if (wanted != (portPal != 0)) {
 #if defined(PORT_MOBILE)
-        ImGui::TextDisabled("From the game's next start.");
+        Note(steelText, "From the game's next start.");
 #elif defined(__EMSCRIPTEN__)
-        ImGui::TextDisabled("Reload the page to use it.");
+        Note(steelText, "Reload the page to use it.");
 #else
         const char *disc = portConfig.discGiven ? portConfig.discGiven : portSettings.discPath;
-        if (ImGui::Button("Restart to use it") && !PortRestart(disc)) {
+        ImGui::SetCursorPosX(settingColumn);
+        if (Primary("Restart to apply") && !PortRestart(disc)) {
             SDL_snprintf(standardMessage, sizeof(standardMessage), "The game could not be started again: %s", SDL_GetError());
         }
 #endif
     }
     if (standardMessage[0]) {
-        TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", standardMessage);
+        Note(alarm, "%s", standardMessage);
     }
 }
 
@@ -1721,20 +2166,22 @@ static void Resolution(void)
     items[0] = auto_;
     for (i = 1; i <= count && i <= 16; i++) {
         SDL_snprintf(labels[i - 1], sizeof(labels[i - 1]), "%dx%d%s", columns * i, GPU_LINES * i,
-                     i == 1 ? " (PS1 original resolution)" : "");
+                     i == 1 ? " (PS1)" : "");
         items[i] = labels[i - 1];
     }
-    if (ImGui::Combo("Resolution", &choice, items, SDL_min(count, 16) + 1)) {
+    Setting("Resolution");
+    if (Dropdown("##resolution", &choice, items, SDL_min(count, 16) + 1)) {
         portSettings.renderScale = choice;
         Changed();
     }
     items[0] = "Off";
     int rendering = GpuScale();
     int downsample = PortDownsampleTarget(rendering, portSettings.downsample, portSettings.downsampleStyle);
-    if (ImGui::BeginCombo("Downsample to", items[downsample])) {
+    Setting("Downsample to", "Box filtering requires a target that divides the render scale evenly.");
+    if (BeginDropdown("##target", items[downsample])) {
         for (int target = 0; target <= SDL_min(rendering, 16); target++) {
             if (target && portSettings.downsampleStyle == DOWNSAMPLE_BOX && rendering % target) continue;
-            if (ImGui::Selectable(items[target], downsample == target)) {
+            if (Option(items[target], downsample == target)) {
                 portSettings.downsample = target;
                 Changed();
             }
@@ -1743,18 +2190,11 @@ static void Resolution(void)
     }
     static const char *styles[] = {"Box", "Adaptive"};
     int style = portSettings.downsampleStyle;
-    if (ImGui::Combo("Downsampling style", &style, styles, 2)) {
+    Setting("Downsampling filter", "Box averages whole pixel blocks for sharp edges. Adaptive preserves fine detail at the rendering resolution.");
+    if (Dropdown("##filter", &style, styles, 2)) {
         portSettings.downsampleStyle = style;
         Changed();
     }
-    if (style == DOWNSAMPLE_ADAPTIVE) {
-        ImGui::TextWrapped("Smooths enlarged flat pixels while preserving fine detail at the rendering resolution. "
-                           "The target controls the flat-pixel grid; detection is based on the image. Choose Box to keep 2D pixel edges sharp.");
-        ImGui::TextDisabled("Adaptive style inspired by DuckStation.");
-    } else {
-        ImGui::TextWrapped("Averages equal blocks into the target, then enlarges with nearest-neighbour sampling for crisp 2D pixels.");
-    }
-    ImGui::TextWrapped("Off disables either style. Box targets divide the rendering scale exactly; automatic resolution changes use the nearest lower valid target. A 2x-to-1x reduction averages a 2x2 block, or four pixels.");
 }
 
 static void UsePack(const char *path)
@@ -1778,55 +2218,25 @@ static void HdTextures(void)
         UsePack(chosen);
         SDL_free(chosen);
     }
-    if (!packEdit[0] && portSettings.hdPackPath[0]) {
+    if (!packEdit[0] && !ImGui::IsAnyItemActive() && portSettings.hdPackPath[0]) {
         SDL_strlcpy(packEdit, portSettings.hdPackPath, sizeof(packEdit));
     }
-    bool on = portSettings.hdTextures != 0;
-    if (ImGui::Checkbox("HD textures (from your texture pack)", &on)) {
-        portSettings.hdTextures = on;
-        Changed();
-    }
-    ImGui::TextWrapped("NR74W's pack (a copy is kept with the port's source, in texture-packs) or any DuckStation "
-                       "texture pack for SCUS-94351.");
-    if (ImGui::Button("Download NR74W's pack")) {
-        SDL_OpenURL("https://github.com/Yash-Singh1/wipeout-xl-rewrite/raw/main/texture-packs/"
-                    "WipEout%202097-XL%20-%20DuckStation%20Pack%20(2026-04-18).zip");
-    }
+    Toggle("HD textures", portSettings.hdTextures);
+    PathSetting({"Texture pack", "A DuckStation texture pack for SCUS-94351: its ZIP, or its folder.",
+                 packEdit, UsePack, packMessage, &packPicker, "ZIP file...", "Folder...", "None chosen", "Clear", nullptr});
     if (HdTexCount() > 0) {
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.5f, 1.0f), "%d replacement textures", HdTexCount());
-        if (HdTexAbout()[0]) {
-            ImGui::Indent();
-            ImGui::TextDisabled("%s", HdTexAbout());
-            ImGui::Unindent();
-        }
-    } else if (portSettings.hdPackPath[0] && !portSettings.hdTextures) {
-        ImGui::TextDisabled("Opened when HD textures are on.");
+        Note(gold, "%d replacement textures", HdTexCount());
+        if (HdTexAbout()[0]) Note(steelText, "%s", HdTexAbout());
+    } else if (packMessage[0]) {
+        Note(alarm, "%s", packMessage);
+    } else if (portSettings.hdPackPath[0]) {
+        if (!portSettings.hdTextures) Note(steelText, "Opened when HD textures are on.");
     } else {
-        ImGui::TextDisabled("No pack chosen.");
-    }
-    if (packMessage[0] && HdTexCount() == 0) {
-        TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", packMessage);
-    }
-#ifndef __EMSCRIPTEN__
-    if (ImGui::Button("Choose the pack's .zip...")) {
-        PickerOpen(&packPicker, false, packEdit);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("... or its folder")) {
-        PickerOpen(&packPicker, true, packEdit);
-    }
-    ImGui::SameLine();
-#endif
-    if (ImGui::Button("Forget it##pack")) {
-        UsePack("");
-        packMessage[0] = 0;
-    }
-    ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Use this").x - ImGui::GetStyle().ItemSpacing.x -
-                            ImGui::GetStyle().FramePadding.x * 2);
-    ImGui::InputText("##pack", packEdit, sizeof(packEdit));
-    ImGui::SameLine();
-    if (ImGui::Button("Use this##pack")) {
-        UsePack(packEdit);
+        ImGui::SetCursorPosX(settingColumn);
+        if (ImGui::Button("Download NR74W's pack")) {
+            SDL_OpenURL("https://github.com/Yash-Singh1/wipeout-xl-rewrite/raw/main/texture-packs/"
+                        "WipEout%202097-XL%20-%20DuckStation%20Pack%20(2026-04-18).zip");
+        }
     }
 }
 
@@ -1877,329 +2287,491 @@ static void UpdateNotice(void)
 }
 #endif
 
+// A guest's name comes in the menus' capitals. (Its number stays in them: ALTIMA VII.)
+static void CourseName(int course, char (&name)[48])
+{
+    SDL_strlcpy(name, PortFlightCourseName(course), sizeof(name));
+    if (course < 8) return;
+    for (char *word = name; *word;) {
+        const size_t length = strcspn(word, " -");
+        if (strspn(word, "IVX") < length)
+            for (size_t i = 1; i < length; ++i) word[i] = (char)SDL_tolower((unsigned char)word[i]);
+        word += length + (word[length] != 0);
+    }
+}
+
+// Two courses one after the other can be one circuit in two classes (the original Wipeout's): the list has it once.
+static bool SameCircuit(int course, int other)
+{
+    return course >= 0 && other >= 0 && course < PortFlightCourseCount() && other < PortFlightCourseCount() &&
+           !strcmp(PortFlightCourseGame(course), PortFlightCourseGame(other)) &&
+           !strcmp(PortFlightCourseName(course), PortFlightCourseName(other));
+}
+
+static void TrackViewerTab(void)
+{
+    static int chosen = -1, current = -1;
+    PortFlight &f = portFlight;
+    const float em = ImGui::GetFontSize();
+    const bool loaded = f.available || f.active;
+    const int count = PortFlightCourseCount();
+    if (current != PortFlightCourse()) chosen = current = PortFlightCourse();
+    chosen = SDL_clamp(chosen, 0, count - 1);
+
+    Section("Open a track");
+    char name[48];
+    CourseName(chosen, name);
+    const float button = ImGui::CalcTextSize("Open in viewer").x + 2 * ImGui::GetStyle().FramePadding.x;
+    const float room = ImGui::GetContentRegionAvail().x;
+    const bool beside = room > button + 14 * em;
+    const int first = SameCircuit(chosen - 1, chosen) ? chosen - 1 : chosen;
+    const bool two = SameCircuit(first, first + 1);
+    const char *const classes[] = {PortFlightCourseClass(first), PortFlightCourseClass(two ? first + 1 : first)};
+    const float gap = ImGui::GetStyle().ItemSpacing.x, pair = two ? PairWidth(classes) + gap : 0;
+    ImGui::SetNextItemWidth((beside ? SDL_min(24 * em, room - button - em) : room) - pair);
+    if (BeginDropdown("##track", name, ImGuiComboFlags_HeightLargest)) {
+        const char *game = "";
+        for (int i = 0; i < count; ++i) {
+            if (SameCircuit(i - 1, i)) continue;
+            if (strcmp(game, PortFlightCourseGame(i))) {
+                if (i) ImGui::Dummy(ImVec2(0, .2f * em));
+                game = PortFlightCourseGame(i);
+                ImGui::SetCursorPosX(ImGui::GetStyle().FramePadding.x);
+                ImGui::TextDisabled("%s", game);
+            }
+            CourseName(i, name);
+            ImGui::PushID(i);
+            if (Option(name, i == first, .8f * em) && i != first)
+                chosen = i + (chosen > first && SameCircuit(i, i + 1)); // (in the class now chosen)
+            if (i == first && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    if (two) {
+        ImGui::SameLine();
+        if (Pair("##class", classes, chosen - first)) chosen = first + first + 1 - chosen;
+    }
+    if (beside) ImGui::SameLine();
+    const char *blocked = FrameCapFrozen() ? "The recorder has frozen the game. Press Tab to resume it."
+                        : PortTracing()    ? "The viewer is off while the game is being traced."
+                        : PortLinkRole()   ? "The viewer is for one player. Leave the two-player game first."
+                                           : nullptr;
+    ImGui::BeginDisabled(blocked != nullptr);
+    if (Primary("Open in viewer")) {
+        if (loaded && chosen == current) f.request = 1;
+        else f.load = chosen + 1;
+        f.hidden = 0;
+        consoleOpen = false;
+    }
+    ImGui::EndDisabled();
+    if (f.active) {
+        if (ImGui::Button(f.paused ? "Return to pause menu" : f.results ? "Return to results" : "Return to race")) {
+            f.request = 0;
+            consoleOpen = false;
+        }
+    }
+    if (blocked) TextWrappedColored(gold, "%s", blocked);
+    else if (loaded && chosen != current) DisabledWrapped("The race in progress ends when this track loads.");
+    else if (!loaded) DisabledWrapped("The track loads straight into the viewer. If you race on from there, times and medals are not kept.");
+    Section("Free camera");
+    if (ImGui::BeginTable("viewer-controls", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 6 * em);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+        static const char *const controls[][2] = {
+            {"F6", "Toggle the viewer from Racing Class, a race, the pause menu or results"},
+            {"Right drag", "Look around"},
+            {"WASD", "Fly around the track. Hold Shift to move faster"},
+            {"Q / E", "Descend or rise"},
+            {"Wheel", "Zoom in or out"},
+            {"Click", "Inspect an object, then press O to open its model and animation"},
+            {"R", "Start or stop a lap preview"},
+            {"Space", "Freeze or resume motion"},
+            {"P", "Inspect pixels with the magnifier"},
+            {"Enter", "Return to the game"},
+        };
+        for (const auto &row : controls) {
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(row[0]);
+            ImGui::TableNextColumn();
+            DisabledWrapped(row[1]);
+        }
+        ImGui::EndTable();
+    }
+}
+
+static void PerformancePage()
+{
+    const float em = ImGui::GetFontSize();
+    float worst = 0;
+    for (float t : frameTimes) worst = SDL_max(worst, t);
+    Section("Frame rate");
+    if (ImGui::BeginTable("rates", 3)) {
+        const char *labels[] = {"Display FPS", "Game FPS", "Worst frame"};
+        float values[] = {presentRate, gameRate, worst};
+        for (int i = 0; i < 3; ++i) {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", labels[i]);
+            const bool measured = values[i] > 0 || (i == 1 && presentRate > 0);
+            char value[24] = "0.0";
+            if (measured) SDL_snprintf(value, sizeof(value), "%.1f%s", values[i], i == 2 ? " ms" : "");
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            Letters(ImGui::GetWindowDrawList(), at.x, at.y + .75f*em, 1.4f * em, ImGui::GetContentRegionAvail().x,
+                    measured ? gold : steelText, value, "000.0 ms");
+            ImGui::Dummy(ImVec2(0, 1.6f * em));
+        }
+        ImGui::EndTable();
+    }
+    Section("Frame time");
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x, h = 10 * em;
+    ImGui::Dummy(ImVec2(w, h));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(p, ImVec2(p.x+w, p.y+h), raised);
+    draw->AddRect(p, ImVec2(p.x+w, p.y+h), ImGui::GetColorU32(ImGuiCol_Border));
+    float scale = (h - 1.5f*em) / SDL_max(40.f, worst);
+    auto y = [&](float t) { return p.y+h-.75f*em-t*scale; };
+    for (int i = 0; i <= 2; ++i) {
+        float line = y(i * (1000.f/60));
+        if (i && y((i-1) * (1000.f/60)) - line < em) break;
+        draw->AddLine(ImVec2(p.x+.6f*em,line), ImVec2(p.x+w-4.8f*em,line), ImGui::GetColorU32(ImGuiCol_Separator));
+        draw->AddText(ImVec2(p.x+w-4.3f*em,line-.5f*em), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                      i == 0 ? "0 ms" : i == 1 ? "16.7 ms" : "33.3 ms");
+    }
+    const int samples = IM_ARRAYSIZE(frameTimes);
+    float start = p.x + .6f * em, step = (w - 5.4f * em) / (samples - 1);
+    int hover = ImGui::IsItemHovered() && step > 0 ? (int)SDL_roundf((ImGui::GetMousePos().x - start) / step) : -1;
+    ImVec2 prev;
+    for (int i = 0; i < samples; ++i) {
+        float t = frameTimes[(frameTimeNext+i) % samples];
+        ImVec2 q(start + step*i, y(t));
+        if (i && t && prev.y != y(0)) draw->AddLine(prev, q, ImGui::GetColorU32(gold), .12f*em);
+        if (i == hover && t) {
+            draw->AddLine(ImVec2(q.x,p.y), ImVec2(q.x,p.y+h), ImGui::GetColorU32(ImGuiCol_TextDisabled));
+            draw->AddCircleFilled(q, .24f*em, ImGui::GetColorU32(gold));
+            ImGui::SetTooltip("%.2f ms", t);
+        }
+        prev = q;
+    }
+    ImGui::TextDisabled("Last %d display frames", IM_ARRAYSIZE(frameTimes));
+    Section("Display");
+    Toggle("Show FPS in game", portSettings.showFps);
+    Setting("Game timing");
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s  /  %d FPS", portPal ? "PAL" : "NTSC", portPal ? 25 : 30);
+    Setting("Video fields");
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%llu", (unsigned long long)PsxFieldCount());
+}
+
+static void GraphicsPage()
+{
+    Section("Display");
+    Setting("Renderer");
+    if (BeginDropdown("##backend", RenderBackendName(RenderActiveBackend()))) {
+        for (int i = 0; i < RENDER_BACKEND_COUNT; i++) {
+            RenderBackend backend = (RenderBackend)i;
+            if (!RenderBackendAvailable(backend)) continue;
+            bool selected = backend == RenderActiveBackend();
+            if (Option(RenderBackendName(backend), selected)) RenderRequestBackend(backend);
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (RenderBackendError()[0]) Note(alarm, "%s", RenderBackendError());
+    bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (Switch("Full screen", fullscreen, "Alt+Enter or F11")) SDL_SetWindowFullscreen(window, !fullscreen);
+    Toggle("Widescreen", portSettings.widescreen);
+    const char *const rates[] = {"Uncapped", "Display refresh (VSync)", "Capped",
+                                 portPal ? "PS1 (25 FPS)" : "PS1 (30 FPS)"};
+    Setting("Frame rate", "VSync matches your display refresh rate for smoother motion.");
+    if (Dropdown("##rate", &portSettings.frameRate, rates, IM_ARRAYSIZE(rates))) Changed();
+    if (portSettings.frameRate == FRAME_RATE_CAPPED) {
+        Setting("Frame limit");
+        if (ImGui::DragInt("##limit", &portSettings.frameCap, 1.f, 15, 1000, "%d FPS", ImGuiSliderFlags_AlwaysClamp)) Changed();
+    }
+    VideoStandard();
+    Section("Image quality");
+    Resolution();
+    Toggle("Smooth track detail", portSettings.consoleTrackDetail, true, "Turn off to sharpen track textures one row at a time as on PS1.");
+    Toggle("Depth buffer", portSettings.consoleDepth, true, "Turn off to use the PS1 draw order, which can put distant polygons in front.");
+    Section("Visibility");
+    const char *distances[] = {"PS1 distance", "Full track"};
+    Setting("Draw distance");
+    if (Dropdown("##distance", &portSettings.farView, distances, 2)) Changed();
+    ImGui::BeginDisabled(!portSettings.farView);
+    Toggle("Fade distant scenery", portSettings.fade, false, "Blend distant scenery into the sky at full draw distance.");
+    Toggle("Distant engine flares", portSettings.farFlares, false, "Draw flares on ships beyond the original PS1 distance.");
+    ImGui::EndDisabled();
+    Section("Texture pack");
+    HdTextures();
+    Browser();
+}
+
+static void GamePage()
+{
+    Section("Start-up");
+    Toggle("Skip logos", portSettings.skipLogos);
+    Toggle("Skip intro movie", portSettings.skipIntro);
+#ifndef __EMSCRIPTEN__
+    Toggle("Check for updates", portSettings.noUpdateCheck, true, "Check GitHub for new releases once at launch.");
+#endif
+    Section("Single player");
+    Toggle("Pause on focus loss", portSettings.noFocusPause, true);
+}
+
+static void ControlsPage()
+{
+    Section("Controller");
+    const char *padTypes[] = {"Automatic", "Digital pad", "neGcon"};
+    int padType = SDL_clamp(portSettings.negconPad, 0, 2);
+    Setting("Pad type", "Automatic detects a neGcon on a raphnet PSX-to-USB adapter. Configure twist and analogue buttons in game.");
+    if (Dropdown("##pad", &padType, padTypes, IM_ARRAYSIZE(padTypes))) {
+        portSettings.negconPad = padType;
+        PsxPadSetType(0, padType == 0 ? PAD_AUTO : padType == 2 ? PAD_NEGCON : PAD_DIGITAL);
+        Changed();
+    }
+    const char *steering[] = {"Analog", "Digital"};
+    Setting("Stick steering", "Analog follows stick travel. The D-pad and keyboard always use digital steering.");
+    if (Dropdown("##steering", &portSettings.digitalSteering, steering, 2)) Changed();
+    Toggle("Vibration", portSettings.noRumble, true, "Feel impacts and judge launch thrust through the controller.");
+    ImGui::BeginDisabled(portSettings.noRumble);
+    int strength = portSettings.rumbleStrength > 0 ? portSettings.rumbleStrength : 100;
+    Setting("Strength");
+    if (ImGui::SliderInt("##rumble", &strength, 50, 300, "%d%%")) portSettings.rumbleStrength = strength;
+    if (ImGui::IsItemDeactivatedAfterEdit()) Changed();
+    ImGui::EndDisabled();
+    Section("Touch controls");
+    TouchControls();
+}
+
+static void AudioPage()
+{
+    Section("Sound effects");
+    const char *surround[] = {"Off", "Pro Logic receiver", "Headphones"};
+    Setting("Dolby Surround");
+    if (Dropdown("##surround", &portSettings.surround, surround, 3)) Changed();
+    Note(steelText, "Choose Stereo in the game to use rear-channel effects with a receiver or headphones.");
+    Section("Soundtrack");
+    Music();
+    Browser();
+}
+
+static void SavesPage()
+{
+    SavesTab();
+    Browser();
+}
+
+static void UseSaves(const char *path)
+{
+    SDL_strlcpy(portSettings.saveDir, path, sizeof(portSettings.saveDir));
+    Changed();
+}
+
+static void UseDiscs(const char *path)
+{
+    discDirMessage[0] = 0;
+    if (!path[0] || PortFolderWritable(path)) {
+        SDL_strlcpy(portSettings.discDir, path, sizeof(portSettings.discDir));
+        Changed();
+    } else {
+        SDL_snprintf(discDirMessage, sizeof(discDirMessage), "%s cannot be written.", path);
+    }
+}
+
+// A folder's picker answered: its path into the row, as if typed.
+static void TakeFolder(Picker *picker, char (&edit)[1024], void (*apply)(const char *))
+{
+    if (char *chosen = PickerTake(picker)) {
+        SDL_strlcpy(edit, chosen, sizeof(edit));
+        SDL_free(chosen);
+        apply(edit);
+    }
+}
+
+static void FilesPage()
+{
+#ifndef __EMSCRIPTEN__
+    XlDisc();
+#endif
+    Section("More tracks");
+    Toggle("Enable Concept tracks", portSettings.conceptTracks, false,
+           "Five new circuits, and the .trk files in the custom tracks folder. The track viewer lists them either way.");
+    Note(steelText, portSettings.conceptTracks ? "In Racing Class, on the CONCEPT line." : "Adds a CONCEPT line to Racing Class.");
+    OriginalWipeout();
+    Wipeout64();
+
+    Section("Folders");
+    PathSetting({"Settings", PortSettingsPath(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, PortDataFolder()});
+    if (PortPortable()) Note(steelText, "Portable: portable.txt is beside the program, so its files stay in its folder.");
+    if (PortDataFolderNote()[0]) Note(gold, "%s", PortDataFolderNote());
+    if (PortSettingsProblem()[0]) Note(alarm, "%s", PortSettingsProblem());
+
+    TakeFolder(&savesPicker, saveDirEdit, UseSaves);
+    PathSetting({"Saves", nullptr, saveDirEdit, UseSaves, nullptr, &savesPicker, nullptr, "Folder...", PortDataFolder(), "Default", portConfig.savePath});
+    const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortDataFolder();
+    if (PortSavesFolderNote()[0]) {
+        Note(gold, "%s", PortSavesFolderNote());
+    } else if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
+        Note(gold, "Used from the next time you start the game.");
+    }
+#ifndef __EMSCRIPTEN__
+    TakeFolder(&discsPicker, discDirEdit, UseDiscs);
+    PathSetting({"Unpacked discs", "Archives and CHDs are unpacked here, up to 700 MB a disc.", discDirEdit, UseDiscs, discDirMessage,
+                 &discsPicker, nullptr, "Folder...", PortDataFolder(), "Default", portSettings.discDir[0] ? portSettings.discDir : PortDataFolder()});
+    if (discDirMessage[0]) Note(alarm, "%s", discDirMessage);
+#endif
+    if (*PortTracksFolder()) {
+        PathSetting({"Custom tracks", "Put .trk files here; the game reads them once, as it first lists them. Only install ones you trust.", nullptr, nullptr, nullptr, nullptr,
+                     nullptr, nullptr, nullptr, nullptr, PortTracksFolder()});
+    }
+    Browser();
+}
+
+struct ConsolePage {
+    const char *id, *title, *group;
+    void (*draw)();
+};
+
+static const ConsolePage pages[] = {
+    {"stats", "Performance", "Tools", PerformancePage},
+    {"viewer", "Track Viewer", nullptr, TrackViewerTab},
+    {"recorder", "Recorder", nullptr, RecorderTab},
+    {"graphics", "Graphics", "Settings", GraphicsPage},
+    {"game", "Game", nullptr, GamePage},
+    {"controls", "Controls", nullptr, ControlsPage},
+    {"audio", "Audio", nullptr, AudioPage},
+    {"saves", "Saves", "Data", SavesPage},
+    {"files", "Files", nullptr, FilesPage},
+};
+
+static int ConsolePageIndex(const char *id)
+{
+    for (int i = 0; id && i < IM_ARRAYSIZE(pages); i++)
+        if (!SDL_strcasecmp(id, pages[i].id)) return i;
+    return 0;
+}
+
+static void ConsoleStyle(float em)
+{
+    ImGuiStyle &s = ImGui::GetStyle();
+    s.WindowBorderSize = s.ChildBorderSize = 0;
+    s.ScrollbarSize = .75f * em;
+    s.GrabMinSize = .65f * em;
+    s.FramePadding = ImVec2(.72f*em, .4f*em);
+    s.ItemSpacing = ImVec2(.6f*em, .42f*em);
+    s.WindowPadding = ImVec2(1.2f*em, 0);
+    s.CellPadding = ImVec2(.25f*em,.3f*em);
+    s.Colors[ImGuiCol_NavCursor].w = 0; // (FocusEdge)
+}
+
+// The keyboard's or gamepad's place: a gold edge on the control itself, over all it draws (Dear ImGui's own stands off
+// it, across its neighbours and under what is drawn next). The sidebar's rows and the lists light up instead.
+static void FocusEdge(float em)
+{
+    const ImGuiContext &g = *ImGui::GetCurrentContext();
+    ImGuiWindow *at = g.NavWindow;
+    if (!g.NavCursorVisible || !g.NavIdIsAlive || !at || at->Flags & ImGuiWindowFlags_Popup || g.IO.WantTextInput) return;
+    const ImRect edge = ImGui::WindowRectRelToAbs(at, at->NavRectRel[g.NavLayer]);
+    at->DrawList->PushClipRect(at->InnerRect.Min, at->InnerRect.Max);
+    at->DrawList->AddRect(edge.Min, edge.Max, ImGui::GetColorU32(gold), 0, 0, SDL_max(2.f, SDL_roundf(.1f * em)));
+    at->DrawList->PopClipRect();
+}
+
 static void Console(void)
 {
+    static int page = ConsolePageIndex(SDL_getenv("WIPEOUT_DEBUG_UI"));
+    if (showRecorder) {
+        page = ConsolePageIndex("recorder");
+        showRecorder = false;
+    }
     const ImGuiViewport *view = ImGui::GetMainViewport();
-
-    // the whole window
-    ImGui::SetNextWindowPos(view->WorkPos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(view->WorkSize, ImGuiCond_Always);
-    // see-through: the game goes on behind it
-    ImGui::SetNextWindowBgAlpha(0.8f);
-    float width = 720 * ImGui::GetIO().FontGlobalScale;
-    if (!ImGui::Begin("Wipeout XL debug console   (~ closes it)", &consoleOpen,
-                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                          ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::End();
-        return;
+    const ImGuiStyle saved = ImGui::GetStyle();
+    ImGui::PushFont(consoleFont, 16);
+    const float em = ImGui::GetFontSize(), w = view->WorkSize.x, h = view->WorkSize.y, line = Keyline();
+    const bool compact = w < 40*em || h < 21*em;
+    const float header = SDL_ceilf(3.2f*em), sidebar = compact ? 0 : SDL_ceilf(13*em);
+    ConsoleStyle(em);
+    ImGui::SetNextWindowPos(view->WorkPos);
+    ImGui::SetNextWindowSize(view->WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
+    ImGui::Begin("Debug console", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetWindowPos();
+    draw->AddRectFilled(p, ImVec2(p.x+w,p.y+header), petrol);
+    draw->AddRectFilled(ImVec2(p.x,p.y+header-line), ImVec2(p.x+w,p.y+header), keyline);
+    const float top = SDL_floorf((header - ImGui::GetFrameHeight())*.5f);
+    if (compact) {
+        ImGui::SetCursorPos(ImVec2(em,top));
+        ImGui::SetNextItemWidth(SDL_min(w-5*em, 13*em));
+        if (BeginDropdown("##page", pages[page].title)) {
+            for (int i = 0; i < IM_ARRAYSIZE(pages); ++i)
+                if (Option(pages[i].title, i == page)) page = i;
+            ImGui::EndCombo();
+        }
+    } else {
+        const float middle = p.y + (header-line)*.5f;
+        Letters(draw, p.x+em, middle, 1.1f*em, sidebar-2*em, gold, "Wipeout XL");
+        draw->AddRectFilled(ImVec2(p.x+sidebar-line,p.y), ImVec2(p.x+sidebar,p.y+header), keyline);
+        Letters(draw, p.x+sidebar+1.2f*em, middle, 1.55f*em, w-sidebar-16*em, ImVec4(1,1,1,1), pages[page].title, "Performance");
     }
-    ImGui::PushItemWidth(width * 0.55f);
-    if (ImGui::BeginTabBar("tabs")) {
-        if (ImGui::BeginTabItem("Stats", nullptr, FirstTab("stats"))) {
-            bool showFps = portSettings.showFps != 0;
-            if (ImGui::Checkbox("Show frame rate overlay", &showFps)) {
-                portSettings.showFps = showFps;
-                Changed();
-            }
-            ImGui::Separator();
-            ImGui::Text("Display: %.1f frames a second", presentRate);
-            ImGui::Text("Game:    %.1f frames a second (the console's rate is %d)", gameRate, portPal ? 25 : 30);
-            ImGui::Text("Video fields: %llu", (unsigned long long)PsxFieldCount());
-            float worst = 0;
-            for (float t : frameTimes) {
-                worst = t > worst ? t : worst;
-            }
-            char label[64];
-            SDL_snprintf(label, sizeof(label), "frame time, worst %.1f ms", worst);
-            ImGui::PlotLines("##frametimes", frameTimes, IM_ARRAYSIZE(frameTimes), frameTimeNext, label, 0.0f,
-                             SDL_max(40.0f, worst), ImVec2(-1, 80 * ImGui::GetIO().FontGlobalScale));
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Graphics", nullptr, FirstTab("graphics"))) {
-            if (ImGui::BeginCombo("Graphics backend", RenderBackendName(RenderActiveBackend()))) {
-                for (int i = 0; i < RENDER_BACKEND_COUNT; i++) {
-                    RenderBackend backend = (RenderBackend)i;
-                    if (!RenderBackendAvailable(backend)) continue;
-                    bool selected = backend == RenderActiveBackend();
-                    if (ImGui::Selectable(RenderBackendName(backend), selected)) RenderRequestBackend(backend);
-                    if (selected) ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
-            }
-            if (RenderBackendError()[0]) ImGui::TextWrapped("%s", RenderBackendError());
-            Resolution();
-            ImGui::Separator();
-            static const char *const distances[] = {"Console (pop-in at the original distance)", "Full (the whole track)"};
-            int distance = portSettings.farView ? 1 : 0;
-            if (ImGui::Combo("Draw distance", &distance, distances, IM_ARRAYSIZE(distances))) {
-                portSettings.farView = distance;
-                Changed();
-            }
-            ImGui::BeginDisabled(!portSettings.farView);
-            bool fade = portSettings.fade != 0;
-            if (ImGui::Checkbox("Fade distant scenery into the sky", &fade)) {
-                portSettings.fade = fade;
-                Changed();
-            }
-            bool farFlares = portSettings.farFlares != 0;
-            if (ImGui::Checkbox("Engine flares on distant ships", &farFlares)) {
-                portSettings.farFlares = farFlares;
-                Changed();
-            }
-            ImGui::TextDisabled("The ships beyond the console's draw distance (it drew no flares there).");
-            ImGui::EndDisabled();
-            bool smoothTrack = !portSettings.consoleTrackDetail;
-            if (ImGui::Checkbox("Smooth track detail", &smoothTrack)) {
-                portSettings.consoleTrackDetail = !smoothTrack;
-                Changed();
-            }
-            ImGui::TextDisabled("Off: the track's textures sharpen a row at a time as you get near, as on the console.");
-            bool depthBuffer = !portSettings.consoleDepth;
-            if (ImGui::Checkbox("Depth buffer", &depthBuffer)) {
-                portSettings.consoleDepth = !depthBuffer;
-                Changed();
-            }
-            ImGui::TextDisabled("Off: far polygons can be drawn over nearer ones, as on the console.");
-            ImGui::Separator();
-            const char *const rates[] = {"Uncapped", "Display refresh (VSync)", "Capped",
-                                         portPal ? "PS1 original (25 fps)" : "PS1 original (30 fps)"};
-            int rate = portSettings.frameRate;
-            if (ImGui::Combo("Frame rate", &rate, rates, IM_ARRAYSIZE(rates))) {
-                portSettings.frameRate = rate;
-                Changed();
-            }
-#ifdef SDL_PLATFORM_MACOS
-            if (portSettings.frameRate == FRAME_RATE_UNCAPPED) {
-                ImGui::TextDisabled("Draws more than the display can show. VSync is smoother.");
-            }
-#endif
-            if (portSettings.frameRate == FRAME_RATE_CAPPED) {
-                int cap = portSettings.frameCap;
-                if (ImGui::DragInt("Frames per second", &cap, 1.0f, 15, 1000)) {
-                    portSettings.frameCap = SDL_clamp(cap, 15, 1000);
-                    Changed();
-                }
-            }
-            VideoStandard();
-            ImGui::Separator();
-            bool wide = portSettings.widescreen != 0;
-            if (ImGui::Checkbox("Widescreen", &wide)) {
-                portSettings.widescreen = wide;
-                Changed();
-            }
-            bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-            if (ImGui::Checkbox("Full screen (Alt+Enter, F11)", &fullscreen)) {
-                SDL_SetWindowFullscreen(window, fullscreen);
-            }
-            ImGui::Separator();
-            HdTextures();
-            Browser(); /* (a picker's, where the system has no file dialog) */
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Game", nullptr, FirstTab("game"))) {
-#ifndef __EMSCRIPTEN__
-            bool updates = !portSettings.noUpdateCheck;
-            if (ImGui::Checkbox("Check for updates automatically", &updates)) {
-                portSettings.noUpdateCheck = !updates;
-                Changed();
-            }
-            DisabledWrapped("Checks GitHub once when the game starts and alerts you if a newer release is available.");
-            ImGui::Separator();
-#endif
-            static const char *const steeringModes[] = {"Analog", "Digital"};
-            if (ImGui::Combo("Stick steering", &portSettings.digitalSteering, steeringModes, IM_ARRAYSIZE(steeringModes))) {
-                Changed();
-            }
-            DisabledWrapped("Analog steering follows how far you move the left stick. The D-pad and keyboard keep digital steering.");
-            ImGui::Separator();
-            TouchControls();
-            ImGui::Separator();
-            static const char *const padTypes[] = {"Automatic", "Digital pad", "NeGcon"};
-            int padType = SDL_clamp(portSettings.negconPad, 0, 2);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-            if (ImGui::Combo("Controller##pad", &padType, padTypes, IM_ARRAYSIZE(padTypes))) {
-                portSettings.negconPad = padType;
-                PsxPadSetType(0, padType == 0 ? PAD_AUTO : padType == 2 ? PAD_NEGCON : PAD_DIGITAL);
-                Changed();
-            }
-            DisabledWrapped("Automatic reads a neGcon from the adapter it is on - the raphnet PSX-to-USB one - "
-                            "where the twist and its I, II and L are analogue. A neGcon twists to steer, with the "
-                            "throttle, the fire and the left brake on those, and the game offers its own "
-                            "configuration for them (WIPEOUT_PAD_TYPE=negcon says the same for one run).");
-            ImGui::Separator();
-            bool vibration = !portSettings.noRumble;
-            if (ImGui::Checkbox("Controller vibration", &vibration)) {
-                portSettings.noRumble = !vibration;
-                Changed();
-            }
-            DisabledWrapped("The pads shake at a hit, and growl with the launch thrust: the throttle's amount, which "
-                            "the digital face buttons cannot show and the original's analogue throttle could.");
-            ImGui::BeginDisabled(!vibration);
-            int strength = portSettings.rumbleStrength > 0 ? portSettings.rumbleStrength : 100;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-            if (ImGui::SliderInt("Strength##rumble", &strength, 50, 300, "%d%%")) {
-                portSettings.rumbleStrength = strength;
-            }
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
-                Changed();
-            }
-            ImGui::EndDisabled();
-            ImGui::Separator();
-            bool focusPause = !portSettings.noFocusPause;
-            if (ImGui::Checkbox("Pause the game when the window loses focus", &focusPause)) {
-                portSettings.noFocusPause = !focusPause;
-                Changed();
-            }
-            DisabledWrapped("A race pauses, as with Start, when another window is chosen (one player's races).");
-            ImGui::Separator();
-            static const char *const surroundNames[] = {"Off", "Pro Logic receiver", "Headphones"};
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-            if (ImGui::Combo("Dolby Surround", &portSettings.surround, surroundNames, IM_ARRAYSIZE(surroundNames))) {
-                Changed();
-            }
-            DisabledWrapped("With Stereo chosen in the game's sound options, the console encoded its sound effects "
-                            "for a Dolby Pro Logic receiver's rear speakers: the right channel's phase inverted. Off, they "
-                            "play in phase. Pro Logic receiver: the console's encoding. Headphones: as a receiver plays "
-                            "them, from behind (and the sides' front speakers for the ones panned).");
-            ImGui::Separator();
-            bool skip = portSettings.skipIntro != 0;
-            if (ImGui::Checkbox("Skip the intro movie at start-up", &skip)) {
-                portSettings.skipIntro = skip;
-                Changed();
-            }
-            bool logos = portSettings.skipLogos != 0;
-            if (ImGui::Checkbox("Skip the logos at start-up (straight to the title screen)", &logos)) {
-                portSettings.skipLogos = logos;
-                Changed();
-            }
-            ImGui::Separator();
-            bool record = portSettings.recordReplays != 0;
-            if (ImGui::Checkbox("Record every session as a replay (from the next start)", &record)) {
-                portSettings.recordReplays = record;
-                Changed();
-            }
-            if (PortRecordDir()) {
-                ImGui::TextWrapped("Recording this session to %s", PortRecordDir());
-                if (ImGui::Button("Show replay folder")) {
-                    OpenFolder(PortRecordDir());
-                }
-            }
-            ImGui::Separator();
-            Music();
-            Browser(); /* (a picker's, where the system has no file dialog) */
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Recorder", nullptr,
-                                FirstTab("recorder") | (showRecorder ? ImGuiTabItemFlags_SetSelected : 0))) {
-            showRecorder = false;
-            RecorderTab();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Saves", nullptr, FirstTab("saves"))) {
-            SavesTab();
-            Browser(); /* (a picker's, where the system has no file dialog) */
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Files", nullptr, FirstTab("files"))) {
-#ifndef __EMSCRIPTEN__
-            XlDisc(); /* (the web page chooses the disc) */
-            ImGui::Separator();
-#endif
-            Browser(); /* (a picker's, where the system has no file dialog) */
-            ImGui::TextUnformatted("Settings file");
-            ImGui::TextWrapped("%s", PortSettingsPath());
-            if (ImGui::Button("Show settings folder")) {
-                OpenFolder(PortDataFolder());
-            }
-            if (PortPortable()) {
-                DisabledWrapped("Portable: portable.txt is beside the program, so its files stay in its folder.");
-            }
-            if (PortDataFolderNote()[0]) {
-                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortDataFolderNote());
-            }
-            if (PortSettingsProblem()[0]) {
-                TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", PortSettingsProblem());
-            }
-            ImGui::Separator();
-            if (*PortTracksFolder()) {
-                ImGui::TextUnformatted("Concept tracks");
-                ImGui::TextWrapped("%s", PortTracksFolder());
-                if (ImGui::Button("Show tracks folder") && SDL_CreateDirectory(PortTracksFolder())) {
-                    OpenFolder(PortTracksFolder());
-                }
-                DisabledWrapped("Add trusted .trk files here and restart the game to race them.");
-                ImGui::Separator();
-            }
-            ImGui::TextUnformatted("Memory cards (saves) in use");
-            ImGui::TextWrapped("%s", portConfig.savePath ? portConfig.savePath : "");
-            if (ImGui::Button("Show saves folder") && portConfig.savePath) {
-                OpenFolder(portConfig.savePath);
-            }
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Saves folder (empty: the settings folder)");
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputText("##savedir", saveDirEdit, sizeof(saveDirEdit));
-            if (ImGui::Button("Use this folder")) {
-                SDL_strlcpy(portSettings.saveDir, saveDirEdit, sizeof(portSettings.saveDir));
-                Changed();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Default")) {
-                saveDirEdit[0] = 0;
-                portSettings.saveDir[0] = 0;
-                Changed();
-            }
-            const char *configured = portSettings.saveDir[0] ? portSettings.saveDir : PortDataFolder();
-            if (PortSavesFolderNote()[0]) {
-                TextWrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", PortSavesFolderNote());
-            } else if (portConfig.savePath && strncmp(configured, portConfig.savePath, strlen(configured)) != 0) {
-                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Takes effect at the next start.");
-            }
-#ifndef __EMSCRIPTEN__
-            ImGui::Spacing();
-            ImGui::TextUnformatted("Unpacked discs folder (empty: the settings folder)");
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputText("##discdir", discDirEdit, sizeof(discDirEdit));
-            if (ImGui::Button("Use this folder##discdir")) {
-                discDirMessage[0] = 0;
-                if (!discDirEdit[0] || PortFolderWritable(discDirEdit)) {
-                    SDL_strlcpy(portSettings.discDir, discDirEdit, sizeof(portSettings.discDir));
-                    Changed();
-                } else {
-                    SDL_snprintf(discDirMessage, sizeof(discDirMessage), "%s cannot be written.", discDirEdit);
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Default##discdir")) {
-                discDirEdit[0] = discDirMessage[0] = 0;
-                portSettings.discDir[0] = 0;
-                Changed();
-            }
-            if (discDirMessage[0]) {
-                TextWrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", discDirMessage);
-            }
-            DisabledWrapped("An archive or CHD is unpacked once, into discs in this folder (up to about 700 MB). After "
-                            "a change it is unpacked again there; the old discs folder can then be deleted.");
-#endif
-            ImGui::Separator();
-            OriginalWipeout();
-            ImGui::Separator();
-            Wipeout64();
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+    bool preview = false, rowFocused = false;
+    if (w >= 33*em) {
+        ImGui::SetCursorPos(ImVec2(SDL_floorf(w-13.5f*em),top));
+        ImGui::Button("Hold to preview", ImVec2(8.4f*em,0));
+        preview = ImGui::IsItemActive();
     }
-    ImGui::PopItemWidth();
-    if (PORT_VERSION[0]) {
-        // the build's version (CMakeLists.txt), dim in the bottom right corner, over whatever is there
-        char version[96];
-        SDL_snprintf(version, sizeof(version), "Version %s", PORT_VERSION);
-        ImVec2 size = ImGui::CalcTextSize(version), pos = ImGui::GetWindowPos(), extent = ImGui::GetWindowSize();
-        ImVec2 padding = ImGui::GetStyle().WindowPadding;
-        ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x + extent.x - padding.x - size.x, pos.y + extent.y - padding.y - size.y),
-                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), version);
+    ImGui::SetCursorPos(ImVec2(SDL_floorf(w-4.5f*em),top));
+    if (ImGui::Button("Close", ImVec2(3.7f*em,0))) consoleOpen = false;
+    Hint("Esc or ~");
+    if (!preview) {
+        draw->AddRectFilled(ImVec2(p.x,p.y+header), ImVec2(p.x+w,p.y+h), field);
+        if (!compact) {
+            draw->AddRectFilled(ImVec2(p.x+sidebar-line,p.y+header), ImVec2(p.x+sidebar,p.y+h), keyline);
+            ImGui::SetCursorPos(ImVec2(0,header));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em,0));
+            ImGui::BeginChild("Navigation", ImVec2(sidebar-line, h-header), ImGuiChildFlags_AlwaysUseWindowPadding);
+            ImGui::PopStyleVar();
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0,0));
+            for (int i = 0; i < IM_ARRAYSIZE(pages); ++i) {
+                if (pages[i].group) Section(pages[i].group);
+                ImGui::PushID(i);
+                const ImVec2 a(ImGui::GetWindowPos().x, ImGui::GetCursorScreenPos().y), b(a.x+sidebar-line, a.y+1.9f*em);
+                if (ImGui::InvisibleButton("##page", ImVec2(sidebar-line-2*em, b.y-a.y), ImGuiButtonFlags_EnableNav)) page = i;
+                ImDrawList *nav = ImGui::GetWindowDrawList();
+                nav->PushClipRect(ImGui::GetWindowPos(), ImVec2(b.x, p.y+h));
+                const bool focused = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+                rowFocused |= focused;
+                if (page == i || focused || ImGui::IsItemHovered()) nav->AddRectFilled(a, b, page == i ? burgundy : raised);
+                Letters(nav, a.x+em, (a.y+b.y)*.5f, .8f*em, sidebar-2*em, focused ? gold : ImVec4(1,1,1,1), pages[i].title, "Performance");
+                nav->PopClipRect();
+                ImGui::PopID();
+            }
+            ImGui::PopStyleVar();
+            if (ImGui::GetContentRegionAvail().y > 4 * em) {
+                ImGui::SetCursorPosY(h-header-3.65f*em);
+                ImGui::PushFont(consoleFont, 13);
+                ImGui::TextDisabled("%s", RenderBackendName(RenderActiveBackend()));
+                if (PORT_VERSION[0]) ImGui::TextDisabled("%s", PORT_VERSION);
+                ImGui::PopFont();
+            }
+            ImGui::EndChild();
+        }
+        ImGui::SetCursorPos(ImVec2(sidebar,header));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
+        ImGui::BeginChild(pages[page].id, ImVec2(0,0), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PopStyleColor();
+        pages[page].draw();
+        ImGui::Dummy(ImVec2(0, PageFoot()));
+        ImGui::EndChild();
     }
+    if (!rowFocused) FocusEdge(em);
     ImGui::End();
+    ImGui::PopFont();
+    ImGui::GetStyle() = saved;
 }
 
 extern "C" void DebugUiSplash(const char *text, float fraction)
@@ -2244,7 +2816,7 @@ static void FlightPicking(PortFlight &f, const ImGuiViewport *view, float em, Im
         SDL_fabsf(mouse.x - cx) < sx * f.columns * .5f && mouse.y >= top && mouse.y < top + sy * f.lines) {
         f.pickX = 160 + (mouse.x - cx) / sx;
         f.pickY = (mouse.y - top) / sy;
-        f.pick = 1;
+        f.pick = FLIGHT_SELECT;
     }
     if (!f.outlined || !f.selected.hit.depth || f.selected.hit.sky || !f.selected.visible) return;
     ImDrawList *draw = ImGui::GetBackgroundDrawList();
@@ -2280,8 +2852,6 @@ static void FlightLayers(PortFlight &f, float em, ImVec4 accent)
               hidden ? ImGui::GetColorU32(accent) : ImGui::GetColorU32(ImGuiCol_Text), hidden);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scene visibility");
     ImGui::SetNextWindowPos({a.x,b.y+em*.35f});
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(.09f,.105f,.13f,1));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(.20f,.25f,.32f,1));
     if (ImGui::BeginPopup("##layers")) {
         auto layer = [&](const char *label, int &off) {
             ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -2296,7 +2866,6 @@ static void FlightLayers(PortFlight &f, float em, ImVec4 accent)
         ImGui::PopStyleVar();
         ImGui::EndPopup();
     }
-    ImGui::PopStyleColor(2);
 }
 
 static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
@@ -2304,7 +2873,7 @@ static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
     const FlightSelection &s = f.selected;
     ImGui::Separator();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(muted, "%s", !s.hit.depth ? "SELECTION" : s.hit.sky ? "SKYBOX" : s.hit.model ? "SCENERY" : "TRACK");
+    ImGui::TextColored(muted, "%s", !s.hit.depth ? "Selection" : s.hit.sky ? "Skybox" : s.hit.model ? "Scenery" : "Track");
     if (!s.hit.depth) {
         ImGui::TextDisabled("Click an object to inspect it");
         return;
@@ -2335,52 +2904,208 @@ static void FlightDetails(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
     if (*s.material) ImGui::TextWrapped("%s", s.material);
 }
 
+// A way through a fork, as the navigator names it.
+static bool ForkLeft(const FlightFork &fork, int way) { return (way != 0) == (fork.left != 0); }
+
+static const char *ForkWay(const FlightFork &fork, int way)
+{
+    if (fork.pit) return way ? "Pit lane" : "Main";
+    return ForkLeft(fork, way) ? "Left" : "Right";
+}
+
+static void ForkName(const FlightRun &run, int index, char *out, size_t size)
+{
+    int number = 0, all = 0;
+    for (int i = 0; i < run.forkCount; ++i) {
+        if (run.forks[i].pit) continue;
+        ++all;
+        if (i <= index) ++number;
+    }
+    if (run.forks[index].pit) SDL_strlcpy(out, "Pit lane", size);
+    else if (all > 1) SDL_snprintf(out, size, "Fork %d", number);
+    else SDL_strlcpy(out, "Fork", size);
+}
+
+// What the navigator marks on the lap: its start line, then its checkpoints in the order they are passed.
+struct FlightMark { int segment, number, seconds; double along; };
+
+static int FlightMarks(const PortFlight &f, FlightMark *marks)
+{
+    auto find = [&](int section) {
+        for (int i = 0; i < f.count; ++i) if (f.map[i].section == section) return i;
+        return -1;
+    };
+    // How far round the lap a segment is, and whether it is only a few sections past the start.
+    auto along = [&](int segment, bool &atStart) {
+        for (int i = 0; i < f.run.count; ++i) {
+            if (f.run.points[i].segment != segment) continue;
+            atStart = i < 4;
+            return f.run.points[i].at;
+        }
+        atStart = false;
+        return f.run.length + f.map[segment].section;
+    };
+    int count = 0;
+    const int start = find(f.startLine);
+    if (start >= 0) marks[count++] = {start, 0, 0, 0};
+    const int first = count;
+    for (int i = 0; i < f.gates; ++i) {
+        const int segment = find(f.gateSection[i]);
+        if (segment < 0) continue;
+        bool atStart;
+        const double at = along(segment, atStart);
+        // (the first gate is the start line's own, or just past it)
+        if (first && (segment == start || atStart)) { marks[0].seconds = f.gateSeconds[i]; continue; }
+        int k = count++;
+        for (; k > first && marks[k-1].along > at; --k) marks[k] = marks[k-1];
+        marks[k] = {segment, 0, f.gateSeconds[i], at};
+    }
+    for (int k = first; k < count; ++k) marks[k].number = k-first+1;
+    return count;
+}
+
 static void FlightNavigator(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
 {
-    ImGui::TextColored(muted, "NAVIGATOR");
-    ImGui::SameLine();
-    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-    char section[32];
-    SDL_snprintf(section,sizeof(section),"Section %03d",f.section);
-    ImGui::SetCursorPosX(right - ImGui::CalcTextSize(section).x);
-    ImGui::TextUnformatted(section);
+    const ImVec2 title = ImGui::GetCursorScreenPos();
+    ImGui::Dummy({0, em}); // (written below, once it is known what the pointer is over)
+    FlightRun &run = f.run;
+    const int forks = run.count ? run.forkCount : 0;
     // Reserve the same space for the camera and selection before and after a pick.
     const float width = ImGui::GetContentRegionAvail().x;
-    const float size = SDL_min(width, SDL_max(7*em, ImGui::GetContentRegionAvail().y - 16*em));
+    // (the forks' choices go two to a row and take most of their room from below the map)
+    const int across = SDL_min(forks, 2);
+    const float row = em*1.5f + ImGui::GetStyle().ItemSpacing.y, rows = forks ? (forks+across-1)/across*row : 0;
+    const float size = SDL_min(width, SDL_max(7*em, SDL_min(ImGui::GetContentRegionAvail().y - 16*em,
+                                                            ImGui::GetContentRegionAvail().y - 13*em - rows)));
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const ImVec2 origin(start.x+(width-size)*.5f, start.y);
     ImGui::InvisibleButton("##map", {width, size});
     ImDrawList *draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(start, {start.x+width,start.y+size}, IM_COL32(25,27,31,255),em*.2f);
+    draw->AddRectFilled(start, {start.x+width,start.y+size}, raised);
     const float scale = (size - 2*em) / f.span;
     auto project = [&](float x, float z) {
         return ImVec2(origin.x + size*.5f + (x-f.midX)*scale, origin.y + size*.5f - (z-f.midZ)*scale);
     };
     const ImVec2 mouse = ImGui::GetMousePos();
-    float best = width*width + size*size;
-    auto seek = [&](ImVec2 a, int section) {
-        if (!ImGui::IsItemActive()) return;
-        const float dx = mouse.x - a.x, dy = mouse.y - a.y;
-        if (dx*dx + dy*dy < best) {
-            best = dx*dx + dy*dy;
-            f.seek = section;
-        }
+    auto away = [&](ImVec2 a, ImVec2 b) {
+        const float x = b.x-a.x, y = b.y-a.y, n = x*x+y*y;
+        const float u = n > 0 ? SDL_clamp(((mouse.x-a.x)*x + (mouse.y-a.y)*y)/n, 0.f, 1.f) : 0;
+        const float dx = mouse.x-a.x-u*x, dy = mouse.y-a.y-u*y;
+        return dx*dx + dy*dy;
     };
-    const FlightRun &run = f.run;
-    const ImU32 road = IM_COL32(205,213,225,255);
-    for (int i = 0; i < f.count; ++i) {
-        const FlightSegment &s = f.map[i];
-        const ImVec2 a = project(s.x, s.z), b = project(s.endX, s.endZ);
-        draw->AddLine(a, b, run.active ? IM_COL32(77,87,102,255) : road, em*.20f);
-        if (!run.active) seek(a, s.section);
+    auto taken = [&](const FlightSegment &s) { return !forks || !s.fork || run.forks[s.fork-1].chosen == s.way; };
+    // The segment nearest the pointer, on either way through the forks or only on the chosen route.
+    auto nearest = [&](bool any, float &best) {
+        int found = -1;
+        best = width*width + size*size;
+        for (int i = 0; i < f.count; ++i) {
+            const FlightSegment &s = f.map[i];
+            if (!any && !taken(s)) continue;
+            const float d = away(project(s.x, s.z), project(s.endX, s.endZ));
+            if (d < best) { best = d; found = i; }
+        }
+        return found;
+    };
+
+    // Pressing either way through a fork chooses it for the run. A drag then keeps to the chosen route.
+    static bool choosing;
+    static int lit; // the fork whose control the pointer was over
+    const float reach = em*.8f;
+    float best;
+    const bool active = ImGui::IsItemActive(), over = active || ImGui::IsItemHovered();
+    int under = over ? nearest(true, best) : -1;
+    if (under >= 0 && (!forks || !f.map[under].fork || best > reach*reach)) under = -1;
+
+    FlightMark marks[7];
+    const int markCount = FlightMarks(f, marks);
+    int marked = -1;
+    float near = em*.7f*em*.7f;
+    for (int k = 0; over && k < markCount; ++k) {
+        const ImVec2 at = project(f.map[marks[k].segment].x, f.map[marks[k].segment].z);
+        const float d = away(at, at);
+        if (d < near) { near = d; marked = k; }
     }
-    // Show the chosen fork and progress. Dragging follows this route too.
+    if (marked >= 0) {
+        const int segment = marks[marked].segment;
+        under = forks && f.map[segment].fork ? segment : -1;
+    }
+    if (ImGui::IsItemActivated()) {
+        choosing = false;
+        if (under >= 0) {
+            const FlightSegment &s = f.map[under];
+            FlightFork &fork = run.forks[s.fork-1];
+            // (in a run the camera keeps its place)
+            choosing = run.active && fork.chosen != s.way;
+            fork.chosen = s.way;
+        }
+    }
+    if (active && !choosing) {
+        const int to = marked >= 0 ? marks[marked].segment : nearest(false, best);
+        if (to >= 0) f.seek = f.map[to].section;
+    }
+
+    const ImU32 road = keyline, dim = IM_COL32(84,112,160,255), hot = IM_COL32(110,200,255,255);
+    auto line = [&](const FlightSegment &s, ImU32 colour, float thick) {
+        draw->AddLine(project(s.x, s.z), project(s.endX, s.endZ), colour, thick);
+    };
+    auto entry = [&](const FlightFork &fork, int way, ImU32 colour, float thick) {
+        const FlightSegment &a = f.map[fork.from], &b = f.map[fork.first[way]];
+        draw->AddLine(project(a.x, a.z), project(b.x, b.z), colour, thick);
+    };
+    for (int k = 0; k < forks; ++k) entry(run.forks[k], !run.forks[k].chosen, dim, em*.16f);
+    for (int i = 0; i < f.count; ++i)
+        if (!taken(f.map[i])) line(f.map[i], dim, em*.16f);
     if (run.active) {
         for (int i=0; i<run.count; ++i) {
             const FlightPoint &a = run.points[i], &b = run.points[(i+1)%run.count];
-            const ImVec2 begin = project(a.xyz[0],a.xyz[2]), end = project(b.xyz[0],b.xyz[2]);
-            draw->AddLine(begin, end, a.at < run.distance ? ImGui::GetColorU32(accent) : road, em*.20f);
-            seek(begin, a.section);
+            draw->AddLine(project(a.xyz[0],a.xyz[2]), project(b.xyz[0],b.xyz[2]), a.at < run.distance ? ImGui::GetColorU32(accent) : road, em*.20f);
+        }
+    } else {
+        for (int i = 0; i < f.count; ++i) {
+            const FlightSegment &s = f.map[i];
+            bool leaves = false;
+            for (int k = 0; k < forks; ++k) leaves |= run.forks[k].from == i;
+            if (taken(s) && !leaves) line(s, road, em*.20f);
+        }
+        for (int k = 0; k < forks; ++k) entry(run.forks[k], run.forks[k].chosen, road, em*.20f);
+    }
+    const int shown = under >= 0 && !active ? f.map[under].fork : lit;
+    if (shown > 0 && shown <= forks) {
+        const FlightFork &fork = run.forks[shown-1];
+        for (int way = 0; way < 2; ++way) {
+            const bool one = under >= 0 && !active;
+            if (one && f.map[under].way != way) continue;
+            const ImU32 colour = one || way == fork.chosen ? hot : steel;
+            entry(fork, way, colour, em*.3f);
+            for (int i = 0; i < f.count; ++i)
+                if (f.map[i].fork == shown && f.map[i].way == way) line(f.map[i], colour, em*.3f);
+        }
+    }
+    // A checkered bar across the road at the start line and a green one at each checkpoint, wide enough to
+    // show beside the camera's arrow.
+    const ImU32 ink = IM_COL32(10,14,15,255), green = IM_COL32(70,230,120,255);
+    for (int k = markCount-1; k >= 0; --k) {
+        const FlightSegment &s = f.map[marks[k].segment];
+        const ImVec2 at = project(s.x, s.z), to = project(s.endX, s.endZ);
+        const float n = SDL_max(.001f, SDL_sqrtf((to.x-at.x)*(to.x-at.x) + (to.y-at.y)*(to.y-at.y)));
+        const float grow = k == marked && !active ? 1.25f : 1;
+        const ImVec2 on((to.x-at.x)/n*grow, (to.y-at.y)/n*grow);
+        auto corner = [&](float a, float c) { return ImVec2(at.x + on.x*a - on.y*c, at.y + on.y*a + on.x*c); };
+        auto bar = [&](float a0, float a1, float c0, float c1, ImU32 colour) {
+            draw->AddQuadFilled(corner(a0,c0), corner(a1,c0), corner(a1,c1), corner(a0,c1), colour);
+        };
+        const float edge = SDL_max(1.f, em*.1f);
+        if (marks[k].number) {
+            const float a = em*.15f, c = em*.7f;
+            bar(-a-edge, a+edge, -c-edge, c+edge, ink);
+            bar(-a, a, -c, c, taken(s) ? green : IM_COL32(50,130,100,255));
+        } else {
+            const float q = em*.25f;
+            bar(-q-edge, q+edge, -3*q-edge, 3*q+edge, ink);
+            for (int i = 0; i < 6; ++i) {
+                const float a = i & 1 ? 0 : -q;
+                bar(a, a+q, (i-3)*q, (i-2)*q, keyline);
+            }
         }
     }
     ImVec2 p = project(f.x, f.z);
@@ -2390,14 +3115,78 @@ static void FlightNavigator(PortFlight &f, float em, ImVec4 accent, ImVec4 muted
     const ImVec2 a(p.x+x,p.y+y), b(p.x-.6f*(x+y),p.y+.6f*(x-y)), c(p.x-.6f*(x-y),p.y-.6f*(x+y));
     draw->AddTriangle(a, b, c, IM_COL32(10,14,15,255), em*.3f);
     draw->AddTriangleFilled(a, b, c, ImGui::GetColorU32(accent));
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to jump to a section");
+    // What is under the pointer is named over the map, where a tooltip would hide it.
+    char name[24], hint[40] = "Navigator";
+    const bool pointing = under >= 0 && !active;
+    char section[32];
+    SDL_snprintf(section,sizeof(section),"Section %03d",f.section);
+    ImU32 tone = pointing ? hot : ImGui::GetColorU32(muted), sectionTone = ImGui::GetColorU32(ImGuiCol_Text);
+    if (marked >= 0 && !active) {
+        const FlightMark &m = marks[marked];
+        if (m.number) SDL_snprintf(hint, sizeof(hint), "Checkpoint %d", m.number);
+        else SDL_strlcpy(hint, "Start line", sizeof(hint));
+        tone = m.number ? green : keyline;
+        if (m.seconds) {
+            SDL_snprintf(section, sizeof(section), "+%d s", m.seconds);
+            sectionTone = green;
+        }
+    } else if (pointing) {
+        const FlightSegment &s = f.map[under];
+        const FlightFork &fork = run.forks[s.fork-1];
+        const char *what = fork.pit ? (s.way ? "pit lane" : "main track") : ForkLeft(fork, s.way) ? "left fork" : "right fork";
+        if (fork.chosen != s.way) SDL_snprintf(hint, sizeof(hint), "Take %s", what);
+        else { SDL_strlcpy(hint, what, sizeof(hint)); hint[0] = SDL_toupper(hint[0]); }
+    } else if (!forks) {
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to jump to a section");
+    } else if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary)) {
+        ImGui::SetTooltip("Drag to jump to a section\nClick a fork to choose the run's way");
+    }
+    draw->AddText(title, tone, hint);
+    draw->AddText({SDL_floorf(title.x + width - ImGui::CalcTextSize(section).x), title.y}, sectionTone, section);
+
+    // The same choice for each fork, for where its two ways lie too close to tell apart on the map.
+    lit = 0;
+    for (int k = 0; k < forks; ++k) {
+        FlightFork &fork = run.forks[k];
+        ForkName(run, k, name, sizeof(name));
+        const float gap = em*.4f, cell = SDL_floorf((width - gap*(across-1))/across), h = em*1.5f;
+        if (k % across) ImGui::SameLine(0, gap);
+        ImGui::PushID(k);
+        ImGui::BeginGroup();
+        const float tag = fork.pit ? 0 : SDL_ceilf(ImGui::CalcTextSize(name).x + em*.5f), half = SDL_floorf((cell-tag)*.5f);
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        if (tag) {
+            ImGui::Dummy({tag, h});
+            draw->AddText({at.x, SDL_floorf(at.y+(h-em)*.5f)}, ImGui::GetColorU32(muted), name);
+            ImGui::SameLine(0, 0);
+        }
+        for (int side = 0; side < 2; ++side) {
+            const int way = fork.pit || !fork.left ? side : !side;
+            const bool on = fork.chosen == way;
+            const char *word = ForkWay(fork, way);
+            if (side) ImGui::SameLine(0, 0);
+            at = ImGui::GetCursorScreenPos();
+            const ImVec2 end(at.x+half, at.y+h), text = ImGui::CalcTextSize(word);
+            if (ImGui::InvisibleButton(word, {half, h})) fork.chosen = way;
+            const bool hover = ImGui::IsItemHovered();
+            draw->AddRectFilled(at, end, on ? petrol : hover ? burgundy : raised);
+            draw->AddRect(at, end, ImGui::GetColorU32(ImGuiCol_Border));
+            draw->AddText({SDL_floorf(at.x+(half-text.x)*.5f), SDL_floorf(at.y+(h-em)*.5f)}, on ? ImGui::GetColorU32(accent) : hover ? keyline : steel, word);
+        }
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered()) {
+            lit = k+1;
+            ImGui::SetTooltip("%s: choose the way the run takes", name);
+        }
+        ImGui::PopID();
+    }
 }
 
 static void FlightInspector(PortFlight &f, float em, ImVec4 accent, ImVec4 muted)
 {
     if (f.map) FlightNavigator(f, em, accent, muted);
     ImGui::Spacing();
-    ImGui::TextColored(muted, "CAMERA");
+    ImGui::TextColored(muted, "Camera");
     ImGui::SameLine();
     char angles[48];
     SDL_snprintf(angles, sizeof(angles), "Yaw %.0f°    Pitch %.0f°", f.yaw * 57.29578f, -f.pitch * 57.29578f);
@@ -2421,9 +3210,9 @@ static bool Transport(int direction, bool key, bool playing, const char *hint)
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     float x = (a.x+b.x)/2, y = (a.y+b.y)/2, r = em*.36f;
     ImDrawList *d = ImGui::GetWindowDrawList();
-    ImU32 ink = direction ? IM_COL32(213,220,232,255) : IM_COL32(15,25,37,255);
+    ImU32 ink = keyline;
     if (hover || !direction)
-        d->AddRectFilled(a,b,direction ? IM_COL32(66,73,84,255) : hover ? IM_COL32(144,204,255,255) : IM_COL32(106,183,255,255),em*.22f);
+        d->AddRectFilled(a,b,direction ? burgundy : hover ? burgundyLit : burgundy);
     if (direction == 0 && playing) {
         for (int i : {-1, 1}) d->AddRectFilled({x+i*r*.48f-r*.23f,y-r},{x+i*r*.48f+r*.23f,y+r},ink);
     } else {
@@ -2468,10 +3257,10 @@ static void FlightTimeline(FlightStudio &s, float em)
     char label[32];
     SDL_snprintf(label,sizeof(label),"%.2gx",s.speed);
     ImGui::SetNextItemWidth(em*5.5f);
-    if (ImGui::BeginCombo("##rate",label)) {
+    if (BeginDropdown("##rate",label)) {
         for (double rate : {.1,.25,.5,1.,2.}) {
             SDL_snprintf(label,sizeof(label),"%.2gx",rate);
-            if (ImGui::Selectable(label,s.speed == rate)) s.speed = rate;
+            if (Option(label,s.speed == rate)) s.speed = rate;
         }
         ImGui::EndCombo();
     }
@@ -2483,7 +3272,7 @@ static void FlightTimeline(FlightStudio &s, float em)
     float row = (bottom-top-em*2.5f)/3;
     if (right <= left || row < 1) return;
     ImGui::InvisibleButton("##scrub",{right-origin.x+em, bottom-top});
-    const ImU32 playhead = IM_COL32(104,187,255,255), key = IM_COL32(255,192,96,255);
+    const ImU32 playhead = keyline, key = ImGui::GetColorU32(gold);
     auto x = [&](double frame) { return left+(right-left)*(float)(frame/s.length); };
     float mouse = ImGui::GetMousePos().x;
     double target = SDL_round(SDL_clamp((mouse-left)/(right-left),0.f,1.f)*(double)s.length);
@@ -2503,10 +3292,10 @@ static void FlightTimeline(FlightStudio &s, float em)
         if (snap >= 0) ImGui::SetTooltip("Key %d    Frame %d    %.2f s",snap+1,s.keys[snap],s.keys[snap]/30.);
         else ImGui::SetTooltip("Frame %.0f    %.2f s",target,target/30.);
     }
-    ImU32 muted = IM_COL32(155,166,183,255);
+    const ImU32 muted = steel;
     for (int i=0; i<3; ++i) {
         float y = top+2.5f*em+i*row;
-        d->AddRectFilled({left,y},{right,y+row-1},IM_COL32(34,39,47,255));
+        d->AddRectFilled({left,y},{right,y+row-1},raised);
         d->AddText({origin.x+em*.35f,y+row*.5f-em*.5f},muted,i == 0 ? (s.material ? "Material" : "Position") : i == 1 ? "Rotation" : "Visibility");
     }
     double step = 1;
@@ -2530,7 +3319,7 @@ static void FlightTimeline(FlightStudio &s, float em)
                 for (int i=0; i<s.count; i++) {
                     float a=x(s.keys[i]), b=i+1<s.count ? x(s.keys[i+1]) : right;
                     bool here = s.frame >= s.keys[i] && (i+1 == s.count || s.frame < s.keys[i+1]);
-                    d->AddRectFilled({a,y+2},{b-1,y+row-3},here ? IM_COL32(53,118,179,255) : IM_COL32(56,68,83,255));
+                    d->AddRectFilled({a,y+2},{b-1,y+row-3},here ? burgundyLit : petrol);
                     if (b-a > em*2) {
                         SDL_snprintf(label,sizeof(label),"%d",i+1);
                         d->AddText({a+em*.4f,y+row*.5f-em*.5f},IM_COL32_WHITE,label);
@@ -2564,7 +3353,7 @@ static void FlightTimeline(FlightStudio &s, float em)
         d->AddText({origin.x+em*.35f,top+1.32f*em},muted,"Keys");
         for (int i=0; i<s.count; ++i) {
             float px=x(s.keys[i]), y=top+em*1.82f,r=em*.34f;
-            d->AddLine({px,y},{px,bottom},IM_COL32(255,192,96,54));
+            d->AddLine({px,y},{px,bottom},IM_COL32(244,180,40,54));
             d->AddQuadFilled({px-r,y},{px,y-r},{px+r,y},{px,y+r},key);
         }
     }
@@ -2614,7 +3403,10 @@ static void FlightStudioView(PortFlight &f, const ImGuiViewport *v, float em, fl
         ImGui::SetNextWindowPos({ImGui::GetItemRectMin().x,v->Pos.y+bar});
         ImGui::SetNextWindowSize({em*23,0});
         ImGui::SetNextWindowSizeConstraints({0,0},{em*23,height*.67f});
-        if (ImGui::BeginPopup("##clips")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {style.WindowPadding.x, SDL_roundf(style.WindowPadding.y)});
+        const bool clips = ImGui::BeginPopup("##clips");
+        ImGui::PopStyleVar();
+        if (clips) {
             if (f.clipCount > 10) {
                 ImGui::SetNextItemWidth(-1);
                 ImGui::InputTextWithHint("##filter", "Filter by object, lap or section", filter, sizeof(filter));
@@ -2685,21 +3477,21 @@ static void FlightStudioView(PortFlight &f, const ImGuiViewport *v, float em, fl
         };
         for (int i=1; i<FLIGHT_SAMPLES; ++i) {
             if (s.route[i-1][2] > 16 && s.route[i][2] > 16)
-                d->AddLine(project(i-1),project(i),IM_COL32(137,194,251,170),em*.12f);
+                d->AddLine(project(i-1),project(i),IM_COL32(248,248,248,150),em*.12f);
         }
         for (int i=0; i<s.count; ++i) {
             int at = SDL_clamp((int)SDL_round(s.keys[i]*(FLIGHT_SAMPLES-1.)/s.length),0,FLIGHT_SAMPLES-1);
             if (s.route[at][2] > 16)
-                d->AddCircleFilled(project(at),em*.25f,IM_COL32(255,192,96,255));
+                d->AddCircleFilled(project(at),em*.25f,ImGui::GetColorU32(gold));
         }
         if (s.route[FLIGHT_SAMPLES][2] > 16)
             d->AddCircle(project(FLIGHT_SAMPLES),em*.5f,IM_COL32(240,246,255,240),0,em*.1f);
     }
     float x=v->Pos.x+em*1.35f;
-    ImU32 grey=IM_COL32(183,193,208,255);
+    const ImU32 grey = steel;
     d->AddText({x,top+em},IM_COL32_WHITE,*s.motion ? s.motion : "Static mesh");
     if (*s.trigger) d->AddText({x,top+em*2.45f},grey,s.trigger);
-    if (!s.pose.visible) d->AddText({x,top+em*4},IM_COL32(255,192,96,255),"Hidden at this frame");
+    if (!s.pose.visible) d->AddText({x,top+em*4},ImGui::GetColorU32(gold),"Hidden at this frame");
     d->AddText({x,bottom-2*em},grey,"Drag  Orbit    Middle  Pan    Wheel  Zoom    WASD  Move    P  Pixels    Esc  Track");
     if (s.length > 0 && width > 58*em)
         d->AddText({v->Pos.x+width-20*em,bottom-2*em},grey,"Space  Play / pause     Left / right  Step");
@@ -2934,6 +3726,8 @@ static void FlightPixels(PortFlight &f, const ImGuiViewport *v, float em, ImVec4
         ? m.x+em : m.x-em-lensWidth;
     const float ty = SDL_max(v->Pos.y, SDL_min(m.y+em, v->Pos.y+v->Size.y-below-lensHeight));
     ImGui::SetNextWindowPos({SDL_clamp(tx,v->Pos.x,SDL_max(v->Pos.x,v->Pos.x+v->Size.x-lensWidth)),ty});
+    // Reserve the widest RGB readout before drawing it, even on a single bright pixel.
+    ImGui::SetNextWindowSize({lensWidth, 0});
     ImGui::BeginTooltip();
     ImVec2 start=ImGui::GetCursorScreenPos();
     ImDrawList *glass=ImGui::GetWindowDrawList();
@@ -2953,28 +3747,22 @@ static void FlightViewport(void)
 {
     PortFlight &f = portFlight;
     const ImGuiViewport *v = ImGui::GetMainViewport();
-    ImGui::PushFont(viewportFont, SDL_min(15.f, v->Size.x/(50*ImGui::GetIO().FontGlobalScale)));
-    const ImVec4 accent(.41f, .72f, 1.f, 1), muted(.60f, .65f, .71f, 1);
+    ImGui::PushFont(consoleFont, SDL_min(16.f, v->Size.x/(47*ImGui::GetIO().FontGlobalScale)));
+    const ImVec4 accent = gold, muted = steelText;
     const float em = ImGui::GetFontSize(), bar = SDL_ceilf(em * 2.9f), width = v->Size.x;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(.85f*em, .58f*em));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(.6f*em, .32f*em));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, .2f*em);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(.065f,.075f,.09f,.97f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.16f,.18f,.21f,1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.24f,.27f,.31f,1));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.12f,.14f,.17f,1));
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(.21f,.43f,.68f,1));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0);
     ImGui::PushStyleColor(ImGuiCol_CheckMark,accent);
     ImGui::PushStyleColor(ImGuiCol_TextDisabled,muted);
     if (f.hidden || f.studio.model) {
         if (!f.hidden) FlightStudioView(f,v,em,bar,flags,muted);
         FlightPixels(f,v,em,accent);
-        ImGui::PopStyleColor(7);
-        ImGui::PopStyleVar(5);
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(4);
         ImGui::PopFont();
         return;
     }
@@ -3024,12 +3812,12 @@ static void FlightViewport(void)
     ImGui::SameLine();
     if (ImGui::Button("Home")) f.seek = FLIGHT_HOME;
     ImGui::SameLine();
-    if (ImGui::Button("H")) f.hidden = 1;
+    if (ImGui::Button("H")) { f.hidden = 1; f.run.scrubbing = 0; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("H  /  show or hide viewport tools");
     ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.62f,.82f,1,1));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.03f,.07f,.08f,1));
+    ImGui::PushStyleColor(ImGuiCol_Button, burgundy);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, burgundyLit);
+    ImGui::PushStyleColor(ImGuiCol_Border, keyline);
     if (ImGui::Button(destination, ImVec2(returnWidth,0))) f.request = 0;
     ImGui::PopStyleColor(3);
     ImGui::End();
@@ -3050,23 +3838,18 @@ static void FlightViewport(void)
         FlightRun &r = f.run;
         if (ImGui::Button("Restart")) r.restart = 1;
         ImGui::SameLine();
-        ImGui::TextColored(accent, "LAP %02d", r.lap);
+        ImGui::TextColored(accent, "Lap %02d", r.lap);
         ImGui::SameLine();
         float progress = r.length ? (float)(100*r.distance/r.length) : 0;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - em*(r.hasFork ? 18 : 8));
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - em*8);
         if (ImGui::SliderFloat("##travel", &progress, 0, 100, "%.1f%%", ImGuiSliderFlags_NoInput))
             r.distance = r.length*progress/100.;
         r.scrubbing = ImGui::IsItemActive();
         ImGui::SameLine();
         ImGui::Text("Section %03d", f.section);
-        if (r.hasFork) {
-            ImGui::SameLine();
-            bool alternate = r.requested;
-            if (ImGui::Checkbox("Alt. route", &alternate)) r.requested = alternate;
-        }
         ImGui::TextColored(muted, "Space  Pause / resume    Right drag  Look    F  Face forward    WASD  Fly freely    R  Stop run");
     } else {
-        ImGui::TextColored(muted,"SECTION");
+        ImGui::TextColored(muted,"Section");
         ImGui::SameLine();
         int section = f.section;
         ImGui::SetNextItemWidth(width > em*48 ? width - em*32 : width - em*7);
@@ -3076,13 +3859,13 @@ static void FlightViewport(void)
             ImGui::SameLine(); ImGui::TextColored(accent,"Y"); ImGui::SameLine(); ImGui::Text("%7.0f",-f.y);
             ImGui::SameLine(); ImGui::TextColored(ImVec4(.42f,.68f,1,1),"Z"); ImGui::SameLine(); ImGui::Text("%7.0f",f.z);
         }
-        ImGui::TextColored(muted, "O  Isolate    Right drag  Look    WASD  Move    Q/E  Lift    Space  Freeze    P  Pixels    Enter  %s", destination);
+        ImGui::TextColored(muted, "O  Isolate    Right drag  Look    Middle drag  Pan    WASD  Move    Q/E  Lift    Space  Freeze    P  Pixels    Enter  %s", destination);
     }
     ImGui::End();
     FlightPicking(f, v, em, accent);
     FlightPixels(f,v,em,accent);
-    ImGui::PopStyleColor(7);
-    ImGui::PopStyleVar(5);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
     ImGui::PopFont();
 }
 
@@ -3106,6 +3889,7 @@ extern "C" void DebugUiRender(void)
     ImGui::NewFrame();
     if (portFlight.active && !consoleOpen) {
         if (!portFlight.hidden || portFlight.pixels) FlightViewport();
+        portFlight.overTools = ImGui::GetIO().WantCaptureMouse;
     } else if (portSettings.showFps) {
         FpsOverlay();
     }

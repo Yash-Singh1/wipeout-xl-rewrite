@@ -4,6 +4,7 @@
 #include "racectrl.h"
 #include "../../platform/trace.h" /* Port: lockstep test hooks */
 #include "include_asm_g8.h"
+#include "portcross.h"
 
 extern TrackData *track;
 extern short      activeShipCount;
@@ -120,6 +121,7 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
     ShipData     *ship;
     Face         *face;
     ShipData     *self;
+    int           crossed;
 
     /* The human ship this drone is measured against: the remote player when it is ahead of the local one
        (in a link race), else the local player. */
@@ -164,7 +166,8 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
             ship->speed = ship->speed + (ship->remoteMagnitude * 3);
         }
     }
-    if (!(ship->attr & FLYING)) {
+    crossed = PortCross(ship); /* Port: carried over a gap of the dressed unused track */
+    if (!crossed && !(ship->attr & FLYING)) {
         /* Steer along the track base face; overtake a ship in front if it is close and slower. */
         face = track->faces + ship->nearTrkSect->faceStart;
         while (!(face->flags & TRACK_BASE)) {
@@ -185,6 +188,7 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
             if (aheadDiff < 0) {
                 aheadGap = numTrackSections + aheadDiff;
             }
+            aheadGap = PortSectionGap(aheadGap); /* Port */
             if ((aheadGap < 0x20) && (aheadShip->moveDist < self->moveDist)) {
                 lookForWayPast(&offset, ships, shipNo, ahead);
             } else {
@@ -196,11 +200,11 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
         /* Zone: how far the drone is ahead of (+) or behind (-) the human ship, in bands of sections; 100 means
            out of range. */
         if (ship->autopilotCount == 0) {
-            zoneWindow = humanSectionGap + 79;
             if (((short)numTrackSections / 2) < (short)humanSectionGap) {
                 humanSectionGap -= numTrackSections;
-                zoneWindow = humanSectionGap + 79;
             }
+            humanSectionGap = PortSectionGap(humanSectionGap); /* Port */
+            zoneWindow = humanSectionGap + 79;
             zone = 100;
             if ((u_short)zoneWindow < 163) {
                 if ((u_short)(humanSectionGap - 41) < 40) {
@@ -240,7 +244,7 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
                     if ((short)packDiff < 0) {
                         packGap = numTrackSections + packDiff;
                     }
-                    if ((u_short)(packGap - 1) < 39) {
+                    if ((u_short)(PortSectionGap(packGap) - 1) < 39) { /* Port */
                         blocked = 1;
                     }
                 }
@@ -343,6 +347,15 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
         /* Target velocity along the track, bled off by turning, then the pull towards the racing line. */
         nextSection = section->nextSection.ptr;
         nearSect = ship->nearTrkSect;
+        if (PortNewTrackDressed()) { /* Port: aim no further than the lip of a gap */
+            TrackSection *lip = nearSect;
+
+            for (i = 0; i < 4 && !(lip->flags & TRACK_JUMP); i++) lip = lip->nextSection.ptr;
+            if (lip->flags & TRACK_JUMP) {
+                section = lip->prevSection.ptr;
+                nextSection = lip;
+            }
+        }
         ship->speed -= abs(ship->speed * PAL_SPEED_INV(ship->vhdg)) >> 14;
         ship->speed -= abs(ship->speed * PAL_SPEED_INV(ship->vpitch)) >> 14;
         section = ship->nearTrkSect;
@@ -353,6 +366,11 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
             targetVector.vx = ship->nearTrkSect->centre.vx - ship->nearTrkSect->prevSection.ptr->centre.vx;
             targetVector.vy = ship->nearTrkSect->centre.vy - ship->nearTrkSect->prevSection.ptr->centre.vy;
             targetVector.vz = ship->nearTrkSect->centre.vz - ship->nearTrkSect->prevSection.ptr->centre.vz;
+            if ((nearSect->prevSection.ptr->flags & TRACK_JUMP) && PortNewTrackDressed()) { /* Port: too far back */
+                targetVector.vx = nearSect->nextSection.ptr->centre.vx - nearSect->centre.vx;
+                targetVector.vy = nearSect->nextSection.ptr->centre.vy - nearSect->centre.vy;
+                targetVector.vz = nearSect->nextSection.ptr->centre.vz - nearSect->centre.vz;
+            }
         } else {
             targetVector.vx = nextSection->centre.vx - section->centre.vx;
             targetVector.vy = nextSection->centre.vy - section->centre.vy;
@@ -381,11 +399,11 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
         /* Speed-up pads boost the drone when it drives over them on the matching side. */
         calcMyXPos(ships, shipNo, &lateral, &along);
         if ((face->flags & SPEED_UP) && (lateral < 0)) {
-            ship->speed = ship->speed + speedBonus.value[shipClassIndex];
+            ship->speed = ship->speed + PortPadPush(speedBonus.value[shipClassIndex]); /* Port */
         }
         face++;
         if ((face->flags & SPEED_UP) && (lateral > 0)) {
-            ship->speed = ship->speed + speedBonus.value[shipClassIndex];
+            ship->speed = ship->speed + PortPadPush(speedBonus.value[shipClassIndex]); /* Port */
         }
         facePoint.vx = track->vertices[face->vertex[0]].vx;
         facePoint.vy = track->vertices[face->vertex[0]].vy;
@@ -439,7 +457,7 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
                 ship->attr |= DIRECTION;
             }
         }
-    } else {
+    } else if (!crossed) {
         section = ship->nearTrkSect->nextSection.ptr->nextSection.ptr;
         nextSection = section->nextSection.ptr;
         moveDownCentre(&offset, humanShip, face, shipNo);
@@ -472,12 +490,14 @@ void UpdateDroneShip(ShipData *ships, Object **shipShapes, int shipNo, WeaponDat
         }
         ship->hdg += ship->vhdg >> 4;
     }
-    ship->vpivot.vx -= ship->vpivot.vx >> 3;
-    ship->vpivot.vy -= ship->vpivot.vy >> 3;
-    ship->vpivot.vz -= ship->vpivot.vz >> 3;
-    ship->ppivot.vx += ship->vpivot.vx >> 6;
-    ship->ppivot.vy += ship->vpivot.vy >> 6;
-    ship->ppivot.vz += ship->vpivot.vz >> 6;
+    if (!crossed) {
+        ship->vpivot.vx -= ship->vpivot.vx >> 3;
+        ship->vpivot.vy -= ship->vpivot.vy >> 3;
+        ship->vpivot.vz -= ship->vpivot.vz >> 3;
+        ship->ppivot.vx += ship->vpivot.vx >> 6;
+        ship->ppivot.vy += ship->vpivot.vy >> 6;
+        ship->ppivot.vz += ship->vpivot.vz >> 6;
+    }
     if (ship->attr & ELECTROED) {
         ship->ppivot.vx += (newRand() - 0x4000) % 20;
         ship->ppivot.vy += (newRand() - 0x4000) % 20;

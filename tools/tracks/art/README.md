@@ -1,4 +1,4 @@
-The built-in image generator produced the two source atlases. The track builder samples these into the game's indexed textures. The geometry, course markings, signage and orbital sky are built in code.
+The built-in image generator produced the four source atlases. The track builder samples these into the game's indexed textures. The geometry, course markings, signage and orbital sky are built in code.
 
 ## horizons.png
 
@@ -16,4 +16,22 @@ Row one: [white quilted space station thermal blanket with pipes and fasteners a
 Row two: [elegant golden limestone facade with three tall recessed renaissance arch windows, balustrades and carved reliefs] [aged blue-green patinated bronze thin vertical flutes of a dome roof] [rough vertical warm buff limestone cliff streaked with hanging green vines] [dense lush green broadleaf rainforest canopy from above, deep shadows].
 Row three: [dark Japanese dockside high-rise office building facade at night with many lit and unlit square windows, gold and white] [rusty red corrugated steel cargo container side with frame] [dark grey poured concrete with rust streaks, bolts, horizontal seams] [heavy dark red painted steel lattice trussing with black negative space].
 Row four: [vertical fractured black basalt rock cliff with frost at top] [smoldering black ropy volcanic lava surface with fine jagged glowing orange cracks] [rich ivory sci-fi retro art deco cladding with horizontal bands of dark ventilation slots, beveled edges] [dark rust red sci-fi skyscraper from a distance containing 20 rows of black horizontal ribbons and tiny warm white lights].
+Flat material scans. No symbols, no outer frame, exact grid.
+
+The second pair dresses the Unnamed Track.
+
+## horizons2.jpg
+
+Generate a wide texture atlas for original late 1990s low-poly racing game environments. Exactly THREE independent panoramic hand-painted skybox backgrounds stacked vertically edge to edge, each a very wide thin horizontal strip of exactly one third the total height. Full bleed, zero gutters, no borders, no dividing lines. Each is a different distant environment with a LEVEL horizon about 65% down WITHIN each strip, extremely wide field of view, distant atmospheric perspective. Gorgeous moody traditional analog gouache matte painting with strong broad masses in light and shade, intricate tiny highlights, grainy and tactile. No foreground, no roads, no typography, no characters, no vehicles.
+TOP THIRD: high Mojave desert at late afternoon. Flat-topped red sandstone mesas and buttes on the horizon, a few very distant white retro-futuristic spaceport launch towers and radar dishes, flat ochre desert plain below, deep turquoise sky fading to warm peach at the horizon with long thin cirrus clouds.
+MIDDLE THIRD: deep underwater ocean vista. Shafts of turquoise sunlight slanting down from a bright rippling surface at the top, silhouettes of distant coral pinnacles and kelp forests fading into blue haze, a sandy seabed with dark rocks at the bottom, rich cyan to deep navy palette.
+BOTTOM THIRD: arctic polar night. Green and violet aurora curtains rippling across a starry indigo sky above jagged snow-covered Svalbard mountains and blue glacier fronts, a frozen fjord with ice floes below, a few tiny warm lights of a distant research station.
+
+## surfaces2.jpg
+
+One square texture atlas, exactly 4 by 4 uniform grid of 16 equally sized SQUARE hand-painted seamless video game material textures. No border or gaps, no margins. Each tile is an orthographic straight-on flat texture filling every pixel of its square; no perspective, no objects in front. Beautiful work of a professional 1997 PlayStation racing game environmental texture artist, realistic grime and detail painted into surfaces, deep occlusion shadows, chunky legible highlights and clear shapes. No type, no letters, no numbers. Left to right, row by row:
+Row one: [1960s airport terminal interior wall, white and teal mosaic tiles with a chrome trim band] [mid-century airport facade of tall tinted bronze glass panes in white concrete mullions] [layered red and ochre desert sandstone cliff with horizontal strata] [brushed aluminium airliner fuselage skin with rivet rows and one row of small oval windows].
+Row two: [sun-bleached desert sand with wind ripples seen from above] [cracked pale grey airport runway concrete slabs with oil stains] [white 1970s molded plastic wall panels with rounded inset squares and an orange stripe] [dark control room wall of small glowing green and amber radar screens and buttons].
+Row three: [yellow painted submarine pressure hull plates with heavy bolts, rust streaks and barnacles] [dense colorful coral reef rock with pink, orange and purple corals] [dark wet underwater basalt rock with green algae] [pale rippled seabed sand with small shells seen from above].
+Row four: [translucent blue glacier ice wall with deep cracks and white frost veins] [wind-packed white snow with soft blue shadows] [red painted wooden Nordic plank wall with snow on the edges] [orange and grey insulated arctic research module panels with small frosted square windows].
 Flat material scans. No symbols, no outer frame, exact grid.

@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "discimage.h"
+#include "n64look.h"
 #include "newtracks.h"
 #include "original.h"
 #include "platform.h"
@@ -24,6 +25,7 @@
 #include "settings.h"
 #include "trackdata.h"
 #include "psx/disc.h"
+#include "psx/psx_io.h"
 #include "psyq.h" /* (LoadImage: Wipeout 64's animated scenery) */
 
 #define SECTION_BYTES 156 /* a track section record (the original's and XL's alike) */
@@ -89,9 +91,10 @@ static const char *const n64Models[] = {"klies", "qoron", "sokana", "dyroness", 
 static const GateSeconds n64Gates[] = {{{12, 12, 13}}, {{18, 19, 18}}, {{18, 21, 20}}, {{12, 15, 15}},
                                        {{18, 18, 20}}, {{16, 15, 17}}, {{17, 19, 19}}}; /* (raced at Rapier) */
 
-/* The guests the class menu offers: the port's own tracks (newtracks.c), the original's the source has, then
-   Wipeout 64's. */
-enum { FROM_ORIGINAL, FROM_64, FROM_NEW };
+/* The guests: the original's tracks the source has, Wipeout 64's, then the port's own (newtracks.c), last so that
+   offering them in the menus or not moves no other. After them the one XL's disc has and never races (ReadUnused),
+   for the track viewer alone. */
+enum { FROM_ORIGINAL, FROM_64, FROM_NEW, FROM_XL };
 typedef struct Guest {
     int from;
     int track;                  /* an index of originals[], or of wads[], or NewTrackOf's */
@@ -100,8 +103,11 @@ typedef struct Guest {
     int startLine;              /* in XL's section numbers */
     int skyY;
 } Guest;
-static Guest guests[NEW_TRACK_LIMIT + ORIGINALS + MAX_WADS];
-static int guestCount;
+static Guest guests[NEW_TRACK_LIMIT + ORIGINALS + MAX_WADS + 1];
+static int guestCount;          /* the discs' */
+static int newCount;            /* ... then the port's own, once something has asked for them */
+static int unusedCount;         /* ... and XL's unused one, 0 or 1 */
+static int newAsked;
 static int chosen = -1;         /* the track raced, an index of guests[], or -1 */
 
 /* The files made for the chosen track, as the game asks for them in Talon's Reach's folder. */
@@ -118,6 +124,11 @@ static size_t markerModelSize, markerTexturesSize;
 #define MODELS_NAME "\\origtrk.prm"
 static uint8_t *modelsFile;
 static size_t modelsSize;
+/* ... and the port's own tracks', a file apart (at the last of the virtual sectors): the menus load it when they
+   first offer them */
+#define NEW_MODELS_NAME "\\newtrk.prm"
+static uint8_t *newModelsFile;
+static size_t newModelsSize;
 /* ... and its track menu's pictures of its circuits (its textures/track.cmp), asked for as PICTURES_NAME: read at
    the virtual sector after the models */
 #define PICTURES_NAME "\\origpics.cmp"
@@ -126,6 +137,7 @@ static size_t picturesSize;
 static int builtFor = -1;
 static int libraryTextures;     /* the TIMs of the built track's library.cmp (its surface's textures) */
 static void ListGuests(void);
+static uint32_t Le32(const uint8_t *p);
 #define VIRTUAL_LOC 0x40000000  /* the sectors the files are read at: beyond any disc */
 #define VIRTUAL_SPAN 0x10000    /* ... 128 MB apart */
 
@@ -351,23 +363,16 @@ static uint8_t *Wipeout64Models(size_t *size)
     return out ? models : (SDL_free(models), NULL);
 }
 
-/* The menus' guest track models (MODELS_NAME): the port's own tracks', the original's, then Wipeout 64's. */
+/* The menus' guest track models (MODELS_NAME): the original's, then Wipeout 64's. */
 static uint8_t *MenuModels(size_t *size)
 {
-    size_t sizes[2] = {0, 0}, total = 0, at = 0;
+    size_t sizes[2] = {0, 0}, at = 0;
     uint8_t *others[2], *all;
     int i;
 
     others[0] = presentCount ? OriginalModels(&sizes[0]) : NULL;
     others[1] = Wipeout64Models(&sizes[1]);
-    for (i = 0; i < NewTrackCount(); i++) {
-        total += NewTrackOf(i)->sizes[TRACK_MENU_MODEL];
-    }
-    all = SDL_malloc(total + sizes[0] + sizes[1] + 1);
-    for (i = 0; i < NewTrackCount(); i++) {
-        memcpy(all + at, NewTrackOf(i)->parts[TRACK_MENU_MODEL], NewTrackOf(i)->sizes[TRACK_MENU_MODEL]);
-        at += NewTrackOf(i)->sizes[TRACK_MENU_MODEL];
-    }
+    all = SDL_malloc(sizes[0] + sizes[1] + 1);
     for (i = 0; i < 2; i++) {
         if (others[i]) {
             memcpy(all + at, others[i], sizes[i]);
@@ -521,7 +526,58 @@ const char *PortOriginalSource(void)
 
 static void Wipeout64Guests(void);
 
-/* The guests: the port's own, the original's tracks the source has, in the original's order, then Wipeout 64's. */
+static void AddNew(int at, int track)
+{
+    const NewTrack *t = NewTrackOf(track);
+
+    guests[at] = (Guest){FROM_NEW, track, t->name, t->shipClass, t->startLine, t->skyY};
+}
+
+/* XL's unused track: the disc's ninth, track04, which its tools and files call bonus. The loop is finished, but every
+   face has the first of Talon's Reach's tiles, and it was never given checkpoints, a start line or a place in the menus. */
+static uint8_t *ReadUnused(size_t *size)
+{
+    const Disc *game = PsxIoDisc();
+    int32_t lba;
+    uint32_t length;
+    uint8_t *wad;
+
+    if (!game || !DiscFindFile(game, "\\WIPEOUT2\\TRACK04\\TRACK.WAD", &lba, &length)) {
+        return NULL;
+    }
+    wad = SDL_malloc(((size_t)length + 2047) / 2048 * 2048);
+    if (!wad || !DiscReadData(game, lba, (int)((length + 2047) / 2048), wad)) {
+        SDL_free(wad);
+        return NULL;
+    }
+    *size = length;
+    return wad;
+}
+
+static int DressFits(const NewTrack *t);
+
+static void ListNew(void)
+{
+    size_t size;
+    uint8_t *unused = newAsked ? ReadUnused(&size) : NULL;
+    int i;
+
+    newCount = 0;
+    for (i = 0; newAsked && i < NewTrackCount(); i++) {
+        if (NewTrackOf(i)->dressed && !(unused && DressFits(NewTrackOf(i)))) {
+            fprintf(stderr, "track %s: this disc has not the unused track it dresses\n", NewTrackOf(i)->name);
+            continue;
+        }
+        AddNew(guestCount + newCount++, i);
+    }
+    unusedCount = unused != NULL;
+    if (unused) {
+        guests[guestCount + newCount] = (Guest){FROM_XL, 0, "UNNAMED TRACK", 1, 16, 0};
+    }
+    SDL_free(unused);
+}
+
+/* The guests: the original's tracks the source has, in the original's order, Wipeout 64's, then the port's own. */
 static void ListGuests(void)
 {
     int i;
@@ -533,11 +589,6 @@ static void ListGuests(void)
     modelsFile = NULL;
     SDL_free(picturesFile);
     picturesFile = NULL;
-    for (i = 0; i < NewTrackCount(); i++) {
-        const NewTrack *t = NewTrackOf(i);
-
-        guests[guestCount++] = (Guest){FROM_NEW, i, t->name, t->shipClass, t->startLine, t->skyY};
-    }
     for (i = 0; i < ORIGINALS; i++) {
         if (present[i]) {
             Guest *g = &guests[guestCount++];
@@ -551,6 +602,7 @@ static void ListGuests(void)
         }
     }
     Wipeout64Guests();
+    ListNew();
 }
 
 /* The settings' copies (or the tests': WIPEOUT_ORIGINAL, WIPEOUT_64; their hidden runs read no settings),
@@ -565,7 +617,6 @@ static void OpenSettings(void)
         return;
     }
     tried = 1;
-    ListGuests(); /* (the port's own, with neither copy) */
     path = SDL_getenv("WIPEOUT_ORIGINAL");
     if (!path && !portConfig.hidden) {
         path = portSettings.originalPath;
@@ -588,16 +639,41 @@ int PortOriginalTrackCount(void)
     return guestCount;
 }
 
-/* The port's own tracks: the first of the guests. */
-int PortNewTrackCount(void)
+/* The port's own tracks: the last of the guests. */
+int PortNewTrackTotal(void)
 {
     OpenSettings();
-    return NewTrackCount();
+    if (!newAsked) {
+        newAsked = 1;
+        ListNew();
+    }
+    return newCount;
+}
+
+int PortUnusedTrack(void)
+{
+    PortNewTrackTotal();
+    return unusedCount ? guestCount + newCount : -1;
+}
+
+int PortOriginalTrackIsXl(void)
+{
+    return chosen >= 0 && guests[chosen].from == FROM_XL;
+}
+
+int PortNewTrackCount(void)
+{
+    return NewTracksOffered() ? PortNewTrackTotal() : 0;
 }
 
 int PortOriginalTrackIsNew(void)
 {
     return chosen >= 0 && guests[chosen].from == FROM_NEW;
+}
+
+int PortNewTrackDressed(void)
+{
+    return PortOriginalTrackIsNew() && NewTrackOf(guests[chosen].track)->dressed;
 }
 
 /* Of the track chosen, one of the port's own: the two sections its pit lane leaves the road from (which: 0, 1), its
@@ -635,7 +711,7 @@ int PortOriginalFoundCount(void)
 
 const char *PortOriginalTrackName(int index)
 {
-    return index >= 0 && index < guestCount ? guests[index].name : "";
+    return index >= 0 && index < guestCount + newCount + unusedCount ? guests[index].name : "";
 }
 
 int PortOriginalHasModels(void)
@@ -645,6 +721,26 @@ int PortOriginalHasModels(void)
         modelsFile = MenuModels(&modelsSize);
     }
     return modelsFile != NULL;
+}
+
+int PortNewHasModels(void)
+{
+    int i, count = PortNewTrackCount();
+    size_t total = 0;
+
+    if (!newModelsFile && count) {
+        for (i = 0; i < count; i++) {
+            total += NewTrackOf(guests[guestCount + i].track)->sizes[TRACK_MENU_MODEL];
+        }
+        newModelsFile = SDL_malloc(total);
+        for (i = 0; i < count; i++) {
+            const NewTrack *t = NewTrackOf(guests[guestCount + i].track);
+
+            memcpy(newModelsFile + newModelsSize, t->parts[TRACK_MENU_MODEL], t->sizes[TRACK_MENU_MODEL]);
+            newModelsSize += t->sizes[TRACK_MENU_MODEL];
+        }
+    }
+    return newModelsFile != NULL;
 }
 
 static uint8_t *MakePictures(size_t *size);
@@ -666,7 +762,7 @@ int PortOriginalTrackPicture(int index)
 
 const char *PortOriginalTrackModel(int index)
 {
-    if (index < 0 || index >= guestCount) {
+    if (index < 0 || index >= guestCount + newCount + unusedCount) {
         return NULL;
     }
     if (guests[index].from == FROM_NEW) {
@@ -675,22 +771,25 @@ const char *PortOriginalTrackModel(int index)
     if (guests[index].from == FROM_64) {
         return guests[index].track < (int)SDL_arraysize(n64Models) ? n64Models[guests[index].track] : NULL;
     }
-    return originals[guests[index].track].model;
+    return guests[index].from == FROM_XL ? "bonus" : originals[guests[index].track].model;
 }
 
 const char *PortOriginalTrackGame(int index)
 {
-    return index >= 0 && index < guestCount && guests[index].from == FROM_64 ? "WIPEOUT 64" : "THE ORIGINAL WIPEOUT";
+    if (index < 0 || index >= guestCount + newCount + unusedCount) {
+        return "";
+    }
+    return guests[index].from == FROM_64 ? "WIPEOUT 64" : guests[index].from == FROM_XL ? "WIPEOUT XL" : "THE ORIGINAL WIPEOUT";
 }
 
 int PortOriginalTrackClass(int index)
 {
-    return index >= 0 && index < guestCount ? guests[index].shipClass : 1;
+    return index >= 0 && index < guestCount + newCount + unusedCount ? guests[index].shipClass : 1;
 }
 
 void PortOriginalTrackSelect(int index)
 {
-    chosen = index >= 0 && index < guestCount ? index : -1;
+    chosen = index >= 0 && index < guestCount + newCount + unusedCount ? index : -1;
 }
 
 int PortOriginalTrack(void)
@@ -701,6 +800,11 @@ int PortOriginalTrack(void)
 int PortOriginalTrackIs64(void)
 {
     return chosen >= 0 && guests[chosen].from == FROM_64;
+}
+
+int PortOriginal64Index(void)
+{
+    return PortOriginalTrackIs64() ? guests[chosen].track : -1;
 }
 
 int PortOriginalStartLine(void)
@@ -782,7 +886,9 @@ static uint8_t *MakeCheckpoints(size_t *size)
 {
     const Guest *guest = &guests[chosen];
     static const GateSeconds unknown = {{18, 18, 18}}; /* (a cartridge with more tracks than Wipeout 64's own) */
-    const int *seconds = guest->from != FROM_64 ? originals[guest->track].gates.seconds
+    static const GateSeconds unused = {{40, 40, 40}};  /* (XL's: a long lap, never timed) */
+    const int *seconds = guest->from == FROM_XL ? unused.seconds
+                         : guest->from != FROM_64 ? originals[guest->track].gates.seconds
                          : guest->track < (int)SDL_arraysize(n64Gates) ? n64Gates[guest->track].seconds
                          : unknown.seconds;
     uint8_t *out = SDL_calloc(1, 36);
@@ -1037,17 +1143,126 @@ static int NewParts(const NewTrack *t, uint8_t **parts, size_t *sizes)
     return 1;
 }
 
+/* XL's unused track's parts, from its own wad. Its one jump was never joined: the lip's section leads nowhere. The
+   draft the developers left beside it (bonus2.trs) has it as every other track has its jumps, so the same is done here. */
+static int UnusedParts(const char *const *names, int count, uint8_t **parts, size_t *sizes)
+{
+    size_t length, size;
+    uint8_t *wad = ReadUnused(&length), *sections;
+    int i, sectionCount;
+
+    if (!wad) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        size_t entry, at = 2 + (size_t)wad[0] * 25;
+        int found = 0;
+
+        for (entry = 0; entry < wad[0] && 2 + (entry + 1) * 25 <= length; entry++, at += size) {
+            const uint8_t *e = wad + 2 + entry * 25;
+
+            size = Le32(e + 16);
+            if (at > length || size > length - at) {
+                break;
+            }
+            if (!SDL_strncasecmp((const char *)e, names[i], 16)) {
+                sizes[i] = size;
+                parts[i] = SDL_malloc(size + 1);
+                memcpy(parts[i], wad + at, size);
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            SDL_free(wad);
+            return 0;
+        }
+    }
+    SDL_free(wad);
+    sections = parts[2];
+    sectionCount = (int)(sizes[2] / SECTION_BYTES);
+    for (i = 0; i + 1 < sectionCount; i++) {
+        uint8_t *lip = sections + (size_t)i * SECTION_BYTES, *landing = lip + SECTION_BYTES;
+
+        if (Be32(lip + 8) == -1 && Be32(landing + 4) == -1) {
+            PutBe16(lip + 8, 0);
+            PutBe16(lip + 10, i + 1);
+            PutBe16(lip + 150, Be16(lip + 150) | 1); /* TRACK_JUMP */
+            PutBe16(landing + 4, 0);
+            PutBe16(landing + 6, i);
+        }
+    }
+    return 1;
+}
+
+static const char *const wadParts[] = {"track.trv", "track.trf", "track.trs", "track.vew", "library.cmp",
+                                       "library.ttf", "scene.cmp", "sky.cmp", "scene.prm", "sky.prm"};
+enum { PARTS = (int)SDL_arraysize(wadParts) };
+
+/* FNV-1a (tools/tracks/kit/disc.py, stamp). */
+static uint32_t Stamp(const uint8_t *p, size_t size)
+{
+    uint32_t h = 0x811C9DC5u;
+    size_t i;
+
+    for (i = 0; i < size; i++) h = (h ^ p[i]) * 0x01000193u;
+    return h;
+}
+
+/* Puts a dress on the unused track's road (parts 0 to 3): its faces in the dress's order, each within its own section,
+   with the dress's tiles, flags and colours. No corner moves. */
+static int Dress(const NewTrack *t, uint8_t **parts, size_t *sizes)
+{
+    const uint8_t *stamp = t->parts[TRACK_TRV], *dress = t->parts[TRACK_TRF];
+    size_t faces = sizes[1] / FACE_BYTES, sections = sizes[2] / SECTION_BYTES, i, k;
+    uint8_t *out;
+
+    if (Stamp(parts[0], sizes[0]) != Le32(stamp + 8) || Stamp(parts[1], sizes[1]) != Le32(stamp + 12) ||
+        t->sizes[TRACK_TRF] != faces * DRESS_FACE_BYTES || t->sizes[TRACK_TRS] != sections * 2) return 0;
+    out = SDL_malloc(sizes[1] + 1);
+    for (i = 0; i < sections; i++) {
+        uint8_t *s = parts[2] + i * SECTION_BYTES;
+        size_t first = Be16(s + 142), count = Be16(s + 144);
+
+        for (k = first; k < first + count; k++) {
+            const uint8_t *d = dress + k * DRESS_FACE_BYTES;
+            size_t from = k < faces ? (size_t)(d[0] | d[1] << 8) : 0;
+
+            if (k >= faces || from < first || from >= first + count) {
+                SDL_free(out);
+                return 0;
+            }
+            memcpy(out + k * FACE_BYTES, parts[1] + from * FACE_BYTES, 14);
+            memcpy(out + k * FACE_BYTES + 14, d + 2, 5);
+            out[k * FACE_BYTES + 19] = 0;
+        }
+        PutBe16(s + 146, t->parts[TRACK_TRS][i * 2] | t->parts[TRACK_TRS][i * 2 + 1] << 8);
+        PutBe16(s + 152, (int)i);
+    }
+    SDL_free(parts[1]);
+    parts[1] = out;
+    return 1;
+}
+
+static int DressFits(const NewTrack *t)
+{
+    uint8_t *parts[4] = {0};
+    size_t sizes[4] = {0};
+    int i, fits = UnusedParts(wadParts, 4, parts, sizes) && Dress(t, parts, sizes);
+
+    for (i = 0; i < 4; i++) SDL_free(parts[i]);
+    return fits;
+}
+
 static int Build(void)
 {
-    static const char *const wadParts[] = {"track.trv", "track.trf", "track.trs", "track.vew", "library.cmp",
-                                           "library.ttf", "scene.cmp", "sky.cmp", "scene.prm", "sky.prm"};
-    enum { PARTS = (int)SDL_arraysize(wadParts) };
     uint8_t *parts[PARTS] = {0};
     size_t sizes[PARTS] = {0}, total;
     const Guest *guest = &guests[chosen];
     int from64 = guest->from == FROM_64;
     const NewTrack *own = guest->from == FROM_NEW ? NewTrackOf(guest->track) : NULL;
-    int folderNumber = from64 || own ? 0 : originals[guest->track].folder, i, sectionCount, ok = 1;
+    int fromXl = guest->from == FROM_XL; /* (its parts are XL's already, but for the files never made) */
+    int folderNumber = from64 || fromXl || own ? 0 : originals[guest->track].folder, i, sectionCount, ok = 1;
     uint8_t *wad, *at;
 
     if (builtFor == chosen) {
@@ -1056,6 +1271,15 @@ static int Build(void)
     FreeFiles();
     if (own) {
         ok = NewParts(own, parts, sizes);
+        if (ok && own->dressed) {
+            for (i = 0; i < 4; i++) {
+                SDL_free(parts[i]);
+                parts[i] = NULL;
+            }
+            ok = UnusedParts(wadParts, 4, parts, sizes) && Dress(own, parts, sizes);
+        }
+    } else if (fromXl) {
+        ok = UnusedParts(wadParts, PARTS, parts, sizes);
     } else if (from64) {
         ok = Wipeout64Parts(guest->track, parts, sizes);
     } else {
@@ -1076,7 +1300,7 @@ static int Build(void)
     if (ok && !parts[3]) {
         parts[3] = MakeViewLists(parts[2], sectionCount, &sizes[3]);
     }
-    if (ok && !from64 && !own) {
+    if (ok && !from64 && !fromXl && !own) {
         int paletteSlot = 0;
 
         for (i = 6; i <= 7; i++) {
@@ -1095,7 +1319,7 @@ static int Build(void)
     if (ok) {
         /* XL's two bytes after the original's section record (bump, snow): none (Wipeout 64's records are
            XL's) */
-        for (i = 0; i < sectionCount && !from64 && !own; i++) {
+        for (i = 0; i < sectionCount && !from64 && !fromXl && !own; i++) {
             parts[2][(size_t)i * SECTION_BYTES + 154] = 0;
             parts[2][(size_t)i * SECTION_BYTES + 155] = 0;
         }
@@ -1349,7 +1573,6 @@ static uint8_t *Relocate(const uint8_t *cmp, size_t length, int *paletteSlot, si
 /* The original's pictures of its circuits (textures/track.cmp: seven 128x74 TIMs of 256 colours, in its circuits'
    order) for the class menu, in the second half of video memory where nothing else is during the menus: the
    images three to a texture page from x 640, the palettes below the last. */
-static uint32_t Le32(const uint8_t *p);
 
 static uint8_t *MakePictures(size_t *size)
 {
@@ -1419,6 +1642,14 @@ int PortOriginalFileInfo(const char *pathname, int *loc, int *size)
         *size = (int)modelsSize;
         return 1;
     }
+    if (SDL_strcasestr(pathname, NEW_MODELS_NAME)) {
+        if (!PortNewHasModels()) {
+            return 0;
+        }
+        *loc = VIRTUAL_LOC + (FILES + 4) * VIRTUAL_SPAN;
+        *size = (int)newModelsSize;
+        return 1;
+    }
     if (SDL_strcasestr(pathname, PICTURES_NAME)) {
         if (!PortOriginalHasPictures()) {
             return 0;
@@ -1427,7 +1658,7 @@ int PortOriginalFileInfo(const char *pathname, int *loc, int *size)
         *size = (int)picturesSize;
         return 1;
     }
-    if (chosen < 0 || !guestCount) {
+    if (chosen < 0) {
         return 0;
     }
     if (guests[chosen].from == FROM_64 &&
@@ -1462,18 +1693,19 @@ int PortOriginalRead(int loc, int sectors, void *buffer)
     int file = (loc - VIRTUAL_LOC) / VIRTUAL_SPAN, sector = (loc - VIRTUAL_LOC) % VIRTUAL_SPAN;
     size_t from, length;
 
+    const uint8_t *const others[] = {modelsFile, picturesFile, markerModel, markerTextures, newModelsFile};
+    const size_t otherSizes[] = {modelsSize, picturesSize, markerModelSize, markerTexturesSize, newModelsSize};
     const uint8_t *data;
     size_t size;
 
-    if (loc < VIRTUAL_LOC || file > FILES + 3 || (file < FILES && !files[file]) || (file == FILES && !modelsFile) ||
-        (file == FILES + 1 && !picturesFile) || (file == FILES + 2 && !markerModel) ||
-        (file == FILES + 3 && !markerTextures)) {
+    if (loc < VIRTUAL_LOC || file >= FILES + (int)SDL_arraysize(others)) {
         return 0;
     }
-    data = file == FILES + 3 ? markerTextures : file == FILES + 2 ? markerModel :
-           file == FILES + 1 ? picturesFile : file == FILES ? modelsFile : files[file];
-    size = file == FILES + 3 ? markerTexturesSize : file == FILES + 2 ? markerModelSize :
-           file == FILES + 1 ? picturesSize : file == FILES ? modelsSize : fileSizes[file];
+    data = file < FILES ? files[file] : others[file - FILES];
+    size = file < FILES ? fileSizes[file] : otherSizes[file - FILES];
+    if (!data) {
+        return 0;
+    }
     from = (size_t)sector * 2048;
     length = (size_t)sectors * 2048;
     memset(buffer, 0, length);
@@ -1491,8 +1723,7 @@ int PortOriginalRead(int loc, int sectors, void *buffer)
    sceneSin for one player, sceneMul for several), made one here, Com then Sin; the TIMs have no places in video
    memory (the N64 has none), so they get places here, in the second half of video memory, palettes too (rows
    512 on, gpu.h); the track's surface is whole 64x64 tiles where XL draws each tile from 21 pieces (4x4 near,
-   2x2 at middle distance, one far), so each tile becomes 21 TIMs, windows onto its one image; and its faces
-   mark the starting grid (0x40), behind the start line. */
+   2x2 at middle distance, one far), so each tile becomes 21 TIMs, windows onto its one image. */
 
 static const char *const parts64[] = {"track.trv", "track.trf", "track.trs", "track.vew", "library.cmp", "library.ttf",
                                       "sceneSin.cmp", "sceneMul.cmp", "sceneCom.cmp", "sky.cmp", "sceneSin.prm",
@@ -1660,9 +1891,8 @@ int PortWipeout64TrackCount(void)
     return wadCount;
 }
 
-/* A track's start line (the section after its starting grid, in XL's numbers) and sky height: none here, the
-   game places Wipeout 64's sky by the sky's model (PortOriginalPlaceSky; Wipeout 64's own heights are in its code,
-   not its data). */
+/* A track's start line, in XL's numbers: the first checkpoint after its pit lane (faces marked 0x40), which runs
+   beside the starting grid. Its sky height: none, as Wipeout 64's sky is made about the eye (Wipeout64Sky). */
 static int Wipeout64Track(int index, int *startLine, int *skyY)
 {
     size_t trsSize, trfSize, trvSize;
@@ -1677,7 +1907,7 @@ static int Wipeout64Track(int index, int *startLine, int *skyY)
     }
     numbers = SDL_malloc(sizeof(int) * (size_t)count * 2);
     Number(sections, count, numbers);
-    /* the grid's sections: those with faces marked 0x40; the line, after the last of them */
+    /* the pit lane's sections */
     for (i = 0; i < count; i++) {
         int first = (int16_t)Be16(sections + (size_t)i * SECTION_BYTES + 142);
         int n = (int16_t)Be16(sections + (size_t)i * SECTION_BYTES + 144), face, grid = 0;
@@ -1694,6 +1924,16 @@ static int Wipeout64Track(int index, int *startLine, int *skyY)
         if (numbers[count + i] && next >= 0 && next < count && !numbers[count + next]) {
             *startLine = numbers[next];
             found = 1;
+            for (int k = 0; k < count && next >= 0 && next < count; k++, next = FIELD32(next, 8)) {
+                int first = (int16_t)Be16(sections + (size_t)next * SECTION_BYTES + 142);
+                int n = (int16_t)Be16(sections + (size_t)next * SECTION_BYTES + 144), gate = 0;
+                for (int face = first; face >= 0 && face < first + n && (size_t)(face + 1) * FACE_BYTES <= trfSize; face++)
+                    gate |= (faces[(size_t)face * FACE_BYTES + 15] & 0x81) == 0x81;
+                if (gate) {
+                    *startLine = numbers[next];
+                    break;
+                }
+            }
         }
     }
     SDL_free(numbers);
@@ -2026,16 +2266,24 @@ typedef struct Animation {
 } Animation;
 static Animation animations[SDL_arraysize(effects64)];
 static int animationCount;
+static TimList lightPictures[4]; /* the start lights' (MakeLights64) */
+static int lightShown = -1;
 
 static void FreeAnimations(void)
 {
     int i;
+
+    for (i = 0; i < 4; i++) TimFree(&lightPictures[i]);
+    lightShown = -1;
 
     for (i = 0; i < animationCount; i++) {
         TimFree(&animations[i].pictures);
     }
     animationCount = 0;
 }
+
+static void FlipRows(uint8_t *tim, size_t size);
+static void ClearBlack(TimList *list);
 
 /* The sequences whose first picture is one of the scene's TIMs (marked in own: they get palettes of their own). */
 static void FindAnimations(TimList *scene, int *own)
@@ -2066,6 +2314,9 @@ static void FindAnimations(TimList *scene, int *own)
         animations[animationCount].label = effects64[e].label;
         animations[animationCount].scene = i;
         animations[animationCount].period = effects64[e].period;
+        if (scene->tims[i][4] & 0x20) /* (the scene's own is turned over with the rest) */
+            for (int k = 0; k < pictures.count; k++) FlipRows(pictures.tims[k], pictures.sizes[k]);
+        ClearBlack(&pictures);
         /* Sokana updates steam every frame; Terafumos updates it every other frame. */
         if (e == 1 && chosen >= 0 && guests[chosen].track == 2) animations[animationCount].period = 1;
         animations[animationCount++].pictures = pictures;
@@ -2111,6 +2362,32 @@ int PortOriginalSequence(int index, int *x, int *y, int *ticks, int *stride, con
     return 1;
 }
 
+static void ShowPicture(TimList *pictures, int k)
+{
+    uint8_t *image, *clut = TimBlocks(pictures->tims[k], pictures->sizes[k], &image);
+    RECT rect;
+
+    rect.x = (short)Le16(clut + 4);
+    rect.y = (short)Le16(clut + 6);
+    rect.w = (short)Le16(clut + 8);
+    rect.h = (short)Le16(clut + 10);
+    LoadImage(&rect, (u_long *)(clut + 12));
+    rect.x = (short)Le16(image + 4);
+    rect.y = (short)Le16(image + 6);
+    rect.w = (short)Le16(image + 8);
+    rect.h = (short)Le16(image + 10);
+    LoadImage(&rect, (u_long *)(image + 12));
+}
+
+void PortOriginalLight(int stage, int frame)
+{
+    if (builtFor < 0 || builtFor != chosen || stage < 0 || stage > 3 || !lightPictures[stage].count) return;
+    int k = frame % lightPictures[stage].count;
+    if (lightShown == (stage << 16 | k)) return;
+    lightShown = stage << 16 | k;
+    ShowPicture(&lightPictures[stage], k);
+}
+
 static void AnimatePictures(int tick, int seek)
 {
     int i;
@@ -2121,83 +2398,380 @@ static void AnimatePictures(int tick, int seek)
     for (i = 0; i < animationCount; i++) {
         const Animation *a = &animations[i];
         if (!a->pictures.count) continue;
-        int k = tick / a->period % a->pictures.count;
-        uint8_t *image, *clut = TimBlocks(a->pictures.tims[k], a->pictures.sizes[k], &image);
-        RECT rect;
-
         if (!seek && tick % a->period) {
             continue;
         }
-        rect.x = (short)Le16(clut + 4);
-        rect.y = (short)Le16(clut + 6);
-        rect.w = (short)Le16(clut + 8);
-        rect.h = (short)Le16(clut + 10);
-        LoadImage(&rect, (u_long *)(clut + 12));
-        rect.x = (short)Le16(image + 4);
-        rect.y = (short)Le16(image + 6);
-        rect.w = (short)Le16(image + 8);
-        rect.h = (short)Le16(image + 10);
-        LoadImage(&rect, (u_long *)(image + 12));
+        ShowPicture((TimList *)&a->pictures, tick / a->period % a->pictures.count);
     }
 }
 
 void PortOriginalAnimate(int tick) { AnimatePictures(tick, 0); }
 void PortOriginalSeek(int tick) { AnimatePictures(tick, 1); }
 
-/* The ROM keeps the old cube model with texture 0 and 128-pixel UVs. Its sky
-   pictures are 56x36 tiles, in lower/upper pairs. Rebind the cube's twelve
-   horizontal segments to the six panorama columns, splitting each tile in half.
-   The remaining pictures are not part of that panorama. */
-static int Wipeout64Sky(uint8_t *model, size_t size, const TimList *sky)
-{
-    int vertices, primitives, radius = 0, i, j;
-    size_t start;
-    uint8_t *image;
-    int width, height;
+/* ---- How Wipeout 64 draws its tracks (n64look.h) ----
 
-    if (size < 144 || sky->count < 12 || !TimBlocks(sky->tims[0], sky->sizes[0], &image)) return 0;
-    vertices = Be16(model + 16);
-    primitives = Be16(model + 32);
-    start = 144 + (size_t)vertices * 8;
-    if (vertices != 36 || primitives != 24 || start + (size_t)primitives * 44 > size) return 0;
-    width = Le16(image + 8) * 2;
-    height = Le16(image + 10);
-    for (i = 0; i < vertices; i++) {
-        int x = (int16_t)Be16(model + 144 + i * 8);
-        if (SDL_abs(x) > radius) radius = SDL_abs(x);
-    }
-    if (!radius || width < 2 || width > 256 || height > 256) return 0;
-    for (i = 0; i < primitives; i++) {
-        uint8_t *poly = model + start + i * 44;
-        int x[4], y[4], z[4], along[4], sumX = 0, sumY = 0, sumZ = 0;
-        int face, column, segment, middle, minY = 32767, sum = 0;
-        if (Be16(poly) != 8) return 0; /* GT4 */
-        for (j = 0; j < 4; j++) {
-            int v = Be16(poly + 4 + j * 2);
-            const uint8_t *point;
-            if (v >= vertices) return 0;
-            point = model + 144 + v * 8;
-            x[j] = (int16_t)Be16(point);
-            y[j] = (int16_t)Be16(point + 2);
-            z[j] = (int16_t)Be16(point + 4);
-            sumX += x[j]; sumY += y[j]; sumZ += z[j];
-            if (y[j] < minY) minY = y[j];
-        }
-        face = sumX == radius * 4 ? 0 : sumZ == radius * 4 ? 1 : sumX == -radius * 4 ? 2 : 3;
-        for (j = 0; j < 4; j++) {
-            along[j] = face == 0 ? z[j] : face == 1 ? -x[j] : face == 2 ? -z[j] : x[j];
-            sum += along[j];
-        }
-        column = (sum + radius * 4) * 3 / (radius * 8);
-        segment = face * 3 + column;
-        middle = sum / 4;
-        PutBe16(poly + 12, (segment / 2) * 2 + (sumY < 0));
-        for (j = 0; j < 4; j++) {
-            poly[18 + j * 2] = (uint8_t)((segment % 2) * (width / 2) + (along[j] > middle ? width / 2 - 1 : 0));
-            poly[19 + j * 2] = (uint8_t)(y[j] == minY ? 0 : height - 1);
-        }
-    }
+   Its files are the PlayStation's, but its renderer reads them its own way. The track's colours go through a curve
+   that lifts the dark ones. A texture's flags above its mode say whether it repeats (0x40), mirrored across (0x10)
+   or down (0x20, its rows then stored upside down), and a polygon's flags 0x78 that the two bytes after its
+   coordinates multiply them. The flag the PlayStation blends by (4) means nothing there: only the steam and the
+   flames, known by their models' names, are blended. */
+
+static const uint8_t gamma64[256] = {
+    0, 9, 14, 18, 22, 25, 28, 30, 33, 35, 37, 40, 42, 44, 46, 48,
+    50, 51, 53, 55, 57, 58, 60, 61, 63, 65, 66, 68, 69, 70, 72, 73,
+    75, 76, 77, 79, 80, 81, 83, 84, 85, 87, 88, 89, 90, 91, 93, 94,
+    95, 96, 97, 98, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112,
+    113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 127,
+    128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 139, 140, 141, 142,
+    143, 144, 145, 146, 147, 147, 148, 149, 150, 151, 152, 152, 153, 154, 155, 156,
+    157, 157, 158, 159, 160, 161, 162, 162, 163, 164, 165, 166, 166, 167, 168, 169,
+    170, 170, 171, 172, 173, 173, 174, 175, 176, 176, 177, 178, 179, 179, 180, 181,
+    182, 182, 183, 184, 185, 185, 186, 187, 188, 188, 189, 190, 190, 191, 192, 193,
+    193, 194, 195, 195, 196, 197, 198, 198, 199, 200, 200, 201, 202, 202, 203, 204,
+    205, 205, 206, 207, 207, 208, 209, 209, 210, 211, 211, 212, 213, 213, 214, 215,
+    215, 216, 217, 217, 218, 219, 219, 220, 221, 221, 222, 222, 223, 224, 224, 225,
+    226, 226, 227, 228, 228, 229, 230, 230, 231, 231, 232, 233, 233, 234, 235, 235,
+    236, 236, 237, 238, 238, 239, 239, 240, 241, 241, 242, 243, 243, 244, 244, 245,
+    246, 246, 247, 247, 248, 249, 249, 250, 250, 251, 252, 252, 253, 253, 254, 255,
+};
+
+static N64Material *materials64;
+static int materialCount64;
+
+int PortOriginalMaterial(int number, N64Material *material)
+{
+    if (number < 0 || number >= materialCount64) return 0;
+    *material = materials64[number];
     return 1;
+}
+
+static int AddMaterial64(const N64Material *m)
+{
+    for (int i = 0; i < materialCount64; i++)
+        if (!memcmp(&materials64[i], m, sizeof(*m))) return i;
+    if (materialCount64 >= 4096) return -1;
+    materials64 = SDL_realloc(materials64, sizeof(*m) * (size_t)(materialCount64 + 1));
+    materials64[materialCount64] = *m;
+    return materialCount64++;
+}
+
+static void FlipRows(uint8_t *tim, size_t size)
+{
+    uint8_t *image;
+    if (!TimBlocks(tim, size, &image)) return;
+    size_t row = (size_t)Le16(image + 8) * 2;
+    int h = Le16(image + 10);
+    for (int y = 0; y < h / 2; y++) {
+        uint8_t *a = image + 12 + row * (size_t)y, *b = image + 12 + row * (size_t)(h - 1 - y);
+        for (size_t i = 0; i < row; i++) {
+            uint8_t t = a[i];
+            a[i] = b[i];
+            b[i] = t;
+        }
+    }
+}
+
+/* The N64 sees through every black, with the PlayStation's blending bit or without. */
+static void ClearBlack(TimList *list)
+{
+    for (int i = 0; i < list->count; i++) {
+        uint8_t *image, *clut = TimBlocks(list->tims[i], list->sizes[i], &image);
+        for (uint8_t *c = clut ? clut + 12 : NULL; c && c + 1 < image; c += 2)
+            if (!(Le16(c) & 0x7FFF)) PutLe16(c, 0);
+    }
+}
+
+static int Edge64(int flags, int size, int mirror)
+{
+    if (!(flags & 0x70) || size <= 0 || (size & (size - 1))) return N64_CLAMP;
+    return flags & mirror ? N64_MIRROR : N64_REPEAT;
+}
+
+static int PrimBytes64(int type)
+{
+    static const uint8_t bytes[] = {0, 16, 28, 16, 32, 24, 36, 28, 44, 0, 16, 16};
+    return type > 0 && type < (int)sizeof(bytes) ? bytes[type] : 0;
+}
+
+static int Named(const uint8_t *object, const char *prefix)
+{
+    return !strncmp((const char *)object, prefix, strlen(prefix));
+}
+
+/* Marks a scene file's textured polygons as the N64's and gives those that need one a material. `flags` are the
+   textures' own, before PlaceTims took them. With `housing` only that model is touched. */
+static void Shade64(uint8_t *file, size_t size, int track, const TimList *scene, const uint8_t *flags,
+                    const char *housing)
+{
+    static const char *const inset[] = {"8x", "6x", "4x", "2x", "grid", "bill", "rock", "cave_ent", "caveback"};
+    size_t at = 0;
+
+    while (at + 144 <= size) {
+        uint8_t *object = file + at;
+        int vertices = (int16_t)Be16(object + 16), normals = (int16_t)Be16(object + 24);
+        int primitives = (int16_t)Be16(object + 32), k, inside = 0;
+        int steam = !housing && ((track == 2 && (Named(object, "V_STEAM") || Named(object, "J_STEAM"))) ||
+                                 (track == 5 && Named(object, "J_STEAM")));
+        int flame = !housing && track == 4 && Named(object, "flame");
+
+        if (vertices < 0 || normals < 0) return;
+        for (k = 0; track == 0 && !housing && k < (int)SDL_arraysize(inset); k++) inside |= Named(object, inset[k]);
+        at += 144 + (size_t)(vertices + normals) * 8;
+        for (k = 0; k < primitives && at + 4 <= size; k++) {
+            uint8_t *p = file + at;
+            int type = Be16(p), flag = Be16(p + 2), bytes = PrimBytes64(type);
+            int quad = type == 4 || type == 8, corners = quad ? 4 : 3, i;
+            uint8_t *uv = p + (quad ? 18 : 16), *pad = uv + 2 * corners, *image;
+            int texture, number = -1, beyond = 0;
+            N64Material m;
+
+            if (!bytes || at + (size_t)bytes > size) return;
+            at += (size_t)bytes;
+            if ((type != 2 && type != 4 && type != 6 && type != 8) || (housing && !Named(object, housing))) continue;
+            texture = Be16(p + (quad ? 12 : 10));
+            if (texture >= scene->count || !TimBlocks(scene->tims[texture], scene->sizes[texture], &image)) continue;
+            memset(&m, 0, sizeof(m));
+            m.texture = texture;
+            m.w = Le16(image + 8) * (scene->tims[texture][4] & 1 ? 2 : 4);
+            m.h = Le16(image + 10);
+            m.across = flag & 0x78 ? pad[0] : 1;
+            m.down = flag & 0x78 ? pad[1] : 1;
+            m.edgeX = Edge64(flags[texture], m.w, 0x10);
+            m.edgeY = Edge64(flags[texture], m.h, 0x20);
+            for (i = 0; i < 8 && inside; i++) /* (Klies Bridge's, read as a quad's whatever the polygon is) */
+                if (p[18 + i] < 4) p[18 + i] = 4;
+            for (i = 0; i < corners; i++) beyond |= uv[2 * i] >= m.w || uv[2 * i + 1] >= m.h;
+            if (steam || flame) {
+                m.blended = 1;
+                for (i = 0; i < 4; i++)
+                    m.alpha[i] = !quad ? (type == 2 ? 0x5F : 0x7F) : type == 4 ? 0x5F : flame ? 0x7F : i & 1 ? 0 : 255;
+            }
+            if (!housing && (m.blended || m.across != 1 || m.down != 1 || beyond)) number = AddMaterial64(&m);
+            PutBe16(p + 2, (flag & 1) | N64_PRIM | (number >= 0 ? N64_PRIM_MATERIAL : 0));
+            PutBe16(pad, number >= 0 ? number : 0);
+        }
+    }
+}
+
+/* Dyroness's turbines, which the game adds to the scenery from its effects. */
+static const int turbines64[13][2] = {
+    {21635, -45891}, {26985, -66631}, {32025, -87950}, {31585, -86061}, {29535, -77301}, {27435, -68531},
+    {23935, -55781}, {22065, -47631}, {25435, -61611}, {30535, -81640}, {28495, -72901}, {24955, -59831},
+    {22985, -51731}};
+
+static void PutBe32(uint8_t *p, int v)
+{
+    PutBe16(p, v >> 16);
+    PutBe16(p + 2, v);
+}
+
+static void PlaceTurbines64(uint8_t *file, size_t size)
+{
+    size_t at = 0;
+    for (int n = 0; n < 13 && at + 144 <= size; n++) {
+        uint8_t *object = file + at;
+        int primitives = (int16_t)Be16(object + 32);
+        PutBe32(object + 84, turbines64[n][0]);
+        PutBe32(object + 88, n & ~1);
+        PutBe32(object + 92, turbines64[n][1]);
+        at += 144 + (size_t)Be16(object + 16) * 8;
+        for (int k = 0; k < primitives && at + 4 <= size; k++) {
+            int bytes = PrimBytes64(Be16(file + at));
+            if (!bytes) return;
+            at += (size_t)bytes;
+        }
+    }
+}
+
+/* The sky Wipeout 64 draws. The cartridge keeps an older cube and its twelve pictures, which the game never uses:
+   it draws the last six, a panorama of three columns and two rows (lower, upper), four times round, unshaded, with
+   a band of colour above and below. It projects that panorama flat, a unit to a pixel, so the ring made here is as
+   far off as the game's screen is from the eye, sixteen times over. */
+static const uint8_t sky64[7][2][3] = {
+    {{19, 20, 104}, {94, 92, 145}}, {{16, 8, 0}, {16, 8, 0}}, {{0, 0, 0}, {0, 0, 0}}, {{0, 24, 24}, {0, 8, 16}},
+    {{0, 0, 16}, {8, 24, 0}}, {{0, 0, 0}, {0, 0, 0}}, {{0, 8, 24}, {0, 8, 24}}};
+
+static uint8_t *Wipeout64Sky(const uint8_t *model, size_t length, const TimList *sky, int track, size_t *size)
+{
+    enum { AROUND = 12, ROWS = 5, UNIT = 16, FIRST = 12 };
+    static const int heights[ROWS] = {-208, -136, -64, 8, 80}; /* (the game's rows, 64 up) */
+    static const uint8_t black[3] = {0, 0, 0};
+    int vertices = AROUND * ROWS + 2, primitives = AROUND * (ROWS + 1), first = sky->count >= FIRST + 6 ? FIRST : 0;
+    uint8_t *image, *out, *v, *p;
+
+    if (length < 144 || sky->count < 6 || !TimBlocks(sky->tims[first], sky->sizes[first], &image)) return NULL;
+    int width = Le16(image + 8) * (sky->tims[first][4] & 1 ? 2 : 4), height = Le16(image + 10);
+    if (width < 2 || width > 256 || height < 2 || height > 256) return NULL;
+    *size = 144 + (size_t)vertices * 8 + AROUND * 2 * (44 + 28 + 24);
+    out = SDL_calloc(1, *size);
+    memcpy(out, model, 144);
+    PutBe16(out + 16, vertices);
+    PutBe16(out + 24, 0);
+    PutBe16(out + 32, primitives);
+    PutBe32(out + 52, 240 * UNIT);
+    v = out + 144;
+    for (int r = 0; r < ROWS; r++)
+        for (int c = 0; c < AROUND; c++, v += 8) {
+            double a = c * 2 * SDL_PI_D / AROUND;
+            PutBe16(v, (int)SDL_round(SDL_sin(a) * 160 * UNIT));
+            PutBe16(v + 2, heights[r] * UNIT);
+            PutBe16(v + 4, (int)SDL_round(SDL_cos(a) * 160 * UNIT));
+        }
+    PutBe16(v + 2, heights[0] * UNIT);
+    PutBe16(v + 10, heights[ROWS - 1] * UNIT);
+    p = v + 16;
+    const uint8_t (*band)[3] = sky64[track >= 0 && track < 7 ? track : 2];
+    for (int c = 0; c < AROUND; c++) {
+        int next = (c + 1) % AROUND;
+        for (int r = 0; r < ROWS - 1; r++) {
+            int textured = r == 1 || r == 2;
+            PutBe16(p, textured ? 8 : 7);
+            PutBe16(p + 2, textured ? N64_PRIM : 0);
+            PutBe16(p + 4, r * AROUND + c);
+            PutBe16(p + 6, r * AROUND + next);
+            PutBe16(p + 8, (r + 1) * AROUND + c);
+            PutBe16(p + 10, (r + 1) * AROUND + next);
+            if (textured) {
+                PutBe16(p + 12, first + c % 3 * 2 + (r == 1));
+                for (int k = 0; k < 4; k++) {
+                    p[18 + 2 * k] = (uint8_t)(k & 1 ? width - 1 : 0);
+                    p[19 + 2 * k] = (uint8_t)(k & 2 ? height - 1 : 0);
+                    memset(p + 28 + 4 * k, 255, 3);
+                }
+                p += 44;
+            } else {
+                for (int k = 0; k < 4; k++)
+                    memcpy(p + 12 + 4 * k, r == 0 ? (k & 2 ? band[0] : black) : (k & 2 ? black : band[1]), 3);
+                p += 28;
+            }
+        }
+        /* the caps */
+        PutBe16(p, 5);
+        PutBe16(p + 4, AROUND * ROWS);
+        PutBe16(p + 6, next);
+        PutBe16(p + 8, c);
+        p += 24;
+        PutBe16(p, 5);
+        PutBe16(p + 4, AROUND * ROWS + 1);
+        PutBe16(p + 6, (ROWS - 1) * AROUND + c);
+        PutBe16(p + 8, (ROWS - 1) * AROUND + next);
+        p += 24;
+    }
+    return out;
+}
+
+/* Black made solid, for what the N64 draws without seeing through it. */
+static void SolidBlack(TimList *list)
+{
+    for (int i = 0; i < list->count; i++) {
+        uint8_t *image, *clut = TimBlocks(list->tims[i], list->sizes[i], &image);
+        for (uint8_t *c = clut ? clut + 12 : NULL; c && c + 1 < image; c += 2)
+            if (!Le16(c)) PutLe16(c, 0x8000);
+    }
+}
+
+/* The bytes of a model's gouraud polygons, or 0 when it has others or none. */
+static size_t GouraudBytes(const uint8_t *object, const uint8_t *end)
+{
+    if (end - object < 144 || Be16(object + 24) || !Be16(object + 32)) return 0;
+    size_t at = 144 + (size_t)Be16(object + 16) * 8;
+    for (int k = 0; k < Be16(object + 32); k++) {
+        int type = (size_t)(end - object) >= at + 4 ? Be16(object + at) : 0;
+        if (type != 6 && type != 8) return 0;
+        at += (size_t)PrimBytes64(type);
+        if ((size_t)(end - object) < at) return 0;
+    }
+    return at - 144 - (size_t)Be16(object + 16) * 8;
+}
+
+/* Wipeout 64's start light: a housing and, hung in it, one of four screens, each with its own run of pictures of a
+   sweeping radar. Here it is one model, the screen first, whose one texture shows every stage's pictures. Its
+   textures follow the signs' in `textures`; returns the model, or NULL. */
+static uint8_t *MakeLights64(Layout *layout, TimList *textures, size_t *size)
+{
+    static const char *const stages[4] = {"slight3.cmp", "slight2.cmp", "slight1.cmp", "slightGO.cmp"};
+    const uint8_t *parts[6], *data, *model;
+    size_t bytes[6], length, modelSize;
+    TimList own = {0};
+    int base = textures->count, screen, i, ok;
+    uint8_t *out = NULL;
+
+    data = WadPart(raceModels, "start.cmp", &length);
+    model = WadPart(raceModels, "start.prm", &modelSize);
+    if (!data || !model || !effects) return NULL;
+    const uint8_t *end = model + modelSize;
+    for (i = 0; i < 6; i++) {
+        parts[i] = model;
+        if (!(bytes[i] = GouraudBytes(model, end))) return NULL;
+        model += 144 + (size_t)Be16(model + 16) * 8 + bytes[i];
+    }
+    const uint8_t *front = parts[4], *body = parts[3];
+    int frontCount = Be16(front + 16), bodyCount = Be16(body + 16);
+    const uint8_t *face = front + 144 + frontCount * 8;
+    ok = Be16(face) == 8 && Unpack(data, length, &own) && (screen = Be16(face + 12)) < own.count;
+    for (i = 0; ok && i < 4; i++) {
+        data = WadPart(effects, stages[i], &length);
+        ok = data && Unpack(data, length, &lightPictures[i]) && lightPictures[i].count;
+        for (int k = 0; ok && k < lightPictures[i].count; k++) {
+            uint8_t *image, *like, *clut = TimBlocks(lightPictures[i].tims[k], lightPictures[i].sizes[k], &image);
+            uint8_t *same = TimBlocks(own.tims[screen], own.sizes[screen], &like);
+            ok = clut && same && lightPictures[i].sizes[k] == own.sizes[screen] && Le32(clut) == Le32(same) &&
+                 !memcmp(image + 8, like + 8, 4);
+        }
+        SolidBlack(&lightPictures[i]);
+    }
+    if (ok) {
+        int *alone = SDL_calloc((size_t)own.count, sizeof(int));
+        uint8_t *image, *clut;
+        SolidBlack(&own);
+        memcpy(own.tims[screen], lightPictures[0].tims[0], own.sizes[screen]);
+        alone[screen] = 1;
+        ok = PlaceTims(layout, &own, alone);
+        SDL_free(alone);
+        clut = ok ? TimBlocks(own.tims[screen], own.sizes[screen], &image) : NULL;
+        for (i = 0; ok && i < 4; i++)
+            for (int k = 0; k < lightPictures[i].count; k++) {
+                uint8_t *to, *palette = TimBlocks(lightPictures[i].tims[k], lightPictures[i].sizes[k], &to);
+                memcpy(palette + 4, clut + 4, 4);
+                memcpy(to + 4, image + 4, 4);
+            }
+    }
+    if (ok) {
+        *size = 144 + (size_t)(frontCount + bodyCount) * 8 + bytes[4] + bytes[3];
+        out = SDL_malloc(*size);
+        memcpy(out, body, 144);
+        memset(out, 0, 16);
+        memcpy(out, "Start radar", 11);
+        PutBe16(out + 16, frontCount + bodyCount);
+        PutBe16(out + 32, Be16(front + 32) + Be16(body + 32));
+        uint8_t *v = out + 144;
+        memcpy(v, front + 144, (size_t)frontCount * 8);
+        for (i = 0; i < frontCount * 4; i++)
+            if (i % 4 < 3) PutBe16(v + 2 * i, (int16_t)Be16(v + 2 * i) + Be32(front + 84 + 4 * (i % 4)));
+        memcpy(v + frontCount * 8, body + 144, (size_t)bodyCount * 8);
+        uint8_t *p = v + (frontCount + bodyCount) * 8;
+        memcpy(p, face, bytes[4]);
+        memcpy(p + bytes[4], body + 144 + bodyCount * 8, bytes[3]);
+        for (uint8_t *first = p; p < out + *size;) {
+            int corners = Be16(p) == 8 ? 4 : 3, hung = p < first + bytes[4];
+            uint8_t *texture = p + 4 + 2 * corners, *colour = texture + 6 + 2 * corners + 2;
+            PutBe16(texture, Be16(texture) + base);
+            for (i = 0; i < corners; i++) {
+                if (hung) memset(colour + 4 * i, 192, 3);
+                else PutBe16(p + 4 + 2 * i, Be16(p + 4 + 2 * i) + frontCount);
+            }
+            p += PrimBytes64(Be16(p));
+        }
+        for (i = 0; i < own.count; i++) TimAdd(textures, own.tims[i], own.sizes[i]);
+        own.count = 0;
+        uint8_t *plain = SDL_calloc((size_t)textures->count, 1);
+        Shade64(out, *size, -1, textures, plain, "Start radar");
+        SDL_free(plain);
+    } else {
+        for (i = 0; i < 4; i++) TimFree(&lightPictures[i]);
+    }
+    TimFree(&own);
+    return out;
 }
 
 /* XL's ten files of a Wipeout 64 track. */
@@ -2208,7 +2782,12 @@ static int Wipeout64Parts(int index, uint8_t **parts, size_t *sizes)
     Layout layout = {0};
     TimList scene = {0}, sky = {0};
     const uint8_t *data, *com, *sin;
-    int i, comCount, ok = 1, *own;
+    int i, comCount, ok = 1, *own, sceneCount = 0;
+    const uint8_t *turbines = NULL;
+    size_t turbineSize = 0;
+    uint8_t *flags = NULL;
+
+    materialCount64 = 0;
 
     for (i = 0; i < 4; i++) {
         data = WadPart(at, copied[i], &size);
@@ -2216,6 +2795,8 @@ static int Wipeout64Parts(int index, uint8_t **parts, size_t *sizes)
         memcpy(parts[i], data, size);
         sizes[i] = size;
     }
+    for (size_t c = 0; c + FACE_BYTES <= sizes[1]; c += FACE_BYTES)
+        for (i = 16; i < 19; i++) parts[1][c + i] = gamma64[parts[1][c + i]];
     data = WadPart(at, "library.cmp", &size);
     ok = MakeLibrary(data, size, &layout, &parts[4], &sizes[4], &parts[5], &sizes[5]);
     /* the scenery: common, then for one player */
@@ -2224,11 +2805,25 @@ static int Wipeout64Parts(int index, uint8_t **parts, size_t *sizes)
     ok = ok && Unpack(com, comSize, &scene);
     comCount = scene.count;
     ok = ok && Unpack(sin, sinSize, &scene);
+    sceneCount = scene.count;
+    if (ok && index == 3 && effects && (turbines = WadPart(effects, "turbSin.prm", &turbineSize))) {
+        data = WadPart(effects, "turbSin.cmp", &size);
+        if (!data || !Unpack(data, size, &scene)) {
+            turbines = NULL;
+            turbineSize = 0;
+        }
+    }
     own = ok ? SDL_calloc((size_t)scene.count, sizeof(int)) : NULL;
     if (own) {
         FindAnimations(&scene, own);
+        flags = SDL_calloc((size_t)scene.count, 1);
+        for (i = 0; i < scene.count; i++) {
+            flags[i] = scene.tims[i][4];
+            if (flags[i] & 0x20) FlipRows(scene.tims[i], scene.sizes[i]);
+        }
+        ClearBlack(&scene);
     }
-    ok = ok && PlaceTims(&layout, &scene, own);
+    ok = ok && own && PlaceTims(&layout, &scene, own);
     if (ok) {
         PlaceAnimations(&scene);
     }
@@ -2240,28 +2835,47 @@ static int Wipeout64Parts(int index, uint8_t **parts, size_t *sizes)
         parts[7] = Pack(&sky, &sizes[7]);
         com = WadPart(at, "sceneCom.prm", &comSize);
         sin = WadPart(at, "sceneSin.prm", &sinSize);
-        parts[8] = SDL_malloc(comSize + sinSize + 1);
+        parts[8] = SDL_malloc(comSize + sinSize + turbineSize + 1);
         memcpy(parts[8], com, comSize);
         memcpy(parts[8] + comSize, sin, sinSize);
-        sizes[8] = comSize + sinSize;
+        sizes[8] = comSize + sinSize + turbineSize;
         ok = PortPrmShiftTextures((char *)parts[8] + comSize, (int)sinSize, comCount);
+        if (ok && turbines) {
+            uint8_t *added = parts[8] + comSize + sinSize;
+            memcpy(added, turbines, turbineSize);
+            ok = PortPrmShiftTextures((char *)added, (int)turbineSize, sceneCount);
+            PlaceTurbines64(added, turbineSize);
+        }
+        if (ok) Shade64(parts[8], sizes[8], index, &scene, flags, NULL);
         data = WadPart(at, "sky.prm", &size);
-        parts[9] = SDL_malloc(size + 1);
-        memcpy(parts[9], data, size);
-        sizes[9] = size;
-        ok = ok && Wipeout64Sky(parts[9], sizes[9], &sky);
+        parts[9] = Wipeout64Sky(data, size, &sky, index, &sizes[9]);
+        ok = ok && parts[9];
     }
+    SDL_free(flags);
     if (ok) {
         TimList signs = {0};
         data = raceModels ? WadPart(raceModels, "pit.cmp", &size) : NULL;
         ok = data && Unpack(data, size, &signs) && PlaceTims(&layout, &signs, NULL);
         if (ok) {
-            markerTextures = Pack(&signs, &markerTexturesSize);
             data = WadPart(raceModels, "pit.prm", &markerModelSize);
             ok = data != NULL;
             if (ok) {
+                uint8_t *plain = SDL_calloc((size_t)signs.count + 1, 1);
                 markerModel = SDL_malloc(markerModelSize);
                 memcpy(markerModel, data, markerModelSize);
+                /* (the panels' colours are the game's, already the PlayStation's: portorig.c) */
+                Shade64(markerModel, markerModelSize, index, &signs, plain, "body");
+                SDL_free(plain);
+                /* the start light after the signs' eight models */
+                size_t lightSize;
+                uint8_t *light = MakeLights64(&layout, &signs, &lightSize);
+                if (light) {
+                    markerModel = SDL_realloc(markerModel, markerModelSize + lightSize);
+                    memcpy(markerModel + markerModelSize, light, lightSize);
+                    markerModelSize += lightSize;
+                    SDL_free(light);
+                }
+                markerTextures = Pack(&signs, &markerTexturesSize);
             }
         }
         TimFree(&signs);

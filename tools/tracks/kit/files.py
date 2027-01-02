@@ -83,6 +83,11 @@ def tiles(library, memory):
     for t in library:
         for k, across in ((1, 4), (2, 2), (4, 1)):
             picture = t.picture if k == 1 else shrink(t.picture, k)
+            solid = np.ones((128, 128), bool)
+            if t.alpha is not None:
+                cover = t.alpha.reshape(128 // k, k, 128 // k, k).mean((1, 3))
+                picture = shrink(t.picture * t.alpha[:, :, None], k) / np.maximum(cover, 1e-6)[:, :, None]
+                solid = cover >= .5
             size = 128 // k
             x, y = memory.image(size // 4, size)
             for n in range(across * across):
@@ -92,8 +97,14 @@ def tiles(library, memory):
                 r0, c0 = max(0, r * 32 - 3), max(0, c * 32 - 3)
                 around = picture[r0:r * 32 + 35, c0:c * 32 + 35]
                 from .paint import kmeans
-                palette = kmeans(around, 16)
-                pixels, colours = quantize(piece, np.ones(piece.shape[:2], bool), 'solid', 16, .5, palette)
+                seen = solid[r * 32:r * 32 + 32, c * 32:c * 32 + 32]
+                if seen.all():
+                    palette = kmeans(around, 16)
+                    pixels, colours = quantize(piece, seen, 'solid', 16, .5, palette)
+                elif seen.any():
+                    pixels, colours = quantize(piece, seen, 'cut', 16, .5, kmeans(piece[seen], 15))
+                else:
+                    pixels, colours = np.zeros((32, 32), int), np.zeros(16, int)
                 template.append(len(tims))
                 tims.append(tim(pixels, colours, (x + c * 8, y + r * 32), memory.palette(colours)))
     return tims, struct.pack('>%dh' % len(template), *template)
@@ -517,6 +528,7 @@ def write(path, track):
 
     third = road.main / 3
     gates = [road.start, int(road.start + third) % road.main, int(road.start + 2 * third) % road.main]
+    gates[1:] = getattr(road, 'gates', None) or gates[1:]
     # (a gate is not put in a jump, on a pad or where the road splits)
     for g in (1, 2):
         for _ in range(road.main):
@@ -528,7 +540,9 @@ def write(path, track):
             gates[g] = (i + 1) % road.main
         else:
             raise ValueError('no free road section for checkpoint %d' % (g + 1))
-    trv, trf, trs, vew, tex, records, unused = road_files(road, track.tiles, light, gates, radius)
+    dressed = hasattr(road, 'files')
+    trv, trf, trs, vew, tex, records, unused = (road.files(track.tiles, light, gates, radius) if dressed else
+                                                road_files(road, track.tiles, light, gates, radius))
     check = b''.join(struct.pack('<hi', road.numbers[gates[i]], track.seconds[i]) if i < 3 else struct.pack('<hi', -1, 0) for i in range(6))
     pit = (0, 0)
     if road.pits:
@@ -543,7 +557,7 @@ def write(path, track):
     if len(body) > 32 * 1024**2 or len(packed) + 12 > 16 * 1024**2:
         raise ValueError('XLT1 exceeds the port limit of 16 MiB packed or 32 MiB unpacked')
     with open(path, 'wb') as out:
-        out.write(b'XLT1' + struct.pack('<II', len(body), len(packed)) + packed)
+        out.write((b'XLD1' if dressed else b'XLT1') + struct.pack('<II', len(body), len(packed)) + packed)
     polygons = sum(r[2] for r in made)
     lines = [report,
              'scenery: %d models, %d polygons (largest %s with %d), at most %d near; sky %d polygons' % (

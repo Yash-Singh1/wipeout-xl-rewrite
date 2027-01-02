@@ -1,4 +1,5 @@
 #include "functions.h"
+#include "portcross.h"
 #include "sfx.h"
 #include "track.h"
 #include "racectrl.h"
@@ -272,7 +273,7 @@ void MissileLock(int shipNo, ShipData *ships)
         if (diff < 0) {
             diff += numTrackSections;
         }
-        if ((u_long)(diff - 1) >= 0x27) {
+        if ((u_long)(PortSectionGap(diff) - 1) >= 0x27) { /* Port */
             s->targetShip = -1;
         }
         if (s->targetShip != -1) {
@@ -287,7 +288,7 @@ void MissileLock(int shipNo, ShipData *ships)
     if (diff < 0) {
         diff += numTrackSections;
     }
-    if ((u_long)(diff - 5) >= 0x1F) {
+    if ((u_long)(PortSectionGap(diff) - 5) >= 0x1F) { /* Port */
         return;
     }
     missileLockTimer = 10;
@@ -314,7 +315,7 @@ void RearMissileLock(int shipNo, ShipData *ships)
         if (diff < 0) {
             diff += numTrackSections;
         }
-        if ((u_long)(diff - 1) < 0x27) {
+        if ((u_long)(PortSectionGap(diff) - 1) < 0x27) { /* Port */
             s->rearTarget = nearShip;
             if (shipNo == ownShip) {
                 rearLockCycle = (rearLockCycle + 1) % 20;
@@ -2780,6 +2781,7 @@ void CheckPitShips(void)
     for (i = 0; i < 15; i++) {
         if (!(shipIndex[i].combatAttr & DESTROYED)) {
             facePtr = track->faces + shipIndex[i].nearTrkSect->faceStart;
+            if (PortNewTrackDressed()) facePtr++; /* Port: the dressed unused track has two walls left of its road */
             if (facePtr->flags & PIT_LANE) {
                 DamageCollide(128, i);
                 if (i == ownShip) {
