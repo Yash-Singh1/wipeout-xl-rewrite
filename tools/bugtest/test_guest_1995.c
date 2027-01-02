@@ -21,7 +21,6 @@ void PortOriginalAnimate(int tick) { (void)tick; assert(0); }
 void InitStartBoom(Object **prm, short count) { (void)prm; (void)count; }
 void ResetStartBoom(void) {}
 void ClearParticleTable(SParticle *p) { (void)p; }
-void SetSkeletonDirectionHPR(Skeleton *s, short h, short p, short r) { (void)s; (void)h; (void)p; (void)r; }
 unsigned short TextureTableCount;
 TrackCamera *cameraPtr;
 void LoadCmpFiles(TIMlist *list) { (void)list; }
